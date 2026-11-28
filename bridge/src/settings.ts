@@ -33,7 +33,7 @@ async function api<T>(path:string,method='GET',payload?:unknown):Promise<T>{
   const body=await response.json().catch(()=>null);
   if(!response.ok){
     const error=body as {detail?:string}|null;
-    throw new Error(error?.detail||'Your settings could not be saved.');
+    throw new Error(error?.detail||t('downloader_bridge', 'Could not save settings.'));
   }
   return body as T;
 }
