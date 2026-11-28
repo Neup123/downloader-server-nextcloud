@@ -257,3 +257,11 @@ test('Dashboard and native PHP headings use the shared catalog and logical menu 
   assert.doesNotMatch(provider,/SearchResult::complete\('Downloads'/);
   for(const php of [widget,provider])for(const match of php.matchAll(/->t\('([^']+)'/g))assert.equal(typeof catalog.translations[match[1]],'string',match[1]);
 });
+
+
+test('Native settings HTTP failure fallback uses the shared catalog and preserves server detail',()=>{
+  const settings=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
+  assert.ok(settings.includes("throw new Error(error?.detail||t('downloader_bridge', 'Could not save settings.'))"));
+  assert.equal(typeof catalog.translations['Could not save settings.'],'string');
+  assert.notEqual(catalog.translations['Could not save settings.'],'Could not save settings.');
+});
