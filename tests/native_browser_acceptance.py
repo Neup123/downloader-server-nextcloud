@@ -1072,12 +1072,17 @@ def main() -> None:
         context = browser.new_context(viewport={"width": 1360, "height": 900})
         page = context.new_page()
         page.set_default_timeout(15_000)
-        # Status-only diagnostics: never emit URLs, headers, payloads, cookies
+        from appapi_diagnostic_summary import request_key
+        # Status and hashed request ID only: never emit raw URLs, headers, payloads, cookies
         # or settings values. These distinguish a proxy HTTP error from a
         # browser transport failure without changing any acceptance assertions.
         def settings_response(response):
-            if response.request.method == "GET" and response.url.endswith("/user/api/settings"):
-                print(f"Settings GET response: HTTP {response.status}", flush=True)
+            if response.request.method == "GET":
+                endpoint = next((name for name in ("settings", "me")
+                                 if response.url.endswith("/user/api/" + name)), None)
+                if endpoint:
+                    key = request_key(response.headers.get("x-request-id"))
+                    print(f"AppAPI GET {endpoint}: HTTP {response.status} request={key or 'unavailable'}", flush=True)
 
         def settings_request_failed(request):
             if request.method == "GET" and request.url.endswith("/user/api/settings"):

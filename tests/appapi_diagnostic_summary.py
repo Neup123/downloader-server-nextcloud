@@ -1,0 +1,90 @@
+"""Sanitized diagnostic summary for the disposable AppAPI acceptance workflow.
+
+No raw URLs, messages, traces, headers, users, payloads or credentials leave
+this parser. Request identifiers are hashed solely to correlate browser and
+Nextcloud records. This is diagnostic evidence, not a root-cause classifier.
+"""
+import hashlib
+import json
+import re
+import sys
+from datetime import datetime
+
+PROXY_PREFIX = "/apps/app_api/proxy/downloader-server-nextcloud/user/api/"
+EXAPP_WARNING = "Error during request to ExApp downloader-server-nextcloud:"
+CLASSES = {
+    "GuzzleHttp\\Exception\\ConnectException",
+    "GuzzleHttp\\Exception\\RequestException",
+    "GuzzleHttp\\Exception\\TransferException",
+    "RuntimeException",
+    "Exception",
+    "OCP\\Http\\Client\\LocalServerException",
+}
+
+
+def request_key(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", value):
+        return None
+    return hashlib.sha256(value.encode("ascii")).hexdigest()[:16]
+
+
+def summarize(record):
+    if not isinstance(record, dict):
+        return None
+    app = record.get("app")
+    url = record.get("url")
+    path = url.split("?", 1)[0] if isinstance(url, str) else ""
+    if path.startswith("/index.php/"):
+        path = path[len("/index.php"):]
+    route = next((name for name in ("me", "settings") if path == PROXY_PREFIX + name), None)
+    message = record.get("message")
+    message = message if isinstance(message, str) else ""
+    warning = message.startswith(EXAPP_WARNING)
+    if not (app == "downloader_bridge" or route or (app == "app_api" and warning)):
+        return None
+    exception = record.get("exception")
+    exception = exception if isinstance(exception, dict) else {}
+    cls = exception.get("Exception")
+    cls = cls if isinstance(cls, str) and cls in CLASSES else "other" if cls else None
+    code = None
+    if warning or route:
+        for value in (message, exception.get("Message")):
+            match = re.search(r"\bcURL error (\d{1,2})\b", value) if isinstance(value, str) else None
+            if match:
+                code = int(match.group(1))
+                break
+    timestamp = None
+    try:
+        timestamp = datetime.fromisoformat(record.get("time", "")).isoformat()
+    except (ValueError, TypeError):
+        pass
+    method = record.get("method")
+    return {
+        "source": "bridge" if app == "downloader_bridge" else "appapi",
+        "route": route or "other",
+        "method": method if method in ("GET", "PUT", "POST", "DELETE") else "other",
+        "time": timestamp,
+        "request": request_key(record.get("reqId")),
+        "exception": cls,
+        "curl_code": code,
+        "exapp_warning": warning,
+    }
+
+
+def main():
+    matched = malformed = 0
+    for line in sys.stdin:
+        try:
+            record = json.loads(line)
+        except (ValueError, TypeError):
+            malformed += 1
+            continue
+        result = summarize(record)
+        if result is not None:
+            matched += 1
+            print("APPAPI_DIAGNOSTIC", json.dumps(result, sort_keys=True))
+    print(f"APPAPI_DIAGNOSTIC_SUMMARY matched={matched} malformed={malformed}")
+
+
+if __name__ == "__main__":
+    main()
