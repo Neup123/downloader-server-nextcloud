@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {settingLabel} from '../src/settings-field-labels.mjs';
 
 const js=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
 const vault=readFileSync(new URL('../src/cookie-vault.ts',import.meta.url),'utf8');
@@ -17,18 +18,22 @@ test('personal forms render within Nextcloud profile settings and enforce entitl
   assert.match(form,/Util::addScript\(Application::APP_ID, 'settings'\)/);
 });
 test('personal settings cards avoid exposing service API keys or preset controls',()=>{
-  for(const part of ['Destination routing by content type','Default Files folder',
-    'Files connection','Notifications','Default download quality','Notify me when a download finishes',
-    'Notify me if a download fails','Saved ✓ Changes apply to new downloads.',
+  for(const part of ['Destination routing by content type',
+    'Files connection','Notifications','Default download quality',
+    'Saved ✓ Changes apply to new downloads.',
     'Advanced — technical engine settings','Connect my Files']){
     assert.ok(js.includes(part),part);
+  }
+  for(const [id,label] of [['destination_folder','Default Files folder'],['notify_finished','Notify me when a download finishes'],['notify_failed','Notify me if a download fails']]){
+    assert.equal(settingLabel(id),label);
+    assert.ok(js.includes("settingLabel('"+id+"')"),id);
   }
   assert.doesNotMatch(js,/preset/i);
   assert.match(js,/queue|changed\(/);
   assert.match(js,/\/folders\?/);
   assert.doesNotMatch(js,/X-API-Key|DOWNLOADER_API_TOKEN|\bapi_key\b/);
   const beforeAdvanced=js.slice(0,js.indexOf("Advanced — technical engine settings"));
-  assert.doesNotMatch(beforeAdvanced,/Engine settings JSON/);
+  assert.doesNotMatch(beforeAdvanced,/Engine settings JSON|settingLabel\('engine_settings'\)/);
 });
 test('password is submitted only through deliberate form and never in autosave patch',()=>{
   assert.match(js,/\/settings','PUT',\{app_password:secret\}/);
@@ -61,7 +66,7 @@ test('default Files folder is the first row of one compact routing group',()=>{
   assert.match(routing,/routes\.append\(list\)/);
   assert.ok(routing.indexOf("routeRow('downloader-route-default'")
     <routing.indexOf('for(const [kind,subfolder] of Object.entries(routeSubfolders))'));
-  assert.match(routing,/routeRow\('downloader-route-default',t\('downloader_bridge', 'Default Files folder'\),folder/);
+  assert.match(routing,/routeRow\('downloader-route-default',settingLabel\('destination_folder'\),folder/);
   assert.match(routing,/CONTENT_ROUTES\.map\(route=>\[route\.id,route\.subfolder\]\)/);
   assert.match(routing,/const routeLabels:Record<string,string>/);
   assert.match(js,/downloader-settings-card\.downloader-routing-card\{grid-column:1\/-1;justify-self:start;width:max-content/);
