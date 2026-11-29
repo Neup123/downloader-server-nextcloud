@@ -779,18 +779,28 @@ def check_settings_http_failure(page) -> None:
 
             page.route(pattern, fail_write)
             try:
-                control.set_checked(not original)
+                with page.expect_response(
+                    lambda response: response.url.endswith("/user/api/settings")
+                    and response.request.method == "GET", timeout=30_000
+                ) as readback:
+                    control.set_checked(not original)
+                # Reconciliation reads through the real signed AppAPI gateway:
+                # only the failing PUT is synthetic.
+                assert readback.value.status == 200
+                assert readback.value.json()["notify_failed"] == original
                 status = root.locator(".downloader-save-status")
                 expect(status).to_contain_text(expected, timeout=30_000)
                 expect(root.get_by_role("button", name=labels.get(
                     "Retry saving", "Retry saving"))).to_be_visible()
                 assert len(intercepted) == 1, "Expected exactly one failed settings PUT"
                 capture(page, f"settings-http-failure-{language}-{'detail' if payload else 'fallback'}.png")
-                # Discard pending local edits through reload while the intercept
-                # is still active; the real persisted preference must be unchanged.
-                page.reload(wait_until="domcontentloaded")
-                expect(control).to_be_visible(timeout=30_000)
-                assert control.is_checked() == original
+                print(f"Settings HTTP failure {language}: {'detail' if payload else 'fallback'}; signed readback unchanged PASS", flush=True)
+                # Navigate away with the intercept still active to discard local
+                # pending edits. Do not rely on forceLanguage settings reload:
+                # Nextcloud can change the selected settings section on reload.
+                page.goto(BASE + "/index.php/apps/downloader_bridge/library",
+                          wait_until="domcontentloaded")
+                assert len(intercepted) == 1, "Unexpected settings PUT on navigation"
             finally:
                 page.unroute(pattern, fail_write)
 
