@@ -349,5 +349,11 @@ OC.L10N.register("downloader_bridge", {
   "Unable to copy source link in this browser.": "לא ניתן להעתיק את קישור המקור בדפדפן זה.",
   "Delivered files": "קבצים שנמסרו",
   "Progress for {name}": "התקדמות עבור {name}",
-  "Copy source link": "העתקת קישור המקור"
+  "Copy source link": "העתקת קישור המקור",
+  "Download completed: %s": "ההורדה הושלמה: %s",
+  "Download failed: %s": "ההורדה נכשלה: %s",
+  "Download cancelled: %s": "ההורדה בוטלה: %s",
+  "Download updated: %s": "ההורדה עודכנה: %s",
+  "Completed": "הושלמה",
+  "Unknown status: %s": "מצב לא ידוע: %s"
 }, "nplurals=2; plural=(n != 1);");

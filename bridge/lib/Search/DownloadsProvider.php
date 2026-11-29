@@ -71,12 +71,13 @@ final class DownloadsProvider implements IProvider {
             $status = (string)($item['status'] ?? '');
             $engine = (string)($item['engine'] ?? '');
             $filenames = array_filter($item['files'] ?? [], 'is_string');
-            $haystack = implode(' ', [$title, $status, $engine, ...$filenames]);
+            $statusLabel = $this->statusLabel($status);
+            $haystack = implode(' ', [$title, $status, $statusLabel, $engine, ...$filenames]);
             if (mb_stripos($haystack, $term) === false) {
                 continue;
             }
             $filename = count($filenames) > 0 ? implode(', ', array_slice($filenames, 0, 2)) : $title;
-            $subline = trim($status . ' · ' . $engine . ' · ' . $filename);
+            $subline = trim($statusLabel . ' · ' . $engine . ' · ' . $filename);
             $route = '/apps/downloader_bridge/library?job='
                 . rawurlencode($item['id']);
             $url = $this->urlGenerator->getAbsoluteURL($route);
@@ -88,6 +89,25 @@ final class DownloadsProvider implements IProvider {
             }
         }
         return SearchResult::complete($this->getName(), $results);
+    }
+
+    /** Metadata-only labels: completion here does not certify verified delivery. */
+    private function statusLabel(string $status): string {
+        return match ($status) {
+            'cancelled' => $this->l10n->t('Cancelled'),
+            'completed' => $this->l10n->t('Completed'),
+            'delivering' => $this->l10n->t('Delivering to your destination'),
+            'downloading' => $this->l10n->t('Downloading'),
+            'extracting' => $this->l10n->t('Extracting'),
+            'failed' => $this->l10n->t('Download failed'),
+            'paused' => $this->l10n->t('Paused'),
+            'post-processing' => $this->l10n->t('Post-processing'),
+            'queued' => $this->l10n->t('Queued'),
+            'skipped' => $this->l10n->t('Skipped'),
+            'starting' => $this->l10n->t('Starting'),
+            '' => $this->l10n->t('Pending'),
+            default => $this->l10n->t('Unknown status: %s', [$status]),
+        };
     }
 
     private function entitled(string $uid): bool {
