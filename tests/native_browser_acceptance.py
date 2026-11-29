@@ -743,6 +743,70 @@ def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
         raise AssertionError("Disposable Nextcloud did not restart after appearance update")
 
 
+def check_settings_http_failure(page) -> None:
+    """Exercise the actual bundled settings UI with synthetic failed writes.
+
+    A route intercepts only the test user's PUT; the signed GET reconciliation
+    remains real. No settings are written by this test, and no locale is spoofed.
+    """
+    import json
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
+    settings_url = BASE + "/index.php/settings/user/downloader"
+    pattern = "**/user/api/settings"
+    for language in ("en", "he"):
+        labels = catalog if language == "he" else {}
+        for payload, expected in (
+            ({}, labels.get("Could not save settings.", "Could not save settings.")),
+            ({"detail": "Synthetic server detail"}, "Synthetic server detail"),
+        ):
+            page.goto(settings_url + "?forceLanguage=" + language,
+                      wait_until="domcontentloaded")
+            root = page.locator("#downloader-settings-app")
+            checkbox_label = "Notify me if a download fails"
+            control = root.get_by_label(labels.get(checkbox_label, checkbox_label))
+            expect(control).to_be_visible(timeout=30_000)
+            original = control.is_checked()
+            intercepted = []
+
+            def fail_write(route):
+                if route.request.method == "PUT":
+                    intercepted.append(True)
+                    route.fulfill(status=503, json=payload)
+                else:
+                    route.continue_()
+
+            page.route(pattern, fail_write)
+            try:
+                with page.expect_response(
+                    lambda response: response.url.endswith("/user/api/settings")
+                    and response.request.method == "GET", timeout=30_000
+                ) as readback:
+                    control.set_checked(not original)
+                # Reconciliation reads through the real signed AppAPI gateway:
+                # only the failing PUT is synthetic.
+                assert readback.value.status == 200
+                assert readback.value.json()["notify_failed"] == original
+                status = root.locator(".downloader-save-status")
+                expect(status).to_contain_text(expected, timeout=30_000)
+                expect(root.get_by_role("button", name=labels.get(
+                    "Retry saving", "Retry saving"))).to_be_visible()
+                assert len(intercepted) == 1, "Expected exactly one failed settings PUT"
+                capture(page, f"settings-http-failure-{language}-{'detail' if payload else 'fallback'}.png")
+                print(f"Settings HTTP failure {language}: {'detail' if payload else 'fallback'}; signed readback unchanged PASS", flush=True)
+                # Navigate away with the intercept still active to discard local
+                # pending edits. Do not rely on forceLanguage settings reload:
+                # Nextcloud can change the selected settings section on reload.
+                page.goto(BASE + "/index.php/apps/downloader_bridge/library",
+                          wait_until="domcontentloaded")
+                assert len(intercepted) == 1, "Unexpected settings PUT on navigation"
+            finally:
+                page.unroute(pattern, fail_write)
+
+    print("Real Chromium: English/Hebrew settings HTTP error fallback and server detail PASS", flush=True)
+
+
 def check_hebrew_native_catalog(page) -> None:
     """Real installed app translation via Nextcloud's documented forceLanguage.
 
@@ -918,6 +982,7 @@ def main() -> None:
             check_gallery_identity_selector(page)
             check_torrent_selector(page)
             check_real_native_job_journey(page)
+            check_settings_http_failure(page)
             check_hebrew_native_catalog(page)
             check_mobile_rtl_and_theme(page)
         except Exception:
