@@ -743,6 +743,56 @@ def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
         raise AssertionError("Disposable Nextcloud did not restart after appearance update")
 
 
+def check_settings_load_failure(page) -> None:
+    """Distinguish a failed initial read from a failed write; no settings mutations."""
+    import json
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
+    pattern = "**/user/api/settings"
+    settings_url = BASE + "/index.php/settings/user/downloader"
+    for language in ("en", "he"):
+        labels = catalog if language == "he" else {}
+        for payload, expected in (
+            ({}, labels.get("Could not load settings.", "Could not load settings.")),
+            ({"detail": "Synthetic read failure"}, "Synthetic read failure"),
+        ):
+            reads = []
+            writes = []
+
+            def fail_read(route):
+                if route.request.method == "GET":
+                    reads.append(True)
+                    route.fulfill(status=503, json=payload)
+                else:
+                    writes.append(route.request.method)
+                    route.abort()
+
+            page.route(pattern, fail_read)
+            try:
+                page.goto(settings_url + "?forceLanguage=" + language,
+                          wait_until="domcontentloaded")
+                root = page.locator("#downloader-settings-app")
+                status = root.locator(".downloader-save-status")
+                expect(status).to_contain_text(expected, timeout=30_000)
+                expect(status).not_to_contain_text(labels.get(
+                    "Could not save settings.", "Could not save settings."))
+                expect(root.get_by_label(labels.get(
+                    "Notify me if a download fails", "Notify me if a download fails"))).to_have_count(0)
+                assert reads and not writes, "Initial read failure unexpectedly wrote settings"
+                capture(page, f"settings-load-failure-{language}-{'detail' if payload else 'fallback'}.png")
+                page.goto(BASE + "/index.php/apps/downloader_bridge/library",
+                          wait_until="domcontentloaded")
+                assert not writes
+            finally:
+                page.unroute(pattern, fail_read)
+    # Return to the real signed settings API with no synthetic responses.
+    page.goto(settings_url + "?forceLanguage=en", wait_until="domcontentloaded")
+    expect(page.locator("#downloader-settings-app").get_by_label(
+        "Notify me if a download fails")).to_be_visible(timeout=30_000)
+    print("Real Chromium: four initial settings read failures distinguish load/save, no writes, real form recovery PASS", flush=True)
+
+
 def check_settings_http_failure(page) -> None:
     """Exercise the actual bundled settings UI with synthetic failed writes.
 
@@ -1022,6 +1072,22 @@ def main() -> None:
         context = browser.new_context(viewport={"width": 1360, "height": 900})
         page = context.new_page()
         page.set_default_timeout(15_000)
+        # Status-only diagnostics: never emit URLs, headers, payloads, cookies
+        # or settings values. These distinguish a proxy HTTP error from a
+        # browser transport failure without changing any acceptance assertions.
+        def settings_response(response):
+            if response.request.method == "GET" and response.url.endswith("/user/api/settings"):
+                print(f"Settings GET response: HTTP {response.status}", flush=True)
+
+        def settings_request_failed(request):
+            if request.method == "GET" and request.url.endswith("/user/api/settings"):
+                import re
+                reason = re.fullmatch(r"net::ERR_[A-Z0-9_]+", request.failure or "")
+                print("Settings GET transport failure: " +
+                      (reason.group(0) if reason else "unclassified"), flush=True)
+
+        page.on("response", settings_response)
+        page.on("requestfailed", settings_request_failed)
         try:
             login(page)
             check_library(page)
@@ -1031,6 +1097,7 @@ def main() -> None:
             check_gallery_identity_selector(page)
             check_torrent_selector(page)
             check_real_native_job_journey(page)
+            check_settings_load_failure(page)
             check_settings_http_failure(page)
             check_hebrew_native_catalog(page)
             check_mobile_rtl_and_theme(page)

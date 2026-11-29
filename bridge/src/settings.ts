@@ -34,7 +34,10 @@ async function api<T>(path:string,method='GET',payload?:unknown):Promise<T>{
   const body=await response.json().catch(()=>null);
   if(!response.ok){
     const error=body as {detail?:string}|null;
-    throw new Error(error?.detail||t('downloader_bridge', 'Could not save settings.'));
+    const fallback=method==='GET'&&path==='/settings'
+      ? t('downloader_bridge', 'Could not load settings.')
+      : t('downloader_bridge', 'Could not save settings.');
+    throw new Error(error?.detail||fallback);
   }
   return body as T;
 }

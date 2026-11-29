@@ -262,7 +262,10 @@ test('Dashboard and native PHP headings use the shared catalog and logical menu 
 
 test('Native settings HTTP failure fallback uses the shared catalog and preserves server detail',()=>{
   const settings=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
-  assert.ok(settings.includes("throw new Error(error?.detail||t('downloader_bridge', 'Could not save settings.'))"));
-  assert.equal(typeof catalog.translations['Could not save settings.'],'string');
-  assert.notEqual(catalog.translations['Could not save settings.'],'Could not save settings.');
+  assert.match(settings,/const fallback=method==='GET'&&path==='\/settings'\s*\? t\('downloader_bridge', 'Could not load settings\.'\)\s*: t\('downloader_bridge', 'Could not save settings\.'\)/);
+  assert.ok(settings.includes('throw new Error(error?.detail||fallback)'));
+  for(const key of ['Could not load settings.','Could not save settings.']){
+    assert.equal(typeof catalog.translations[key],'string');
+    assert.notEqual(catalog.translations[key],key);
+  }
 });
