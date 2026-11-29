@@ -781,6 +781,48 @@ def check_hebrew_native_catalog(page) -> None:
     page.keyboard.press("Escape")
     print("Real Nextcloud native Hebrew catalog: Library and Link dialog render translated labels and validation PASS", flush=True)
 
+    # A translated form must use that same label when a write fails.
+    # Only the PUT is synthetic; signed reconciliation GET remains real.
+    page.goto(BASE + "/index.php/settings/user/downloader?forceLanguage=he",
+              wait_until="domcontentloaded")
+    settings = page.locator("#downloader-settings-app")
+    field_name = catalog["Notify me if a download fails"]
+    control = settings.get_by_label(field_name)
+    expect(control).to_be_visible(timeout=30_000)
+    original = control.is_checked()
+    pattern = "**/user/api/settings"
+    writes = []
+
+    def fail_settings_write(route):
+        if route.request.method == "PUT":
+            writes.append(True)
+            route.fulfill(status=503, json={"detail": "Synthetic settings error"})
+        else:
+            route.continue_()
+
+    page.route(pattern, fail_settings_write)
+    try:
+        with page.expect_response(
+            lambda response: response.url.endswith("/user/api/settings")
+            and response.request.method == "GET", timeout=30_000
+        ) as readback:
+            control.set_checked(not original)
+        assert readback.value.status == 200
+        assert readback.value.json()["notify_failed"] == original
+        status = settings.locator(".downloader-save-status")
+        expect(status).to_contain_text(catalog["Not saved: {fields}"].replace("{fields}", field_name))
+        expect(status).not_to_contain_text("notify_failed")
+        expect(settings.get_by_role("button", name=catalog["Retry saving"])).to_be_visible()
+        assert len(writes) == 1
+        capture(page, "settings-hebrew-reconciliation-label.png")
+        page.goto(BASE + "/index.php/apps/downloader_bridge/library",
+                  wait_until="domcontentloaded")
+        assert len(writes) == 1
+    finally:
+        page.unroute(pattern, fail_settings_write)
+    print("Real Chromium: Hebrew settings reconciliation uses translated field label, signed value unchanged PASS", flush=True)
+
+
 
 def check_mobile_rtl_and_theme(page) -> None:
     page.set_viewport_size({"width": 390, "height": 844})
