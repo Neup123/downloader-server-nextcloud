@@ -904,6 +904,13 @@ def check_mobile_rtl_and_theme(page) -> None:
 
 
 def main() -> None:
+    # Exercise the installed PHP Activity adapter and actual Nextcloud L10N factory.
+    import subprocess
+    subprocess.run(
+        ["docker", "exec", "-i", "--user", "www-data", "downloader-appapi-nextcloud", "php"],
+        input=(Path(__file__).parent / "native_activity_localization.php").read_text(encoding="utf-8"),
+        text=True, check=True, timeout=60,
+    )
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
         context = browser.new_context(viewport={"width": 1360, "height": 900})
