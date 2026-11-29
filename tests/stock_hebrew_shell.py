@@ -109,7 +109,7 @@ def probe(browser, name, locale, suffix=""):
         data["activated"] = (
             data["htmlLanguage"].lower().split("-")[0] == "he"
             and data["nextcloudLanguage"].lower().split("_")[0].split("-")[0] == "he"
-            and data["htmlDirection"] == "rtl"
+            # Stock Nextcloud applies RTL to body, not necessarily html.
             and data["bodyDirection"] == "rtl"
         )
         page.screenshot(path=str(ARTIFACTS / (name + ".png")), full_page=True, animations="disabled")
@@ -142,6 +142,8 @@ def main():
             report["cases"]["combined"] = probe(browser, "combined", "he-IL", "?forceLanguage=he")
             configure("ar", None, "ar")
             report["cases"]["arabic-control"] = probe(browser, "arabic-control", "ar")
+            control = report["cases"]["arabic-control"]
+            assert control["htmlLanguage"] == "ar" and control["nextcloudLanguage"] == "ar" and control["bodyDirection"] == "rtl", ("Arabic positive control failed", control)
         finally:
             browser.close()
             (ARTIFACTS / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
