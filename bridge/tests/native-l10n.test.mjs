@@ -146,7 +146,8 @@ test('Media and non-torrent picker controls use native translations',()=>{
 
 test('Native personal settings use translated static labels and placeholders without changing route IDs',()=>{
   const settings=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
-  const keys=[...settings.matchAll(/t\('downloader_bridge', '([^']+)'/g)].map(match=>match[1]);
+  const fieldLabels=readFileSync(new URL('../src/settings-field-labels.mjs',import.meta.url),'utf8');
+  const keys=[...(settings+fieldLabels).matchAll(/t\('downloader_bridge', '([^']+)'/g)].map(match=>match[1]);
   assert.ok(keys.length>=65);
   for(const key of keys)assert.equal(typeof catalog.translations[key],'string','Missing native settings translation: '+key);
   for(const key of ['Downloader settings','Choose folder','Use default','Current folder: /{path}','Default Files folder','Video folder','Default download quality','Connect my Files','Save Files connection','Notifications','Advanced — technical engine settings'])assert.ok(keys.includes(key),key);
