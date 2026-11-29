@@ -1,0 +1,79 @@
+name: Stock Nextcloud Hebrew shell acceptance
+
+on:
+  pull_request:
+    branches: [integration]
+    paths:
+      - ".github/workflows/stock-hebrew-shell.yml"
+      - "tests/stock_hebrew_shell.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stock-hebrew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start pinned unmodified stock Nextcloud
+        shell: bash
+        run: |
+          set -euo pipefail
+          password=$(python3 -c 'import secrets; print("nc-"+secrets.token_urlsafe(32))')
+          echo "::add-mask::$password"
+          echo "NEXTCLOUD_APP_PASSWORD=$password" >> "$GITHUB_ENV"
+          docker run --detach --name downloader-stock-hebrew-ci \
+            -p 127.0.0.1:8099:80 \
+            -e SQLITE_DATABASE=nextcloud.db \
+            -e NEXTCLOUD_ADMIN_USER=admin \
+            -e NEXTCLOUD_ADMIN_PASSWORD="$password" \
+            -e "NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 localhost" \
+            nextcloud:35.0.2-apache
+          docker image inspect nextcloud:35.0.2-apache --format '{{json .RepoDigests}}'
+      - name: Provision synthetic user on stock server
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, time
+          from urllib.request import urlopen
+          for _ in range(180):
+              try:
+                  with urlopen("http://127.0.0.1:8099/status.php", timeout=3) as response:
+                      status = json.load(response)
+                  if status.get("installed") and not status.get("maintenance"):
+                      print("Stock Nextcloud version:", status.get("versionstring"))
+                      break
+              except (OSError, ValueError):
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("Stock Nextcloud did not become ready")
+          PY
+          docker exec --user www-data downloader-stock-hebrew-ci php occ app:disable firstrunwizard
+          docker exec --user www-data -e OC_PASS="$NEXTCLOUD_APP_PASSWORD" downloader-stock-hebrew-ci php occ user:add --password-from-env alice
+          docker exec --user www-data downloader-stock-hebrew-ci php occ app:list --output=json | python3 -c 'import sys,json; x=json.load(sys.stdin); assert "downloader_bridge" not in x["enabled"]; print("Downloader bridge not installed/enabled in stock probe")'
+      - name: Run genuine Hebrew shell matrix in Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check playwright==1.57.0
+          google-chrome --version
+          python3 tests/stock_hebrew_shell.py
+      - name: Retain stock shell report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-hebrew-shell-evidence
+          path: stock-hebrew-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Remove disposable stock container and anonymous volumes
+        if: always()
+        shell: bash
+        run: |
+          if docker container inspect downloader-stock-hebrew-ci >/dev/null 2>&1; then
+            docker rm -f -v downloader-stock-hebrew-ci
+          fi
