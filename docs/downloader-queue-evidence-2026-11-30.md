@@ -463,3 +463,27 @@ Other assignments are dynamic text, translated status/tooltip values, or DOM plu
 This is a bounded source audit of the five named files and the inspected construction patterns; it is not a formal proof that every runtime string in every native or PHP surface is translated. Existing real Nextcloud catalog parity from workflow #46444913996 reports 368 Hebrew catalog keys with placeholder parity and extraction of 366 unique referenced keys; the native browser job passed Hebrew Library/Link dialog rendering. The exact-head invalid-date fallback run #46444913996 also passed `Real Chromium localized preview date: Oct 27, 2024 PASS`, with cleanup success.
 
 No code change was justified by this narrow audit, so no no-op code PR was created. This audit is recorded in the existing open draft documentation PR #264, targeting `integration`. Issue #190 remains open pending broader owner acceptance and the deferred stock Hebrew shell remains deferred.
+
+
+## RTL regression guard added — execution blocked by runner DNS (2026-11-30)
+
+The five-file native UI audit is now backed by a regression test at `bridge/tests/rtl-logical-css.test.mjs` on PR #262. It checks eight active native JS/TS surfaces for physical layout properties (`left/right`, physical inset, margin and padding) and includes positive/negative regex fixtures. Logical inset properties are deliberately excluded from the forbidden list; an initial draft incorrectly included `inset-inline-start/end`, and that test defect was corrected before the final commit.
+
+Commits:
+- Initial test: `dd79064ab0fe7bdc1840ae311e2e4edf055d47a1`.
+- Corrected physical/logical distinction: `969ed799f69fa64eac0bc15a00e551207f1af686`.
+- Final test file blob: `6a67edc3149bd226cb076281bbe37649da709113`.
+
+The test has not been executed. Attempt to obtain the repository and run the bridge suite locally:
+```sh
+git clone --depth 1 --branch review/190-all-localization-slices https://github.com/Neup123/downloader-server-nextcloud.git /tmp/downloader-review
+```
+Exact terminal error:
+```text
+fatal: unable to access 'https://github.com/Neup123/downloader-server-nextcloud.git/': Could not resolve host: github.com
+```
+The command stopped before checkout, `npm ci`, or `npm test`. GitHub connector readback confirms PR #262's head is `969ed799f69fa64eac0bc15a00e551207f1af686`, base `integration`, open draft, mergeable. At the time of recording, commit workflow lookup returned no runs for that exact head, so there is no remote execution result to substitute for the failed local attempt.
+
+This creates a useful RTL regression guard but it is **not closed as a tested item** until the bridge-package CI job or an equivalent test run executes it. Existing evidence from workflow #46444913996 still certifies the prior live Arabic RTL/dark-theme browser scenario, and the source scan still records zero physical layout declarations in the eight audited files. The new guard's execution is unverified.
+
+No issue closure, merge, production change, #191 implementation, #153/#19/#24 modification, or stock Hebrew shell activation.
