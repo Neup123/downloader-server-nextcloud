@@ -178,6 +178,7 @@ test('Core thumbnail, duration, dates and Live metadata survive without invented
       timestamp:1730000000,upload_date:'20241027',is_live:true},
     {index:3,title:'HTTP image',thumbnail:'http://cdn.example/cover.png',timestamp:1700000000},
     {index:4,title:'Unsafe image',thumbnail:'javascript:alert(1)',duration:0},
+    {index:5,title:'Invalid upload date with timestamp fallback',upload_date:'20240230',timestamp:1730000000},
   ]});
   assert.equal(rows[0].thumbnail,null);
   assert.equal(rows[0].duration,null);
@@ -204,7 +205,8 @@ test('Core thumbnail, duration, dates and Live metadata survive without invented
   assert.equal(rows[2].thumbnail,'http://cdn.example/cover.png');
   assert.equal(previewMeta(rows[2]),'Nov 14, 2023');
   assert.equal(rows[3].thumbnail,null);
-  assert.deepEqual(rows.map(r=>r.index),[1,2,3,4]);
+  assert.equal(previewMeta(rows[4]),'Oct 27, 2024');
+  assert.deepEqual(rows.map(r=>r.index),[1,2,3,4,5]);
   assert.match(dialog,/row\.is_live/);
   assert.match(dialog,/dl-entry-live-badge/);
   assert.match(dialog,/preview\?\.is_live===true/);
