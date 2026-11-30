@@ -781,6 +781,31 @@ def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
         raise AssertionError("Disposable Nextcloud did not restart after appearance update")
 
 
+
+def check_activity_feed_localization(page) -> None:
+    """Verify a real published synthetic Activity event renders in the installed feed."""
+    import subprocess
+
+    app = "downloader-appapi-nextcloud"
+    def occ(*args: str) -> str:
+        result = subprocess.run(
+            ["docker", "exec", "--user", "www-data", app, "php", "occ", *args],
+            check=True, capture_output=True, text=True, timeout=35,
+        )
+        return result.stdout.strip()
+
+    original_language = occ("user:setting", "alice", "core", "lang")
+    try:
+        occ("user:setting", "alice", "core", "lang", "he")
+        page.goto(BASE + "/index.php/apps/activity/", wait_until="domcontentloaded")
+        expected = "ההורדה הושלמה: Activity fixture.mp3"
+        expect(page.get_by_text(expected, exact=False)).to_be_visible(timeout=25_000)
+        print("Real Chromium: Hebrew native Activity feed subject renders for published disposable event PASS", flush=True)
+        capture(page, "27-activity-feed-hebrew.png")
+    finally:
+        occ("user:setting", "alice", "core", "lang", original_language)
+
+
 def check_unified_search_localization(page) -> None:
     """Exercise the actual Nextcloud unified-search UI under the user's Hebrew locale."""
     import subprocess
