@@ -78,7 +78,7 @@ function byteAmount(value, picker) {
 
 /** Core JobCard-compatible byte display. */
 export function downloadAmount(input) {
-  const n = Number(input);
+  const n = input == null ? NaN : Number(input);
   return Number.isFinite(n) && n>=0 ? byteAmount(n, false) : '—';
 }
 
