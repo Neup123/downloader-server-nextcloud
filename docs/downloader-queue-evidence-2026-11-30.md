@@ -89,4 +89,21 @@ Despite the harness failure, the raw CDP events were emitted before the failing 
 
 This establishes that in this disposable run a single cacheable HTTP 500 response was replayed from Chromium's disk cache. It explains the repeated browser-visible 500 observations in that run; they are not 14 independent confirmed server failures. It does not establish why the first server response was 500, nor prove that the historical production incident had the same cause.
 
-The separate exact-head rerun is still executing; until its terminal result and cleanup are retrieved, this is a diagnostic finding, not a closed root-cause investigation. No runtime/cache mitigation is applied. No production system is used.
+The diagnostic is not yet a closed root-cause investigation. No runtime/cache mitigation is applied. No production system is used.
+
+
+### Follow-up rerun and harness correction
+
+The exact-head rerun on commit `cc29d8b9272ef2862df98707f352ec87e9d95596` reached the same disposable Chromium scenario and reproduced the cache evidence. It then failed later at the abort-control selector because that second selector also indexed `row["phase"]` on CDP metadata rows. Exact terminal failure from [job 141868361137](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46424645156):
+
+```text
+tests/appapi_transport_probe.py line 168
+KeyError: 'phase'
+Process completed with exit code 1.
+```
+
+The second failure was corrected at [commit `ee04e97803ac32e8e5c964b1e0f58d0480af5ecd`](https://github.com/Neup123/downloader-server-nextcloud/commit/ee04e97803ac32e8e5c964b1e0f58d0480af5ecd). Both event-selection sites now use `.get("phase")`, so cache metadata rows without a phase are safely ignored by the Playwright terminal-event selectors.
+
+A third exact-head run is now queued/in progress: [AppAPI deployment acceptance #46425618676](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46425618676). Its terminal probe result and disposable cleanup are not yet available. The first two failures are retained; neither is represented as a successful diagnostic run.
+
+The second raw run independently reproduced the same cache behavior: the first `jobs` HTTP 500 response carried `private, max-age=3600`; subsequent repeated observations were disk-cache hits, not service-worker or prefetch-cache responses. This reinforces the disposable-run cache-replay finding but still does not identify the originating exception for the first 500 or establish the historical production incident's cause.
