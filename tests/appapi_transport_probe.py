@@ -165,7 +165,7 @@ def main():
                 finally:
                     page.unroute(match, abort_control)
                 aborted_rows = [row for row in report["browser_trace"]
-                                if row["phase"] == "intercepted-abort-control"
+                                if row.get("phase") == "intercepted-abort-control"
                                 and row["route"] == "settings" and row["outcome"] == "aborted"]
                 assert len(aborted_rows) == 1 and aborted_rows[0]["request"] is None
                 print("Browser-only intercepted abort classified without inventing server ID PASS", flush=True)
