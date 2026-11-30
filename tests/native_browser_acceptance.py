@@ -982,6 +982,7 @@ def check_progress_localization(page) -> None:
             ("he", "en_US", "בהורדה 62% · 3.0 מ״ב לשנייה", "בהורדה · 3.0 מ״ב לשנייה", "62%", "1.5 MiB"),
             ("en", "de_DE", "Downloading 62\u00a0% · 3,0 MB/s", "Downloading · 3,0 MB/s", "62\u00a0%", "1,5 MiB"),
         )
+        cases += (("en", "ar_EG", "Downloading ٦٢٪\u061c · ٣٫٠ MB/s", "Downloading · ٣٫٠ MB/s", "٦٢٪\u061c", "١٫٥ MiB"),)
         for language, locale, full, bubble, percent, size in cases:
             occ(locale)
             assert occ().stdout.strip() == locale
@@ -1025,7 +1026,7 @@ def check_progress_localization(page) -> None:
             occ(prior)
         assert occ("--default-value=__missing__").stdout.strip() == prior
     page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
-    print("Real Chromium: three native language/locale combinations, localized progress/bytes and picker totals, preference restored PASS", flush=True)
+    print("Real Chromium: four native language/locale combinations, localized progress/bytes and picker totals, preference restored PASS", flush=True)
 
 
 def check_mobile_rtl_and_theme(page) -> None:
