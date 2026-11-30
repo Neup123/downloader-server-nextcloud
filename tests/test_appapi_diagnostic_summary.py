@@ -105,6 +105,54 @@ class AppApiDiagnosticTests(unittest.TestCase):
         self.assertNotIn("fixture-secret", json.dumps(rows))
         self.assertNotIn("fixtureRequest123", json.dumps(rows))
 
+    def test_cache_provenance_is_route_scoped_and_redacted(self):
+        class CDP:
+            def __init__(self):
+                self.handlers = {}
+                self.sent = []
+            def send(self, name):
+                self.sent.append(name)
+            def on(self, name, callback):
+                self.handlers[name] = callback
+        class Context:
+            def __init__(self):
+                self.cdp = CDP()
+            def new_cdp_session(self, page):
+                return self.cdp
+        class Page:
+            def __init__(self):
+                self.context = Context()
+                self.handlers = {}
+            def on(self, name, callback):
+                self.handlers[name] = callback
+        rows = []
+        trace = BrowserTrace(rows.append)
+        page = Page()
+        trace.attach(page)
+        self.assertEqual(page.context.cdp.sent, ["Network.enable"])
+        callback = page.context.cdp.handlers["Network.responseReceived"]
+        callback({"response": {
+            "url": "https://nc.invalid" + PROXY_PREFIX + "jobs?token=fixture-secret",
+            "status": 500, "fromDiskCache": True, "fromServiceWorker": False,
+            "fromPrefetchCache": False,
+            "headers": {"x-request-id": "fixtureRequest123",
+                        "Cache-Control": "private, max-age=0",
+                        "Age": "0", "Set-Cookie": "fixture-secret"},
+        }})
+        callback({"response": {
+            "url": "https://nc.invalid" + PROXY_PREFIX + "settings-extra",
+            "status": 200, "fromDiskCache": False, "headers": {},
+        }})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["route"], "jobs")
+        self.assertEqual(rows[0]["status"], 500)
+        self.assertTrue(rows[0]["from_disk_cache"])
+        self.assertEqual(rows[0]["request"], request_key("fixtureRequest123"))
+        self.assertEqual(rows[0]["cache_headers"],
+                         {"cache-control": "private, max-age=0", "age": "0"})
+        self.assertNotIn("fixture-secret", json.dumps(rows))
+        self.assertNotIn("fixtureRequest123", json.dumps(rows))
+
     def test_browser_body_failure_after_headers_and_exclusions(self):
         class Request:
             url = PROXY_PREFIX + "settings"
