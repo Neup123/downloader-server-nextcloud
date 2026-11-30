@@ -820,7 +820,7 @@ def check_unified_search_localization(page) -> None:
         print("Unified search Hebrew probe panel:", panel.inner_text()[:2500].replace("\\n", " | "), flush=True)
         downloads = panel.get_by_role("heading", name="הורדות")
         expect(downloads).to_be_visible(timeout=25_000)
-        result = panel.get_by_role("option").filter(has_text="dummy.pdf")
+        result = panel.locator('a[href*="/apps/downloader_bridge/library?job=ci-first-use-user-job"]')
         try:
             expect(result).to_have_count(1, timeout=25_000)
         except Exception:
@@ -834,7 +834,7 @@ def check_unified_search_localization(page) -> None:
 
         # The provider must match both the original raw status and the translated label.
         search.fill("הושלמה")
-        expect(panel.get_by_role("option").filter(has_text="dummy.pdf")).to_have_count(1, timeout=25_000)
+        expect(panel.locator('a[href*="/apps/downloader_bridge/library?job=ci-first-use-user-job"]')).to_have_count(1, timeout=25_000)
         print("Real Chromium: Hebrew localized status term finds native unified-search result PASS", flush=True)
         search.fill("")
         page.keyboard.press("Escape")
