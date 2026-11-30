@@ -400,3 +400,22 @@ fail 0
 The new full disposable AppAPI run [#46443063476](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46443063476) is still running its ExApp deploy step at the time of this update. The previous full browser run already passed the preview-date rendering assertion; the new invalid-date fallback itself is currently proven by the unit/build workflow, not yet by a dedicated live browser fixture. Do not claim that additional live browser case has been exercised.
 
 No Core API behavior is changed. No changes to #153, #191, #19, #24 or stock Hebrew shell activation.
+
+
+## Invalid upload-date timestamp fallback — exact-head rerun status
+
+The previous full disposable AppAPI run [#46443063476](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46443063476), job `141933005946`, is now terminal-successful. All steps passed, including native Chromium, controlled transport probe, ExApp disable/unregister and disposable cleanup. It logs `Real Chromium localized preview date: Oct 27, 2024 PASS`. That run used the valid upload-date fixture; it does not exercise the newly added invalid-upload-date fallback.
+
+For the additional fallback-specific browser case, the current branch head is `16602d87a0bce34df9a9683af1c347344a98116c`. Its fresh workflows:
+- Preflight #46444913977: success.
+- Live disposable preflight #46444913879: success.
+- ExApp build/security #46444914045: still running at last retrieval.
+- Full disposable AppAPI #46444913996: still running at last retrieval.
+- Bridge build #46444913890: failed on unrelated browser measurement/focus tests:
+  - `Browser did not produce computed layout measurements`
+  - `Missing browser focus measurements`
+  - `Browser did not report focus state`
+
+The preview-date unit test itself passed in the prior bridge build at commit `b37383f57ecfb7cb3540b783e3f02c765874a48b`: `Core thumbnail, duration, dates and Live metadata survive without invented fields`, 172 tests, 170 pass, 0 fail, two skips. The current head's browser fallback assertion has not yet produced a terminal browser result. Do not mark the invalid-date fallback live browser acceptance complete until the full AppAPI run #46444913996 completes and its raw Chromium log explicitly prints the fallback result. The failed bridge run is not evidence that the date assertion failed; it failed in three separate browser measurement/focus tests.
+
+No production, #153, #191, #19, #24 or deferred stock Hebrew changes.
