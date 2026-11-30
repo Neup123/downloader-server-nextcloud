@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,deliveredFilesQuery} from '../src/download-labels.mjs';
+import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,pickerAmount,localizedNumber,localizedPercent,deliveredFilesQuery} from '../src/download-labels.mjs';
 
 test('safe titles and statuses use human file labels rather than job IDs or URL tokens', () => {
   const raw = {id:'123',status:'downloading',url:'https://example.org/media/video.mp4?token=secret'};
@@ -104,8 +104,8 @@ test('Hebrew complete progress messages use named placeholders and localized rat
     const cases=[
       [{},'בהורדה','בהורדה'],
       [{percent:62.2},'בהורדה 62%','בהורדה'],
-      [{speed_bytes_per_second:3145728},'בהורדה · 3.0 MB לשנייה','בהורדה · 3.0 MB לשנייה'],
-      [{percent:62.2,speed_bytes_per_second:3145728},'בהורדה 62% · 3.0 MB לשנייה','בהורדה · 3.0 MB לשנייה'],
+      [{speed_bytes_per_second:3145728},'בהורדה · 3.0 מ״ב לשנייה','בהורדה · 3.0 מ״ב לשנייה'],
+      [{percent:62.2,speed_bytes_per_second:3145728},'בהורדה 62% · 3.0 מ״ב לשנייה','בהורדה · 3.0 מ״ב לשנייה'],
     ];
     for(const [progress,full,bubble] of cases){
       assert.equal(downloadStatus({...job,progress}),full);
@@ -115,5 +115,33 @@ test('Hebrew complete progress messages use named placeholders and localized rat
   } finally {
     if(previous===undefined)delete globalThis.t;
     else globalThis.t=previous;
+  }
+});
+
+test('native regional locale controls numbers, percentage and both byte display policies',()=>{
+  const previous=globalThis.OC;
+  try {
+    globalThis.OC={getLocale:()=> 'de_DE'};
+    assert.equal(localizedNumber(1234),'1.234');
+    assert.equal(localizedPercent(62.2),'62\u00a0%');
+    assert.equal(downloadAmount(3*1024**2),'3,0 MB');
+    assert.equal(pickerAmount(1536),'1,5 KiB');
+    assert.equal(pickerAmount(3*1024**2),'3,0 MiB');
+    assert.equal(downloadAmount(1024**4),'1,0 TB');
+    assert.equal(downloadAmount(-1),'—');
+    assert.equal(pickerAmount(-1),'Size not available');
+    assert.equal(pickerAmount(1.5),'Size not available');
+    const job={url:'https://example.org/a',status:'downloading',progress:{percent:62.2,speed_bytes_per_second:3145728}};
+    assert.equal(downloadStatus(job),'Downloading 62\u00a0% · 3,0 MB/s');
+    assert.equal(downloadBubbleStatus(job),'Downloading · 3,0 MB/s');
+    globalThis.OC={getLocale:()=> 'ar_EG'};
+    assert.equal(localizedNumber(1234),'١٬٢٣٤');
+    assert.equal(downloadAmount(3*1024**2),'٣٫٠ MB');
+    assert.equal(localizedPercent(62.2),new Intl.NumberFormat('ar-EG',{style:'percent',maximumFractionDigits:0}).format(.622));
+    globalThis.OC={getLocale:()=> 'invalid_locale_!'};
+    assert.equal(downloadAmount(3*1024**2),'3.0 MB');
+  } finally {
+    if(previous===undefined)delete globalThis.OC;
+    else globalThis.OC=previous;
   }
 });

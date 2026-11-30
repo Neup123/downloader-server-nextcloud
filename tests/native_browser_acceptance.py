@@ -939,14 +939,17 @@ def check_hebrew_native_catalog(page) -> None:
 
 
 def check_progress_localization(page) -> None:
-    """Actual bundled native renderers with deterministic, read-only job fixtures.
+    """Live native rendering: regional preference is real, job bytes are fixtures.
 
-    Only GET job/library response bodies are mocked; no locale or DOM spoofing.
-    English/Hebrew native catalog is tested, not the stock Hebrew shell.
+    Locale is independent of translated app language. Change only synthetic
+    Alice's regional preference using supported occ, then restore it exactly.
+    No stock Hebrew shell configuration or simulated locale/DOM attributes.
     """
     import re
+    import subprocess
 
     pattern = re.compile(r"/user/api/(?:library|jobs)\?")
+    manifest_pattern = "**/user/api/torrent-manifest"
     job = {
         "id": "fixture-localized-progress", "url": "https://example.org/progress.mp4",
         "status": "downloading", "engine": "yt-dlp", "output_files": [],
@@ -961,18 +964,35 @@ def check_progress_localization(page) -> None:
         else:
             route.fulfill(json=[job])
 
+    def manifest(route):
+        route.fulfill(json={"files": [{"index": 1, "path": "Album/progress.mp3",
+                                      "name": "progress.mp3", "size_bytes": 1572864}]})
+
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice", "core", "locale"]
+    def occ(*args, check=True):
+        return subprocess.run(command + list(args), capture_output=True, text=True,
+                              check=check, timeout=35)
+    prior = occ("--default-value=__missing__").stdout.strip()
     page.route(pattern, fixture)
+    page.route(manifest_pattern, manifest)
     try:
-        for language, full, bubble in (
-            ("en", "Downloading 62% · 3.0 MB/s", "Downloading · 3.0 MB/s"),
-            ("he", "בהורדה 62% · 3.0 MB לשנייה", "בהורדה · 3.0 MB לשנייה"),
-        ):
+        cases = (
+            ("en", "en_US", "Downloading 62% · 3.0 MB/s", "Downloading · 3.0 MB/s", "62%", "1.5 MiB"),
+            ("he", "en_US", "בהורדה 62% · 3.0 מ״ב לשנייה", "בהורדה · 3.0 מ״ב לשנייה", "62%", "1.5 MiB"),
+            ("en", "de_DE", "Downloading 62\u00a0% · 3,0 MB/s", "Downloading · 3,0 MB/s", "62\u00a0%", "1,5 MiB"),
+        )
+        for language, locale, full, bubble, percent, size in cases:
+            occ(locale)
+            assert occ().stdout.strip() == locale
             response = page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=" + language,
                                  wait_until="domcontentloaded")
             assert response and response.status == 200
             row = page.locator('#downloader-library-app .library-row[data-job-id="fixture-localized-progress"]')
             expect(row.locator(".library-status")).to_have_text(full, timeout=25_000)
             expect(row.locator(".library-status")).to_have_attribute("title", full)
+            observed = page.evaluate("() => OC.getLocale()")
+            assert observed.replace("-", "_") == locale, (observed, locale)
             trigger = page.locator("#downloader-topbar-progress .dl-trigger")
             expect(trigger).to_be_visible(timeout=25_000)
             trigger.click()
@@ -981,13 +1001,31 @@ def check_progress_localization(page) -> None:
             header_row = popover.locator('.dl-job[data-job-id="fixture-localized-progress"]')
             expect(header_row.locator(".dl-job-state")).to_have_text(bubble)
             expect(header_row.locator(".dl-job-state")).to_have_attribute("title", full)
-            expect(header_row.locator(".dl-job-pct")).to_have_text("62%")
-            capture(page, "progress-localization-" + language + ".png")
+            expect(header_row.locator(".dl-job-pct")).to_have_text(percent)
+            capture(page, "progress-localization-" + language + "-" + locale + ".png")
+            popover.locator(".dl-popover-add").click()
+            dialog = page.locator("dialog.dl-link-dialog")
+            expect(dialog).to_be_visible()
+            dialog.locator("input[autocomplete='url']").fill(
+                "magnet:?xt=urn:btih:0123456789012345678901234567890123456789")
+            picker = dialog.locator(".dl-torrent-picker")
+            expect(picker).to_be_visible(timeout=20_000)
+            expect(picker.locator(".dl-torrent-file").first).to_contain_text(size)
+            expect(picker.locator(".dl-picker-count")).to_contain_text(size)
+            expect(picker.locator(".dl-torrent-folder-size").first).to_contain_text(size)
+            capture(page, "picker-localization-" + language + "-" + locale + ".png")
             page.keyboard.press("Escape")
-        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+            print("Real native numeric rendering:", language, observed, full, size, "PASS", flush=True)
     finally:
         page.unroute(pattern, fixture)
-    print("Real Chromium: English/Hebrew complete progress labels in Library and header, no duplicated percent PASS", flush=True)
+        page.unroute(manifest_pattern, manifest)
+        if prior == "__missing__":
+            occ("--delete")
+        else:
+            occ(prior)
+        assert occ("--default-value=__missing__").stdout.strip() == prior
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    print("Real Chromium: three native language/locale combinations, localized progress/bytes and picker totals, preference restored PASS", flush=True)
 
 
 def check_mobile_rtl_and_theme(page) -> None:

@@ -356,7 +356,15 @@ OC.L10N.register("downloader_bridge", {
   "Download updated: %s": "ההורדה עודכנה: %s",
   "Completed": "הושלמה",
   "Unknown status: %s": "מצב לא ידוע: %s",
-  "Downloading {percent}% · {speed}/s": "בהורדה {percent}% · {speed} לשנייה",
-  "Downloading {percent}%": "בהורדה {percent}%",
-  "Downloading · {speed}/s": "בהורדה · {speed} לשנייה"
+  "Downloading {percent} · {speed}/s": "בהורדה {percent} · {speed} לשנייה",
+  "Downloading {percent}": "בהורדה {percent}",
+  "Downloading · {speed}/s": "בהורדה · {speed} לשנייה",
+  "{size} B": "{size} בייט",
+  "{size} KB": "{size} ק״ב",
+  "{size} MB": "{size} מ״ב",
+  "{size} GB": "{size} ג״ב",
+  "{size} TB": "{size} ט״ב",
+  "{size} KiB": "{size} KiB",
+  "{size} MiB": "{size} MiB",
+  "{size} selected": "נבחרו {size}"
 }, "nplurals=2; plural=(n != 1);");
