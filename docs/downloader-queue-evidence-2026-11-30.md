@@ -261,3 +261,41 @@ I re-fetched the current GitHub issue records for #136, #138, #137, #153, #155, 
 No remaining end-to-end code item is demonstrated to be unblocked under the active restrictions. #138 is the nearest implementation candidate, but it is dependent on read-only #153. #136, #170, #191 and #195 each have explicit non-code acceptance or administrative gates. #155/#156/#158/#159 depend on Core behavior not yet established by their own open issue definitions.
 
 This is an evidence-backed queue disposition only. It does not close any issue or claim that the Downloader backlog is complete. No production target was tested, no owner approval was inferred, no stock Hebrew shell was activated, and no change was made to #19, #24 or #153.
+
+
+## Content-Type provenance and exact AppAPI cache branch — fresh run #46430104813
+
+The exact-head disposable workflow [#46430104813](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46430104813), job `141887284487`, is now terminal-successful. All steps passed, including Chromium, transport probe, diagnostic summary, ExApp disable/unregister and disposable cleanup.
+
+The new CDP content-type instrumentation records the first jobs 500 response as:
+
+```json
+{
+  "route": "jobs",
+  "status": 500,
+  "mime_type": "text/plain",
+  "from_disk_cache": false,
+  "cache_headers": {
+    "cache-control": "private, max-age=3600, must-revalidate",
+    "content-type": "text/plain; charset=utf-8",
+    "date": "Mon, 30 Nov 2026 13:39:40 GMT",
+    "expires": "Mon, 30 Nov 2026 14:39:40 GMT"
+  }
+}
+```
+
+Subsequent identical route/status events report `from_disk_cache=true`. No event reports service-worker or prefetch-cache use.
+
+This now identifies the specific cache-rule condition in the pinned AppAPI 35.0.0 source: the response Content-Type is `text/plain; charset=utf-8`, whereas `ExAppProxyController::createProxyResponse()` excludes only the exact header value `application/json` (and `application/x-tar`). It is non-HTML, has no upstream cache-control header before proxy policy, and is not a redirect; AppAPI consequently applies its one-hour cache policy to the 500. Chromium then replays that cached error.
+
+This closes the **disposable-run cache provenance** question: an upstream text/plain HTTP 500 was made cacheable by the AppAPI 35 proxy policy and then replayed by Chromium. It does not identify which Downloader ExApp handler or dependency emitted the initial text/plain 500, and it does not prove that the historical production incident's original /me or /settings errors had the same Content-Type or cause.
+
+The same successful job reports:
+```text
+Normal proxy bursts: 32/32 real GETs passed without retry
+Controlled proxy failure: 4/4 actual 500s, matching routes/request hashes, 4/4 recovery GETs PASS
+APPAPI_DIAGNOSTIC_SUMMARY matched=4 malformed=0
+```
+All four controlled failures correlated with Nextcloud AppAPI `GuzzleHttp\\Exception\\ConnectException`, cURL 6; all four one-shot recovery GETs returned HTTP 200. Cleanup succeeded.
+
+No runtime or upstream AppAPI policy change was made. A production fix is not justified until the historical first-response source and intended caching semantics are established.
