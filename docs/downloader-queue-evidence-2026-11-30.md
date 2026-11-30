@@ -374,3 +374,29 @@ The same job also passed:
 - Removal of all disposable containers, volumes and network.
 
 All job steps concluded success; the disposable cleanup step explicitly concluded success. This closes live browser acceptance for the preview-date localization slice. It does not activate the stock Hebrew shell, which remains deferred.
+
+
+## Preview-date invalid-source fallback — 2026-11-30
+
+A further edge case was found in the newly localized preview-date formatter: Core may supply both `upload_date` and a Unix `timestamp`. The normalized date string can match the eight-digit shape but still be an impossible calendar date (for example `20240230`). Previously, a truthy but invalid upload_date prevented the valid timestamp from being used.
+
+The review branch now formats the upload date first and falls back to the timestamp when that date fails strict calendar validation:
+- Source commit: `dc7af79e62692ebe13ac89ab86bb9f5edb4980f4`.
+- Test commit: `b37383f57ecfb7cb3540b783e3f02c765874a48b`.
+- Source: `bridge/src/link-first-dialog.mjs`, blob `516bdb8dae7ecaa52621814745c0bf670b777ba7`.
+- Test: `bridge/tests/files-dialog.test.mjs`, blob `bc96af227e7d669541b794175ba825acb52d3822`.
+
+The regression fixture includes `upload_date: '20240230'` and a valid timestamp for 2024-10-27; the expected preview metadata is `Oct 27, 2024`. Existing locale assertions for en-US, de-DE and he-IL, malformed values and valid upload dates remain in the same test.
+
+Fresh exact-head bridge workflow [#46443063442](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46443063442), job `141933003717`, completed success. Raw output:
+```text
+✔ Core thumbnail, duration, dates and Live metadata survive without invented fields
+tests 172
+pass 170
+fail 0
+```
+(two skips). Fresh preflight [#46443063441](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46443063441), ExApp build/security [#46443063477](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46443063477), and disposable Nextcloud preflight [#46443063460](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46443063460) also completed success.
+
+The new full disposable AppAPI run [#46443063476](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46443063476) is still running its ExApp deploy step at the time of this update. The previous full browser run already passed the preview-date rendering assertion; the new invalid-date fallback itself is currently proven by the unit/build workflow, not yet by a dedicated live browser fixture. Do not claim that additional live browser case has been exercised.
+
+No Core API behavior is changed. No changes to #153, #191, #19, #24 or stock Hebrew shell activation.
