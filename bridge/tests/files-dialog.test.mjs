@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {SKIPPED_DETAIL} from '../src/download-labels.mjs';
 import {filesJobRequest, selectedMediaFormat, playlistIndices} from '../src/files-dialog-payload.mjs';
 import {classifyPreview, looksLikeDirectFile, chooseFiltered, previewRows, previewMeta,
-  appendPreviewPage, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
+  appendPreviewPage, localizedPreviewDate, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
   shouldDisableSubtitleLanguage} from '../src/link-first-dialog.mjs';
 
 const source=readFileSync(new URL('../src/bridge.ts',import.meta.url),'utf8');
@@ -185,7 +185,21 @@ test('Core thumbnail, duration, dates and Live metadata survive without invented
   assert.equal(rows[0].is_live,null);
   assert.equal(previewMeta(rows[0]),'');
   assert.equal(rows[1].thumbnail,'https://cdn.example/real.jpg');
-  assert.equal(previewMeta(rows[1]),'2024-10-27 · 1:21');
+  const originalOC=globalThis.OC;
+  try {
+    globalThis.OC={getLocale:()=> 'en-US'};
+    assert.equal(localizedPreviewDate('20241027'),'Oct 27, 2024');
+    assert.equal(localizedPreviewDate(1730000000),'Oct 27, 2024');
+    assert.equal(previewMeta(rows[1]),'Oct 27, 2024 · 1:21');
+    globalThis.OC={getLocale:()=> 'de-DE'};
+    assert.equal(localizedPreviewDate('20241027'),'27.10.2024');
+    globalThis.OC={getLocale:()=> 'he-IL'};
+    assert.equal(localizedPreviewDate('20241027'),'27 באוק׳ 2024');
+    assert.equal(localizedPreviewDate('20240230'),'');
+    assert.equal(localizedPreviewDate('not-a-date'),'');
+  } finally {
+    if(originalOC===undefined)delete globalThis.OC;else globalThis.OC=originalOC;
+  }
   assert.equal(rows[1].is_live,true);
   assert.equal(rows[2].thumbnail,'http://cdn.example/cover.png');
   assert.equal(previewMeta(rows[2]),'2023-11-14');
