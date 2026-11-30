@@ -110,7 +110,7 @@ export function downloadStatusDetail(job) {
  * @param {Job} job
  */
 function downloadingLabel(job, showPercentage) {
-  const percentage = Number(job.progress?.percent);
+  const percentage = job.progress?.percent;
   const percent = showPercentage && Number.isFinite(percentage)
     ? localizedPercent(percentage) : null;
   const rate = Number(job.progress?.speed_bytes_per_second);
