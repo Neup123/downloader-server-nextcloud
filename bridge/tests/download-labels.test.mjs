@@ -148,3 +148,11 @@ test('native regional locale controls numbers, percentage and both byte display 
     else globalThis.OC=previous;
   }
 });
+
+
+test('unknown byte counts never display as genuine zero bytes', () => {
+  assert.equal(downloadAmount(null), '—');
+  assert.equal(downloadAmount(undefined), '—');
+  assert.equal(downloadAmount(0), '0 B');
+  assert.equal(downloadAmount(1024), '1.0 KB');
+});
