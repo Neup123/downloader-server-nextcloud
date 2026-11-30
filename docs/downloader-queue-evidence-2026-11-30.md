@@ -142,3 +142,35 @@ The raw CDP log contains 15 `jobs` HTTP 500 cache-provenance events. Thirteen re
 Normal baseline traffic independently passed 32/32 requests across the four routes. The controlled stop independently produced the expected four real 500s and four successful recovery GETs.
 
 **Conclusion boundary:** the disposable experiment now proves the browser can replay a cached HTTP 500 for the jobs route, and the controlled outage diagnostic can correlate real server-side connection failures to route and hashed request ID. It does not prove that the historical production incident began with the same first 500, nor identify the original exception that generated that first cacheable response. No production cache policy or runtime code was changed. The historical incident remains open.
+
+
+## Terminal verification of the third cache-provenance run
+
+The corrected third run is terminal-successful: [AppAPI deployment acceptance #46425618676](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46425618676), job `141871683664`.
+
+All job steps relevant to this bounded diagnostic completed successfully:
+- Disposable Nextcloud 35 startup and AppAPI Deploy Daemon registration.
+- ExApp build/deploy, native PHP bridge install, signing and authenticated proxy checks.
+- Native unified search and Chromium UI acceptance.
+- Four-route transport probe and controlled failure correlation.
+- Sanitized browser evidence and diagnostic summary.
+- ExApp disable/unregister and disposable container/volume/network cleanup.
+
+Exact raw output:
+```text
+Normal proxy bursts: 32/32 real GETs passed without retry
+Controlled proxy failure: 4/4 actual 500s, matching routes/request hashes, 4/4 recovery GETs PASS
+APPAPI_DIAGNOSTIC_SUMMARY matched=4 malformed=0
+```
+
+The controlled outage produced four distinct request hashes, each correlated to the correct route and a Nextcloud AppAPI warning with `GuzzleHttp\\Exception\\ConnectException`, cURL 6:
+- cookies: `b20a2849f0e39dda`
+- me: `a0186ca785b81d82`
+- settings: `22f6916189803c04`
+- jobs: `33ddf7e1bb6ca1b9`
+
+The four single recovery GETs returned HTTP 200 with valid JSON. The measured requests were not retried. Cleanup completed successfully.
+
+In the same run, the raw CDP events show 15 jobs HTTP 500 cache-provenance events. Thirteen were disk-cache hits; none came from service-worker or prefetch cache. They carried `Cache-Control: private, max-age=3600, must-revalidate`, Date `13:13:09 GMT`, Expires `14:13:10 GMT`. This is direct evidence of replay of a cacheable jobs 500 response within the disposable browser run.
+
+The experiment proves the cache-replay mechanism and the controlled transport diagnostic independently. It does **not** prove the originating cause of the first cacheable 500 or that the historical production incident shared this mechanism. No runtime/cache mitigation is applied; production is untouched.
