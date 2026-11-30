@@ -1358,6 +1358,8 @@ def main() -> None:
             check_torrent_selector(page)
             trace.phase = "job-journey"
             check_real_native_job_journey(page)
+            trace.phase = "activity-feed-localization"
+            check_activity_feed_localization(page)
             trace.phase = 'unified-search-localization'
             check_unified_search_localization(page)
             trace.phase = "synthetic-read-failure"
