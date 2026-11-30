@@ -323,3 +323,28 @@ The final disposable AppAPI browser run [#46437020537](https://github.com/Neup12
 Unit tests exercise en-US (`Oct 27, 2024`), de-DE (`27.10.2024`), he-IL, timestamps, strict invalid calendar dates and malformed strings. They prove locale formatting behavior in Node; they are not a substitute for the pending live Chromium rendering.
 
 No changes to Core issue #153, #191, the deferred stock Hebrew shell, #19 or #24. No production changes or merges.
+
+
+## Preview-date localization follow-up — corrected unit acceptance and live browser status
+
+The localized preview-date formatter and its tests are committed on the existing #190 review branch:
+- implementation: `226943001113b1bddb643128344ac3865550aa5e`
+- unit assertions: `36727f0c0d72e3851fcded8cbf166c43f75dba74`
+- strict YYYYMMDD regex correction: `2918f5181a25c82ba0aa3625a429411bf17f40b6`
+- corrected English expected label: `ecfb709fce52e3a1904123830172200011a030d7`
+- live browser assertion addition: `5decedab967b67281cee72cf6744f5928f3be65b`
+
+The live browser assertion uses a synthetic media-preview response for a single dated entry, reads the actual Nextcloud `OC.getLocale()`, derives the expected medium date with browser `Intl.DateTimeFormat`, and compares it with the native dialog's rendered `<small>` metadata. It does not spoof the locale or alter the real user's settings.
+
+The first live run after adding the formatter, [#46436581899](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46436581899), failed because the strict YYYYMMDD regex was over-escaped; the failure was `'' !== 'Oct 27, 2024'`. The regex was corrected and the old fixed-ISO expectation updated. The corrected bridge workflow [#46439138057](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439138057) completed success. Its raw output shows:
+```text
+✔ Core thumbnail, duration, dates and Live metadata survive without invented fields
+tests 172
+pass 170
+fail 0
+```
+(two pre-existing skips).
+
+Preflight [#46439137950](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439137950) and ExApp build/security [#46439138492](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439138492) also completed success.
+
+The new exact-head disposable AppAPI browser workflow [#46439138024](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439138024) is still in progress at the time of this record. It has passed initial disposable Nextcloud setup, AppAPI daemon registration and Docker lifecycle, but has not yet reached/finished the native browser assertion step. Therefore the browser-rendered preview date assertion and final disposable cleanup are not certified yet. Unit/build acceptance is green; live browser acceptance remains pending.
