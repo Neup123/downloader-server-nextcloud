@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,pickerAmount,localizedNumber,localizedPercent,deliveredFilesQuery} from '../src/download-labels.mjs';
+import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,pickerAmount,localizedNumber,localizedPercent,localizedDateTime,deliveredFilesQuery} from '../src/download-labels.mjs';
 
 test('safe titles and statuses use human file labels rather than job IDs or URL tokens', () => {
   const raw = {id:'123',status:'downloading',url:'https://example.org/media/video.mp4?token=secret'};
@@ -156,3 +156,24 @@ test('unknown byte counts never display as genuine zero bytes', () => {
   assert.equal(downloadAmount(0), '0 B');
   assert.equal(downloadAmount(1024), '1.0 KB');
 });
+
+test('provenance timestamps follow the actual Nextcloud regional locale with invalid-date fallback',()=>{
+  const previous=globalThis.OC;
+  try {
+    const instant='2024-10-27T13:05:00.000Z';
+    globalThis.OC={getLocale:()=> 'en_US'};
+    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('en-US').format(new Date(instant)));
+    globalThis.OC={getLocale:()=> 'de_DE'};
+    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('de-DE').format(new Date(instant)));
+    globalThis.OC={getLocale:()=> 'he_IL'};
+    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('he-IL').format(new Date(instant)));
+    globalThis.OC={getLocale:()=> 'invalid_locale_!'};
+    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('en-US').format(new Date(instant)));
+    assert.equal(localizedDateTime('not-a-date'),'');
+    assert.equal(localizedDateTime(null),'');
+  } finally {
+    if(previous===undefined)delete globalThis.OC;
+    else globalThis.OC=previous;
+  }
+});
+
