@@ -975,7 +975,8 @@ def check_progress_localization(page) -> None:
                               check=check, timeout=35)
     prior = occ("--default-value=__missing__").stdout.strip()
     def layout(*args):
-        return subprocess.run(command[:-2] + ["dashboard", "layout"] + list(args),
+        return subprocess.run(["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+                              "php", "occ", "user:setting", "alice", "dashboard", "layout"] + list(args),
                               capture_output=True, text=True, check=True, timeout=35)
     prior_layout = layout("--default-value=__missing__").stdout.strip()
     page.route(pattern, fixture)
