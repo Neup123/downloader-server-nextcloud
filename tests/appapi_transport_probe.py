@@ -83,7 +83,7 @@ def await_finished(page, trace_rows, measured, phase, http_status):
     deadline = time.monotonic() + 5
     while True:
         actual = {row["request"]: row for row in trace_rows
-                  if row["phase"] == phase and row["request"] in expected}
+                  if row.get("phase") == phase and row.get("request") in expected}
         if len(actual) == len(expected):
             break
         if time.monotonic() >= deadline:
