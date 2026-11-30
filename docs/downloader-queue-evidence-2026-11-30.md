@@ -65,3 +65,28 @@ Issues #19, #24 and #153 remain outside this evidence/documentation slice and mu
 ## Verification method
 
 Evidence was retrieved from the linked repository's GitHub issue/PR records, commit metadata, exact source file blobs, workflow job summaries and raw job logs on 2026-11-30. This document preserves the distinction between observed test output, merged implementation, open approval gates and unproven acceptance.
+
+
+## New HTTP 500 cache-provenance observation — 2026-11-30
+
+The first live run of the new Chromium CDP cache collector is [workflow #46422306143, job 141860309938](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46422306143/job/141860309938). The full job failed in the probe's event-join assertion before its controlled outage stage. Exact failure:
+
+```text
+tests/appapi_transport_probe.py line 86, in await_finished
+KeyError: 'phase'
+Process completed with exit code 1.
+```
+
+This was a test-harness defect: the newly added CDP cache-provenance metadata rows intentionally do not carry the Playwright terminal-event `phase` field, while the join comprehension indexed it unconditionally. The fix is committed on the review branch at [`cc29d8b9272ef2862df98707f352ec87e9d95596`](https://github.com/Neup123/downloader-server-nextcloud/commit/cc29d8b9272ef2862df98707f352ec87e9d95596); it uses defensive `.get()` for optional metadata fields. Exact-head full CI is still in progress at [AppAPI run #46424645156](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46424645156).
+
+Despite the harness failure, the raw CDP events were emitted before the failing join. Independent parsing of the raw job log found:
+
+- 14 completed browser observations for `jobs` with HTTP 500.
+- All 14 terminal Playwright observations shared hashed request identity `d7f4dd4c18afc05a`.
+- 14 CDP cache-provenance observations for the same route/status; 13 reported `fromDiskCache=true`, zero reported service-worker or prefetch-cache use.
+- The response headers on all 14 were `Cache-Control: private, max-age=3600, must-revalidate`, with `Date: Mon, 30 Nov 2026 12:53:32 GMT` and `Expires: Mon, 30 Nov 2026 13:53:32 GMT`.
+- The first event reported `fromDiskCache=false`; the subsequent 13 were disk-cache hits. Browser terminal rows repeated the same request hash and returned in approximately 1 ms in the repeated observations.
+
+This establishes that in this disposable run a single cacheable HTTP 500 response was replayed from Chromium's disk cache. It explains the repeated browser-visible 500 observations in that run; they are not 14 independent confirmed server failures. It does not establish why the first server response was 500, nor prove that the historical production incident had the same cause.
+
+The separate exact-head rerun is still executing; until its terminal result and cleanup are retrieved, this is a diagnostic finding, not a closed root-cause investigation. No runtime/cache mitigation is applied. No production system is used.
