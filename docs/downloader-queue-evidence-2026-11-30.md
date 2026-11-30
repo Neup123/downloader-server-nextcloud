@@ -209,3 +209,30 @@ By contrast, when `requestToExApp2()` returns an HTTP response object with statu
 Therefore, the one-hour cache header observed on the disposable jobs 500 is evidence that this response took the proxied-response branch, not the controller's array/transport-exception branch. It was an upstream HTTP 500 response returned through AppAPI, then made cacheable by AppAPI's proxy cache rule. This narrows the disposable-run source path substantially.
 
 It still does not identify which ExApp handler or dependency generated that upstream 500, and does not establish that the historical production /me or /settings 500s followed the same branch. The current fresh run that additionally records Content-Type is still in progress; the originating production incident remains unproven.
+
+
+## Next-item selection audit — fresh repository evidence (2026-11-30)
+
+The next independent implementation candidate was re-evaluated from current GitHub issue state rather than inferred from the previous queue summary.
+
+### #138 link-first dialog
+
+- Prerequisite issue [#137](https://github.com/Neup123/downloader-server-nextcloud/issues/137), "Remove the presets concept entirely", is **closed** with state_reason `completed` (closed 2026-11-10).
+- The #138 body explicitly says it depends on #137; that prerequisite is therefore satisfied.
+- However, #138 cannot be completed without [Core gap issue #153](https://github.com/Neup123/downloader-server-nextcloud/issues/153), which remains **open** and explicitly documents missing extractor metadata, pagination, gallery-dl preview, CBZ packaging, torrent manifests and direct-file HEAD metadata. It also documents that seeding must be disabled at Core startup, not only on the signed Nextcloud submission path.
+- Owner's standing instruction for this drive keeps #153 read-only. Consequently #138 is not an unblocked end-to-end implementation item. Do not invent placeholder metadata or bypass the Core API gap.
+
+### Other remaining candidates
+
+- #191: prototype review/owner approval is still a prerequisite for native directory-backed administrator UI. Do not implement the gated surface.
+- #136: its acceptance requires the original QA-rig reproduction; the only known running standalone app is not an approved disposable test target. Do not test against it.
+- #170: final owner visual acceptance is still required; no owner sign-off is inferred from geometry tests.
+- #155/#156/#158/#159: require unfinished Core provider, background-service or captcha contracts; UI-only changes would invent behavior.
+- #195: branch-ruleset administrative enforcement still requires GitHub administration capability; previous administration API attempt returned HTTP 403. Do not claim enforcement from workflow checks alone.
+- #190: the verified combined localization candidate has its completed slices documented in PR #262; the explicitly deferred stock Hebrew shell activation is not available as an implementation item under the owner's instruction. No additional unverified slice was selected merely to manufacture a PR.
+
+### Decision
+
+At this inspection point, no remaining end-to-end code item is proven unblocked under the active restrictions (no production tests, no use of the running standalone app as a test target, #153/#19/#24 read-only, #191 approval gate preserved, and stock Hebrew shell deferred). The concrete next dependency in the #138 chain is Core issue #153, but it is explicitly excluded from implementation in this drive. This is a verified queue blocker, not a claim that the Downloader backlog is complete.
+
+No source/runtime change, merge, deployment, production request or issue closure was performed by this audit.
