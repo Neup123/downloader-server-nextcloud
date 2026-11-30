@@ -19,7 +19,7 @@ const nativeSurfaces=[
 // These properties encode physical layout direction. Border-right is
 // intentionally excluded: the torrent expander draws a chevron with it and
 // explicitly mirrors that glyph under :dir(rtl).
-const physicalLayout=/["']?(?:left|right|inset-left|inset-right|margin-left|margin-right|padding-left|padding-right)\s*:/i;
+const physicalLayout=/(?:^|[;{])\s*["']?(?:left|right|inset-left|inset-right|margin-left|margin-right|padding-left|padding-right)\s*:/i;
 
 test('physical CSS layout directions are rejected by the source guard',()=>{
   assert.match('right: 0',physicalLayout);
