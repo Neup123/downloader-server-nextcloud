@@ -64,6 +64,34 @@ class BrowserTrace:
         page.on("response", self.response)
         page.on("requestfinished", self.finished)
         page.on("requestfailed", self.failed)
+        # Chromium CDP reports whether each real proxy response came from
+        # disk cache, service worker, or prefetch. Never emit URL/query/header
+        # values except a small explicit cache metadata allowlist.
+        self.cdp = page.context.new_cdp_session(page)
+        self.cdp.send("Network.enable")
+        self.cdp.on("Network.responseReceived", self.cache_provenance)
+
+    def cache_provenance(self, event):
+        response = event.get("response") if isinstance(event, dict) else None
+        if not isinstance(response, dict) or proxy_route(response.get("url")) is None:
+            return
+        headers = response.get("headers")
+        headers = headers if isinstance(headers, dict) else {}
+        safe_headers = {}
+        for name in ("cache-control", "age", "expires", "pragma", "date", "vary"):
+            value = next((v for k, v in headers.items() if str(k).lower() == name), None)
+            if isinstance(value, str) and len(value) <= 256 and "\\r" not in value and "\\n" not in value:
+                safe_headers[name] = value
+        self.emit({
+            "event": "cache-provenance",
+            "route": proxy_route(response.get("url")),
+            "status": response.get("status") if isinstance(response.get("status"), int) else None,
+            "request": request_key(headers.get("x-request-id")),
+            "from_disk_cache": response.get("fromDiskCache") is True,
+            "from_service_worker": response.get("fromServiceWorker") is True,
+            "from_prefetch_cache": response.get("fromPrefetchCache") is True,
+            "cache_headers": safe_headers,
+        })
 
     def started(self, request):
         route = proxy_route(request.url)
