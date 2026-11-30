@@ -14,6 +14,7 @@
     button,input{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.55}
     :is(button,input,summary):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
     .icon{display:inline-grid;place-items:center;min-width:42px;height:42px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+    #filter button[aria-pressed=true]{background:var(--chip);border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand);font-weight:650}
     .primary{background:#006ba6;color:white;border-radius:8px;padding:.7rem 1rem;font-weight:650}
     .primary:disabled{background:#5d839b}
     .chip{display:inline-flex;gap:.4rem;align-items:center;padding:.25rem .35rem .25rem .7rem;border-radius:999px;background:var(--chip);border:1px solid var(--line)}
@@ -38,7 +39,7 @@
       </div>
       <div class="utility flex items-center gap-2">
         <span class="text-sm muted">Administrator · Synthetic demonstration</span>
-        <button id="language" class="icon" type="button" title="Switch language" aria-label="Switch language">EN</button>
+        <button id="language" class="icon" type="button" title="Preview right-to-left layout (English demo)" aria-label="Preview right-to-left layout" aria-pressed="false">LTR</button>
         <button id="theme" class="icon" type="button" title="Switch light/dark theme" aria-label="Switch light/dark theme">◐</button>
       </div>
     </div>
@@ -100,7 +101,7 @@
   ];
   const directory=[...people,...groups];
   let saved={users:new Set(['demo-user-anna']),groups:new Set(['demo-group-volunteers'])};
-  let selected=clone(saved),filter='all',hebrew=false;
+  let selected=clone(saved),filter='all',rtl=false;
   const el=id=>document.getElementById(id);
   const byId=id=>directory.find(item=>item.id===id);
   const same=()=>['users','groups'].every(kind=>selected[kind].size===saved[kind].size&&[...selected[kind]].every(x=>saved[kind].has(x)));
@@ -165,11 +166,12 @@
     el('theme').title=dark?'Switch to dark theme':'Switch to light theme';
   });
   el('language').addEventListener('click',()=>{
-    hebrew=!hebrew;
-    document.documentElement.lang=hebrew?'he':'en';
-    document.documentElement.dir=hebrew?'rtl':'ltr';
-    el('language').textContent=hebrew?'HE':'EN';
-    // Mock labels remain English: full i18n requires real Nextcloud catalogs.
+    rtl=!rtl;
+    document.documentElement.dir=rtl?'rtl':'ltr';
+    el('language').textContent=rtl?'RTL':'LTR';
+    el('language').setAttribute('aria-pressed',String(rtl));
+    el('language').title=rtl?'Return to left-to-right layout':'Preview right-to-left layout (English demo)';
+    // Keep lang=en: this is direction-only, not a Hebrew translation.
   });
   render();
 })();

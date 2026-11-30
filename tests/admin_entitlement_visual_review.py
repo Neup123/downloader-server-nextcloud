@@ -39,6 +39,9 @@ def geometry(page, name, width, direction, dark):
             main:rect(box), grid:getComputedStyle(grid).gridTemplateColumns,
             display:getComputedStyle(grid).display,
             direction:getComputedStyle(document.documentElement).direction,
+            lang:document.documentElement.lang,
+            directionToggle:document.querySelector("#language").textContent,
+            filterButtons:[...document.querySelectorAll("#filter button")].map(b=>({pressed:b.getAttribute("aria-pressed"),background:getComputedStyle(b).backgroundColor,border:getComputedStyle(b).borderColor,weight:getComputedStyle(b).fontWeight,shadow:getComputedStyle(b).boxShadow})),
             theme:document.documentElement.dataset.theme || 'light',
             bodyBackground:getComputedStyle(document.body).backgroundColor,
             bodyColor:getComputedStyle(document.body).color,
@@ -57,6 +60,12 @@ def geometry(page, name, width, direction, dark):
     assert data["main"]["width"] <= 1025, data["main"]
     assert data["direction"] == direction and data["theme"] == ("dark" if dark else "light")
     assert data["noticeBorderStart"] == "4px"
+    assert data["lang"] == "en" and data["directionToggle"] == direction.upper()
+    active = [b for b in data["filterButtons"] if b["pressed"] == "true"]
+    inactive = [b for b in data["filterButtons"] if b["pressed"] == "false"]
+    assert len(active) == 1 and len(inactive) == 2
+    for other in inactive:
+        assert active[0]["shadow"] != other["shadow"] and active[0]["weight"] != other["weight"], "Active category has no non-color distinction"
     # Record real measured defects without pretending the prototype passed them.
     findings = []
     if data["scrollWidth"] > width + 1:
@@ -114,6 +123,8 @@ def exercise(browser, width, height):
         expect(page.locator("#state")).to_have_text("Unsaved changes")
         expect(page.locator("#selected-users")).to_contain_text("David Sample")
         page.locator("[data-filter=groups]").click()
+        expect(page.locator("[data-filter=groups]")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("[data-filter=all]")).to_have_attribute("aria-pressed", "false")
         search.fill("Operations")
         page.get_by_role("checkbox", name="Grant access to Operations").check()
         expect(page.locator("#selected-groups")).to_contain_text("Operations")
@@ -136,6 +147,7 @@ def exercise(browser, width, height):
         page.locator("#theme").click()
         geometry(page, label + "-dark-ltr", width, "ltr", True)
         page.locator("#language").click()
+        expect(page.locator("#language")).to_have_attribute("aria-pressed", "true")
         geometry(page, label + "-dark-rtl", width, "rtl", True)
         page.locator("#theme").click()
         geometry(page, label + "-light-rtl", width, "rtl", False)

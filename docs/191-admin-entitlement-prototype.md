@@ -26,7 +26,7 @@ regular control.
   `allowed_users` / `allowed_groups`, rather than inventing a second ACL.
 - One search field over people and groups, an explicit filter, and inline
   **checkboxes** to add/remove entitlement. The checkbox reflects the
-  current state; removals are also possible from compact chips.
+  current state; removals are also possible from compact chips. The active category is indicated by an inset border and stronger type as well as color.
 - Directory results carry a human-readable name, a category, and minimal
   context. Internal IDs appear only behind an **Advanced** disclosure.
 - Membership in an allowed group remains dynamic: the user is not stored
@@ -35,7 +35,7 @@ regular control.
   changing access is consequential and spans several controls; a visible
   unsaved state and **Discard** avoid silent permission changes.
 - Empty/no-results messaging, dark mode, responsive narrow layout,
-  visible focus, Tab/Space controls, synthetic RTL toggle, and a
+  visible focus, Tab/Space controls, direction-only RTL toggle (English text retains `lang=en`), and a
   demonstration-only save receipt are represented in one HTML file.
 
 All names, IDs and group sizes are synthetic. The demo intentionally uses
