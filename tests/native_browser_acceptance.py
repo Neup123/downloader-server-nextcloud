@@ -310,6 +310,44 @@ def check_subtitle_layout(page) -> None:
     page.unroute("**/user/api/media-preview", preview)
 
 
+def check_preview_date_locale(page) -> None:
+    """Verify preview date text follows the real Nextcloud regional locale."""
+    import json
+    fixture = {
+        "kind": "playlist",
+        "entries": [{
+            "index": 1, "title": "Localized date fixture",
+            "upload_date": "20241027", "timestamp": 1730000000,
+            "thumbnail": None, "duration": 81,
+        }],
+    }
+    def preview(route):
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(fixture))
+    page.route("**/user/api/media-preview", preview)
+    try:
+        page.locator("#downloader-topbar-progress button.dl-trigger").click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        expect(dialog).to_be_visible()
+        dialog.get_by_role("textbox", name="Source link").fill("https://example.org/channel/date-fixture")
+        expect(dialog.get_by_text("Localized date fixture")).to_be_visible(timeout=20_000)
+        expected = page.evaluate("""() => {
+            const locale = OC?.getLocale?.() || 'en-US';
+            const date = new Date(Date.UTC(2024, 9, 27));
+            return new Intl.DateTimeFormat(locale.replaceAll('_','-'),
+                {dateStyle:'medium', timeZone:'UTC'}).format(date);
+        }""")
+        meta = dialog.locator("small").filter(has_text=expected)
+        expect(meta).to_have_count(1, timeout=10_000)
+        assert expected, "Nextcloud regional locale produced no date"
+        print("Real Chromium localized preview date:", expected, "PASS", flush=True)
+        capture(page, "localized-preview-date.png")
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute("**/user/api/media-preview", preview)
+
+
 def check_gallery_identity_selector(page) -> None:
     """Real native selection UI; deterministic preview and submission fixture."""
     import json
@@ -1227,6 +1265,7 @@ def main() -> None:
             check_header_and_dialog(page)
             trace.phase = "subtitles"
             check_subtitle_layout(page)
+            check_preview_date_locale(page)
             trace.phase = "gallery"
             check_gallery_identity_selector(page)
             trace.phase = "torrent"
