@@ -439,3 +439,27 @@ The exact declaration scan found zero matching physical-direction declarations i
 This is a bounded source audit of the eight listed active native surfaces only. It does not claim that every CSS file, generated stylesheet, third-party Nextcloud stylesheet, or every visual viewport combination has been audited. Existing live Chromium acceptance already passed Arabic RTL/dark-theme across pages in workflow #46444913996, but this audit adds no new visual test. No CSS code change was necessary or made, so no new code PR was created for this audit. The result is recorded here to avoid an unnecessary no-op PR.
 
 The invalid-date fallback's dedicated browser acceptance is independently complete in the same full workflow #46444913996: the raw log prints `Real Chromium localized preview date: Oct 27, 2024 PASS`; all job steps, including Chromium, transport probe, ExApp disable/unregister and disposable cleanup, concluded success. The test fixture used invalid `upload_date=20240230` plus valid timestamp `1730000000`, so the rendered date demonstrates timestamp fallback, not merely valid upload-date formatting.
+
+
+## Follow-on native UI literal audit — fresh source readback (2026-11-30)
+
+After the preview-date fallback browser acceptance, I performed a bounded follow-on audit of user-visible literal construction in the active native surfaces, fetching each file fresh from the localization review branch:
+
+- `bridge/src/link-first-dialog.mjs`
+- `bridge/src/library.ts`
+- `bridge/src/settings.ts`
+- `bridge/src/dashboard.ts`
+- `bridge/src/cookie-vault.ts`
+
+I inspected assignments to `textContent`, `innerText`, `aria-label`, `title`, and `placeholder`, and direct element construction with capitalized literal child text. The narrow direct-element scan found zero static capitalized UI labels constructed directly in those five files. Dynamic text assignments route through existing label/notification helpers or values supplied by the catalog-backed UI.
+
+The remaining literal placeholders observed are examples or data-format guidance rather than translatable prose:
+- Dashboard URL example: `https://example.org/file`.
+- Cookie site example: `example.com`.
+- Netscape cookie-file format marker: `# Netscape HTTP Cookie File`.
+
+Other assignments are dynamic text, translated status/tooltip values, or DOM plumbing (for example assigning a precomputed value to `textContent`). They were not changed solely to satisfy a text-pattern scan.
+
+This is a bounded source audit of the five named files and the inspected construction patterns; it is not a formal proof that every runtime string in every native or PHP surface is translated. Existing real Nextcloud catalog parity from workflow #46444913996 reports 368 Hebrew catalog keys with placeholder parity and extraction of 366 unique referenced keys; the native browser job passed Hebrew Library/Link dialog rendering. The exact-head invalid-date fallback run #46444913996 also passed `Real Chromium localized preview date: Oct 27, 2024 PASS`, with cleanup success.
+
+No code change was justified by this narrow audit, so no no-op code PR was created. This audit is recorded in the existing open draft documentation PR #264, targeting `integration`. Issue #190 remains open pending broader owner acceptance and the deferred stock Hebrew shell remains deferred.
