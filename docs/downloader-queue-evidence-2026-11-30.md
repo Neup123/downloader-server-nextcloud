@@ -174,3 +174,27 @@ The four single recovery GETs returned HTTP 200 with valid JSON. The measured re
 In the same run, the raw CDP events show 15 jobs HTTP 500 cache-provenance events. Thirteen were disk-cache hits; none came from service-worker or prefetch cache. They carried `Cache-Control: private, max-age=3600, must-revalidate`, Date `13:13:09 GMT`, Expires `14:13:10 GMT`. This is direct evidence of replay of a cacheable jobs 500 response within the disposable browser run.
 
 The experiment proves the cache-replay mechanism and the controlled transport diagnostic independently. It does **not** prove the originating cause of the first cacheable 500 or that the historical production incident shared this mechanism. No runtime/cache mitigation is applied; production is untouched.
+
+
+## Upstream AppAPI cache-policy source audit — 2026-11-30
+
+The disposable workflow reports installed AppAPI version `35.0.0`. I retrieved the matching upstream source file from the `nextcloud/app_api` repository at tag `v35.0.0`:
+
+[`lib/Controller/ExAppProxyController.php`](https://github.com/nextcloud/app_api/blob/v35.0.0/lib/Controller/ExAppProxyController.php), blob `be13b33305bdb82afefa5cbe102cd5ed6966d58e`.
+
+Its `createProxyResponse()` copies upstream response headers, then applies this cache rule when the response is non-HTML, has no `cache-control` header, is not a redirect, and its Content-Type is not exactly `application/json` or `application/x-tar`:
+
+```php
+if ($cache && !$isHTML && empty($response->getHeader('cache-control'))
+    && !in_array($response->getStatusCode(), [301, 302, 303, 307, 308], true)
+    && $response->getHeader('Content-Type') !== 'application/json'
+    && $response->getHeader('Content-Type') !== 'application/x-tar') {
+    $proxyResponse->cacheFor(3600);
+}
+```
+
+This is the exact code path capable of producing the observed `private, max-age=3600, must-revalidate` header. The matching Nextcloud `Response::cacheFor()` implementation documents that this form is emitted for a positive cache lifetime.
+
+The fresh disposable browser evidence already confirms a jobs HTTP 500 response with that exact one-hour cache header and subsequent Chromium disk-cache replay. The source audit therefore identifies the upstream mechanism that generated the cache policy in the installed AppAPI version. The additional content-type provenance instrumentation has been committed at `9a909b2ec006bf1f8cbdb1c40221f9ab7fc4e873`; its fresh exact-head disposable run is [#46430104813](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46430104813), currently in progress.
+
+**Limit:** until the new run records the first response's Content-Type, we cannot say which specific condition made AppAPI apply the rule to that first response. More importantly, this does not identify the upstream ExApp/transport exception that caused the first 500 in the historical production incident, nor prove that the historical response had the same headers. No upstream or runtime change is made from this evidence alone.
