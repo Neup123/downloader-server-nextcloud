@@ -6,12 +6,18 @@ Screenshots are retained for human review, never interpreted as owner approval.
 """
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 MOCK = ROOT / "prototypes" / "nextcloud-admin-entitlements.html"
 OUT = ROOT / "prototype-visual-evidence"
 CDN = "https://cdn.tailwindcss.com"
+
+
+def is_cdn(url):
+    p = urlsplit(url)
+    return p.scheme == "https" and p.netloc == "cdn.tailwindcss.com"
 RESULTS = []
 
 
@@ -75,16 +81,19 @@ def exercise(browser, width, height):
     page.on("pageerror", lambda e: errors.append(str(e)))
     def restrict(route):
         url = route.request.url
-        if url.startswith("file:") or url == CDN or url.startswith(CDN + "?"):
+        if url.startswith("file:") or is_cdn(url):
             route.continue_()
         else:
             blocked.append(url.split(":", 1)[0])
             route.abort()
     page.route("**/*", restrict)
     page.on("response", lambda r: cdn_responses.append(r.status)
-            if r.url == CDN or r.url.startswith(CDN + "?") else None)
+            if is_cdn(r.url) else None)
+    page.on("requestfailed", lambda req: print("CDN request failure:", req.failure, flush=True)
+            if is_cdn(req.url) else None)
     try:
         page.goto(MOCK.as_uri(), wait_until="load", timeout=60000)
+        print("CDN response status:", cdn_responses, "blocked requests:", blocked, flush=True)
         page.wait_for_function("""() => {
             const main = document.querySelector('main');
             return getComputedStyle(main).maxWidth !== 'none' &&
