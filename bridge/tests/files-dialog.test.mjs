@@ -202,7 +202,7 @@ test('Core thumbnail, duration, dates and Live metadata survive without invented
   }
   assert.equal(rows[1].is_live,true);
   assert.equal(rows[2].thumbnail,'http://cdn.example/cover.png');
-  assert.equal(previewMeta(rows[2]),'2023-11-14');
+  assert.equal(previewMeta(rows[2]),'Nov 14, 2023');
   assert.equal(rows[3].thumbnail,null);
   assert.deepEqual(rows.map(r=>r.index),[1,2,3,4]);
   assert.match(dialog,/row\.is_live/);
