@@ -8,9 +8,12 @@ import hashlib
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
+from time import monotonic
+from urllib.parse import urlsplit
 
 PROXY_PREFIX = "/apps/app_api/proxy/downloader-server-nextcloud/user/api/"
+PROXY_ROUTES = ("cookies", "jobs", "me", "settings")
 EXAPP_WARNING = "Error during request to ExApp downloader-server-nextcloud:"
 CLASSES = {
     "GuzzleHttp\\Exception\\ConnectException",
@@ -28,15 +31,82 @@ def request_key(value):
     return hashlib.sha256(value.encode("ascii")).hexdigest()[:16]
 
 
+def proxy_route(url):
+    """Match only the four exact historical routes; never return URL/query text."""
+    if not isinstance(url, str):
+        return None
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        return None
+    if path.startswith("/index.php/"):
+        path = path[len("/index.php"):]
+    return next((name for name in PROXY_ROUTES if path == PROXY_PREFIX + name), None)
+
+
+class BrowserTrace:
+    """Observe GET lifecycle; a failed/aborted request need not have server headers.
+
+    Local sequence numbers are not server IDs. Only a matching hashed response
+    ID provides exact correlation. Timing and phase alone never prove causation.
+    No raw request data, response body, or raw identifier is emitted.
+    """
+
+    def __init__(self, emit=None):
+        self.emit = emit or (lambda row: print(
+            "APPAPI_BROWSER", json.dumps(row, sort_keys=True), flush=True))
+        self.phase = "startup"
+        self.pending = {}
+        self.sequence = 0
+
+    def attach(self, page):
+        page.on("request", self.started)
+        page.on("response", self.response)
+        page.on("requestfinished", self.finished)
+        page.on("requestfailed", self.failed)
+
+    def started(self, request):
+        route = proxy_route(request.url)
+        if request.method != "GET" or route is None:
+            return
+        self.sequence += 1
+        self.pending[request] = ({
+            "route": route, "sequence": self.sequence, "phase": self.phase,
+            "started": datetime.now(timezone.utc).isoformat(),
+            "http_status": None, "request": None,
+        }, monotonic())
+
+    def response(self, response):
+        if response.request not in self.pending:
+            return
+        row, _ = self.pending[response.request]
+        row["http_status"] = response.status
+        row["request"] = request_key(response.headers.get("x-request-id"))
+
+    def _terminal(self, request, outcome, reason=None):
+        item = self.pending.pop(request, None)
+        if item is None:
+            return
+        row, start = item
+        row.update(outcome=outcome, transport=reason,
+                   ended=datetime.now(timezone.utc).isoformat(),
+                   elapsed_ms=round((monotonic() - start) * 1000))
+        self.emit(row)
+
+    def finished(self, request):
+        self._terminal(request, "finished")
+
+    def failed(self, request):
+        reason = re.fullmatch(r"net::ERR_[A-Z0-9_]+", request.failure or "")
+        category = reason.group(0) if reason else "unclassified"
+        self._terminal(request, "aborted" if category == "net::ERR_ABORTED" else "failed", category)
+
+
 def summarize(record):
     if not isinstance(record, dict):
         return None
     app = record.get("app")
-    url = record.get("url")
-    path = url.split("?", 1)[0] if isinstance(url, str) else ""
-    if path.startswith("/index.php/"):
-        path = path[len("/index.php"):]
-    route = next((name for name in ("me", "settings") if path == PROXY_PREFIX + name), None)
+    route = proxy_route(record.get("url"))
     message = record.get("message")
     message = message if isinstance(message, str) else ""
     warning = message.startswith(EXAPP_WARNING)

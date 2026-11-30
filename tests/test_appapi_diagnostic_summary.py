@@ -2,10 +2,11 @@
 import io
 import json
 import unittest
+from types import SimpleNamespace
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from appapi_diagnostic_summary import main, request_key, summarize
+from appapi_diagnostic_summary import BrowserTrace, PROXY_PREFIX, PROXY_ROUTES, main, proxy_route, request_key, summarize
 
 
 class AppApiDiagnosticTests(unittest.TestCase):
@@ -63,6 +64,68 @@ class AppApiDiagnosticTests(unittest.TestCase):
             main()
         self.assertIn("matched=1 malformed=1", out.getvalue())
         self.assertNotIn("fixture-secret", out.getvalue())
+
+    def test_exact_four_routes_and_queries(self):
+        for name in PROXY_ROUTES:
+            with self.subTest(name=name):
+                url = "/index.php" + PROXY_PREFIX + name + "?secret=fixture-secret"
+                self.assertEqual(proxy_route(url), name)
+                self.assertEqual(proxy_route("http://localhost" + url), name)
+                row = summarize({"url": url, "method": "GET"})
+                self.assertEqual(row["route"], name)
+                self.assertNotIn("fixture-secret", json.dumps(row))
+        self.assertIsNone(proxy_route(PROXY_PREFIX + "jobs/123"))
+        self.assertIsNone(proxy_route(PROXY_PREFIX + "cookies/fixture-secret"))
+        self.assertIsNone(proxy_route("/other/user/api/settings"))
+        self.assertIsNone(proxy_route(None))
+
+    def test_browser_finished_http_errors_and_no_response_abort(self):
+        class Request:
+            def __init__(self, name, failure=None, method="GET"):
+                self.url = "http://localhost" + PROXY_PREFIX + name + "?fixture-secret=1"
+                self.failure = failure
+                self.method = method
+        rows = []
+        trace = BrowserTrace(rows.append)
+        trace.phase = "fixture"
+        a, b = Request("cookies"), Request("jobs", "net::ERR_ABORTED")
+        trace.started(a)
+        trace.started(b)
+        trace.response(SimpleNamespace(request=a, status=500,
+                                        headers={"x-request-id": "fixtureRequest123"}))
+        trace.finished(a)
+        trace.failed(b)
+        self.assertEqual([row["sequence"] for row in rows], [1, 2])
+        self.assertEqual((rows[0]["outcome"], rows[0]["http_status"], rows[0]["request"]),
+                         ("finished", 500, request_key("fixtureRequest123")))
+        self.assertEqual((rows[1]["outcome"], rows[1]["http_status"], rows[1]["request"]),
+                         ("aborted", None, None))
+        self.assertEqual(rows[1]["transport"], "net::ERR_ABORTED")
+        self.assertFalse(trace.pending)
+        self.assertNotIn("fixture-secret", json.dumps(rows))
+        self.assertNotIn("fixtureRequest123", json.dumps(rows))
+
+    def test_browser_body_failure_after_headers_and_exclusions(self):
+        class Request:
+            url = PROXY_PREFIX + "settings"
+            method = "GET"
+            failure = "net::ERR_CONNECTION_RESET"
+        req = Request()
+        rows = []
+        trace = BrowserTrace(rows.append)
+        trace.started(req)
+        trace.response(SimpleNamespace(request=req, status=200,
+                                        headers={"x-request-id": "fixtureRequest124"}))
+        trace.failed(req)
+        trace.finished(req)  # no duplicate terminal event
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["outcome"], "failed")
+        self.assertEqual(rows[0]["http_status"], 200)
+        self.assertEqual(rows[0]["request"], request_key("fixtureRequest124"))
+        req.method = "PUT"
+        trace.started(req)
+        trace.failed(req)
+        self.assertEqual(len(rows), 1)
 
 
 if __name__ == "__main__":

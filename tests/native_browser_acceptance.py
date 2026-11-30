@@ -1072,39 +1072,33 @@ def main() -> None:
         context = browser.new_context(viewport={"width": 1360, "height": 900})
         page = context.new_page()
         page.set_default_timeout(15_000)
-        from appapi_diagnostic_summary import request_key
-        # Status and hashed request ID only: never emit raw URLs, headers, payloads, cookies
-        # or settings values. These distinguish a proxy HTTP error from a
-        # browser transport failure without changing any acceptance assertions.
-        def settings_response(response):
-            if response.request.method == "GET":
-                endpoint = next((name for name in ("settings", "me")
-                                 if response.url.endswith("/user/api/" + name)), None)
-                if endpoint:
-                    key = request_key(response.headers.get("x-request-id"))
-                    print(f"AppAPI GET {endpoint}: HTTP {response.status} request={key or 'unavailable'}", flush=True)
-
-        def settings_request_failed(request):
-            if request.method == "GET" and request.url.endswith("/user/api/settings"):
-                import re
-                reason = re.fullmatch(r"net::ERR_[A-Z0-9_]+", request.failure or "")
-                print("Settings GET transport failure: " +
-                      (reason.group(0) if reason else "unclassified"), flush=True)
-
-        page.on("response", settings_response)
-        page.on("requestfailed", settings_request_failed)
+        from appapi_diagnostic_summary import BrowserTrace
+        trace = BrowserTrace()
+        trace.attach(page)
         try:
+            trace.phase = "login"
             login(page)
+            trace.phase = "library"
             check_library(page)
+            trace.phase = "settings"
             check_settings(page)
+            trace.phase = "header-dialog"
             check_header_and_dialog(page)
+            trace.phase = "subtitles"
             check_subtitle_layout(page)
+            trace.phase = "gallery"
             check_gallery_identity_selector(page)
+            trace.phase = "torrent"
             check_torrent_selector(page)
+            trace.phase = "job-journey"
             check_real_native_job_journey(page)
+            trace.phase = "synthetic-read-failure"
             check_settings_load_failure(page)
+            trace.phase = "synthetic-write-failure"
             check_settings_http_failure(page)
+            trace.phase = "hebrew-catalog"
             check_hebrew_native_catalog(page)
+            trace.phase = "arabic-rtl"
             check_mobile_rtl_and_theme(page)
         except Exception:
             capture(page, "failure-last-page.png")

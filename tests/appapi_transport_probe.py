@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 from native_browser_acceptance import BASE, login
-from appapi_diagnostic_summary import request_key, summarize
+from appapi_diagnostic_summary import BrowserTrace, request_key, summarize
 
 EXAPP = "nc_app_downloader-server-nextcloud"
 NEXTCLOUD = "downloader-appapi-nextcloud"
@@ -100,13 +100,19 @@ def correlated_log(key):
 
 def main():
     guard()
-    report = {"normal": [], "controlled": [], "correlated": [], "recovery": []}
+    report = {"normal": [], "controlled": [], "correlated": [], "recovery": [], "browser_trace": []}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
             try:
                 page = browser.new_page(viewport={"width": 1360, "height": 900})
+                def emit_trace(row):
+                    report["browser_trace"].append(row)
+                    emit("APPAPI_BROWSER_PROBE", row)
+                trace = BrowserTrace(emit_trace)
+                trace.attach(page)
                 login(page)
+                trace.phase = "normal-bursts"
                 page.wait_for_function("() => typeof window.OC?.generateUrl === 'function'")
                 # Eight four-request bursts replicate the exact four historical
                 # routes. Every request is counted; no successful rerun can
@@ -120,28 +126,55 @@ def main():
                            for row in report["normal"]), "Genuine proxy failure reproduced"
                 print("Normal proxy bursts: 32/32 real GETs passed without retry", flush=True)
 
+                # Browser-only negative control: deliberately abort before forwarding.
+                # This proves event classification, not a server-side disconnect.
+                trace.phase = "intercepted-abort-control"
+                match = lambda url: url.endswith("/user/api/settings?ci_abort_control=1")
+                def abort_control(route):
+                    route.abort("aborted")
+                page.route(match, abort_control)
+                try:
+                    with page.expect_event("requestfailed", predicate=lambda req: match(req.url), timeout=15000):
+                        aborted = get_batch(page, ("settings?ci_abort_control=1",))
+                    assert aborted[0]["status"] is None and aborted[0]["request"] is None
+                finally:
+                    page.unroute(match, abort_control)
+                aborted_rows = [row for row in report["browser_trace"]
+                                if row["phase"] == "intercepted-abort-control"
+                                and row["route"] == "settings" and row["outcome"] == "aborted"]
+                assert len(aborted_rows) == 1 and aborted_rows[0]["request"] is None
+                print("Browser-only intercepted abort classified without inventing server ID PASS", flush=True)
+
+                trace.phase = "controlled-outage"
                 # Only after the unchanged-service experiment succeeds, stop
                 # the disposable ExApp to exercise the actual AppAPI error path.
                 # This is explicitly separate from the historical failure.
                 try:
                     docker("stop", "--time", "3", EXAPP)
-                    report["controlled"] = get_batch(page, ("settings",))
+                    report["controlled"] = get_batch(page, ENDPOINTS)
                     emit("Deliberately stopped ExApp:", report["controlled"])
                 finally:
                     docker("start", EXAPP)
                     restored_heartbeat()
 
-                control = report["controlled"][0]
-                assert control["status"] == 500 and control["request"], "Controlled proxy HTTP 500 not observed"
-                report["correlated"] = correlated_log(control["request"])
-                emit("Controlled correlated PHP records:", report["correlated"])
-                assert any(record["exapp_warning"] and record["curl_code"] is not None
-                           for record in report["correlated"]), "Controlled proxy warning/cURL correlation missing"
-                report["recovery"] = get_batch(page, ("settings",))
-                emit("Restart recovery (single GET):", report["recovery"])
+                assert len(report["controlled"]) == len(ENDPOINTS)
+                for control in report["controlled"]:
+                    assert control["status"] == 500 and control["request"], "Controlled proxy HTTP 500 not observed"
+                    route = control["endpoint"].split("?", 1)[0]
+                    records = correlated_log(control["request"])
+                    report["correlated"].extend(records)
+                    emit("Controlled correlated PHP records:", records)
+                    assert any(record["exapp_warning"] and record["curl_code"] is not None
+                               and record["route"] == route for record in records), "Controlled route/request correlation missing"
+                    assert any(row["phase"] == "controlled-outage" and row["route"] == route
+                               and row["http_status"] == 500 and row["request"] == control["request"]
+                               and row["outcome"] == "finished" for row in report["browser_trace"]), "Browser HTTP error lifecycle missing"
+                trace.phase = "recovery"
+                report["recovery"] = get_batch(page, ENDPOINTS)
+                emit("Restart recovery (one GET per route):", report["recovery"])
                 assert all(row["status"] == 200 and row["jsonValid"] and row["request"]
                            for row in report["recovery"])
-                print("Controlled proxy failure: actual 500, matching sanitized AppAPI warning/cURL code, single recovery GET PASS", flush=True)
+                print("Controlled proxy failure: 4/4 actual 500s, matching routes/request hashes, 4/4 recovery GETs PASS", flush=True)
             finally:
                 browser.close()
     finally:
