@@ -38,14 +38,4 @@ try {
     $provider->parse('he', $foreign);
     throw new \RuntimeException('Foreign event accepted');
 } catch (\OCP\Activity\Exceptions\UnknownActivityException) {}
-// Publish one disposable-only fixture for the actual Activity feed browser check.
-$feedEvent = $manager->generateEvent();
-$feedEvent->setApp('downloader_bridge')
-    ->setType('downloader_bridge_download')
-    ->setAffectedUser('alice')
-    ->setAuthor('alice')
-    ->setSubject('download_completed', ['title' => 'Activity fixture.mp3'])
-    ->setObject('download', 'ci-activity-localization')
-    ->setGenerateNotification(false);
-$manager->publish($feedEvent);
 echo "Real Nextcloud Activity localization: English/Hebrew category, subjects, title fallback, metadata and foreign-event rejection PASS\n";
