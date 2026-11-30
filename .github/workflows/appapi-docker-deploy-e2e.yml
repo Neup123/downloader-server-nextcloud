@@ -17,6 +17,7 @@ on:
       - "tests/exapp_mock_core.py"
       - "tests/native_browser_acceptance.py"
       - "tests/appapi_diagnostic_summary.py"
+      - "tests/appapi_transport_probe.py"
       - "tests/test_appapi_diagnostic_summary.py"
       - "tests/native_search_localization.php"
       - "tests/test_native_browser_workflow.py"
@@ -538,12 +539,20 @@ jobs:
           google-chrome --version
           python3 tests/native_browser_acceptance.py
 
+      - name: Probe actual AppAPI proxy transport and correlate controlled failure
+        shell: bash
+        env:
+          BROWSER_ACCEPTANCE_BASE: http://127.0.0.1:8099
+        run: python3 tests/appapi_transport_probe.py
+
       - name: Retain sanitized disposable-browser visual evidence
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: nextcloud-native-browser-evidence
-          path: browser-evidence/*.png
+          path: |
+            browser-evidence/*.png
+            browser-evidence/appapi-transport-probe.json
           if-no-files-found: warn
           retention-days: 30
 
