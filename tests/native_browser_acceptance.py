@@ -800,6 +800,8 @@ def check_unified_search_localization(page) -> None:
         # catalog; this verifies provider IL10N using the actual user locale.
         occ("user:setting", "alice", "core", "lang", "he")
         page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        search_responses = []
+        page.on("response", lambda response: search_responses.append((response.status, response.url)) if "search" in response.url.lower() else None)
         search = page.get_by_role("combobox", name="Apps, files, messages, and more")
         expect(search).to_be_visible(timeout=25_000)
         search.fill("dummy.pdf")
@@ -809,7 +811,12 @@ def check_unified_search_localization(page) -> None:
         downloads = panel.get_by_role("heading", name="הורדות")
         expect(downloads).to_be_visible(timeout=25_000)
         result = panel.get_by_role("option").filter(has_text="dummy.pdf")
-        expect(result).to_have_count(1, timeout=25_000)
+        try:
+            expect(result).to_have_count(1, timeout=25_000)
+        except Exception:
+            print("Unified search settled probe:", panel.inner_text()[:2500].replace("\\n", " | "), flush=True)
+            print("Unified search HTTP responses:", search_responses[-30:], flush=True)
+            raise
         expect(result).to_contain_text("הושלמה")
         expect(result).to_contain_text("generic")
         print("Real Chromium: Hebrew unified-search provider heading and completed metadata render in actual search UI PASS", flush=True)
