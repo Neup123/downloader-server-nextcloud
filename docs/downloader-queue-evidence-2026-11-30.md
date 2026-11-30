@@ -1,0 +1,67 @@
+# Downloader review queue evidence — 2026-11-30
+
+This is a point-in-time evidence record, not a declaration that the repository backlog is empty. It records the next bounded review decisions after the Dashboard and Arabic numeric browser acceptance on PR #262.
+
+## Verified PR #262 state
+
+- Repository: `Neup123/downloader-server-nextcloud`.
+- PR: [#262](https://github.com/Neup123/downloader-server-nextcloud/pull/262), title: `review(i18n): combined settings, Activity and search localization (#190)`.
+- GitHub issue/PR state at inspection: **open**.
+- Review branch: `review/190-all-localization-slices`; declared target: `integration` (not `main`).
+- Last corrective commit independently retrieved: [`5c7d8255ea7dfde305f4550496f1be7e4c96730a`](https://github.com/Neup123/downloader-server-nextcloud/commit/5c7d8255ea7dfde305f4550496f1be7e4c96730a).
+- Corrective file: [`tests/native_browser_acceptance.py`](https://github.com/Neup123/downloader-server-nextcloud/blob/5c7d8255ea7dfde305f4550496f1be7e4c96730a/tests/native_browser_acceptance.py), blob `f6a1c41f65d2a818ce23969597c7cbd86348d618`.
+
+### Fresh acceptance evidence
+
+[Disposable AppAPI browser workflow #46416082163](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46416082163), job `141838999101`, completed with conclusion `success`.
+
+The retrieved raw job log contains these runtime observations:
+
+- Before test setup: `layout=['recommendations','spreed','mail','calendar']`, `listed=True`, `registrationAPI='function'`, `mounted=False`.
+- After enabling the synthetic user's Downloader widget preference and reloading: layout includes `downloader_bridge`, `listed=True`, `registrationAPI='function'`, `mounted=True`.
+- The explicit `Dashboard runtime callback mounted` observation also reports `mounted=True`.
+
+The same job reports actual Chromium Dashboard progress rendering PASS for:
+- English / `en_US`: `Downloading 62% · 3.0 MB/s`.
+- Hebrew app language / `en_US`: `בהורדה 62% · 3.0 מ״ב לשנייה`.
+- English / `de_DE`: `Downloading 62 % · 3,0 MB/s`.
+- English app language / `ar_EG`: `Downloading ٦٢٪؜ · ٣٫٠ MB/s`.
+
+The log also reports the aggregate four-locale Library/byte/picker acceptance PASS, Arabic RTL/dark theme PASS, controlled proxy failure correlation PASS, and disposable cleanup. The browser test uses synthetic GET fixtures for job/library data and torrent manifest; this does not prove a real external provider download.
+
+Arabic numeric acceptance was separately recorded on commit [`4076e5afe3cb2556380c744fce7caedb52078081`](https://github.com/Neup123/downloader-server-nextcloud/commit/4076e5afe3cb2556380c744fce7caedb52078081), workflow [#46368225225](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46368225225), job `141678781542`, with explicit `Real native numeric rendering: en ar_EG ... PASS` and the four-locale aggregate PASS.
+
+### What the Dashboard failure proved
+
+The earlier failing browser job [#46377130791](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46377130791) failed because `.downloader-dashboard-content` was not visible. The subsequent fresh run proves the synthetic user's initial Dashboard layout omitted `downloader_bridge`; the widget was listed and the Dashboard registration API existed. After adding the widget to the synthetic user's layout, the component mounted and its numeric assertions passed.
+
+This establishes the cause of that **test fixture visibility failure** as disabled/absent user layout configuration. It does not establish a general production registration defect.
+
+## Remaining open queue and gates
+
+| Item | Current evidence | Honest status / next gate |
+|---|---|---|
+| #190 native localization | PR #262 has the fresh Dashboard and Arabic regional browser acceptance above. | Broader issue remains open; stock Hebrew shell activation is explicitly deferred by owner decision. Keep that slice untouched. |
+| #191 directory-backed admin entitlement selector | Prototype #238 exists; signed backend validation #255 is landed. | Native administrator interface remains gated on owner approval and prototype review. Do not implement or bypass the gate. |
+| #136 Wikimedia Commons delivery | Core PR #225 merged; disposable one-JPEG delivery and authenticated Nextcloud SHA-256 readback passed. | Original QA-rig reproduction and reported category/other URL coverage remain unproven. Do not use the running production app as a test target. |
+| #170 torrent selector UI | PRs #244 and #249 merged; Chromium behavior and desktop/mobile geometry tests passed. | Final owner visual acceptance remains outstanding; no claim of owner sign-off. |
+| #155 gated-engine UI | Core issue #155 remains open; provider-specific recognition, active-engine precedence, activation/revocation and exact settings links are not certified. | Dependent on Core provider/auth work; no speculative UI hint. |
+| #156 background-engine opt-in UI | Depends on Core background-service and administrator provisioning behavior. | Not independently closable until those contracts exist and are verified. |
+| #158 captcha-waiting UI | Depends on Core captcha-waiting state, notification and solve behavior. | Not independently closable until backend behavior exists. |
+| #159 captcha settings UI | Depends on Core captcha-solving implementation and user/admin credential precedence. | Not independently closable until backend contract exists. |
+| #195 branch protection | PR #250 merged and CI enforcement workflow work recorded. | Administrative ruleset enforcement and trusted-sync rehearsal remain unproven; previous administration API returned HTTP 403. |
+
+Issues #19, #24 and #153 remain outside this evidence/documentation slice and must remain read-only as instructed.
+
+## Scope and exclusions
+
+- No production application or live user data was used for acceptance.
+- No merge, deployment, release, or branch-protection change is performed by this document.
+- No change to the deferred stock Hebrew shell.
+- No implementation of the #191 gated native admin interface.
+- This record does not close #190, #191, #136, #170, #155, #156, #158, #159, #195 or any other issue.
+- It does not claim that the historical intermittent HTTP 500 incident's root cause is known. The controlled proxy failure experiment proves the diagnostic correlation path, not the historical incident's cause.
+
+## Verification method
+
+Evidence was retrieved from the linked repository's GitHub issue/PR records, commit metadata, exact source file blobs, workflow job summaries and raw job logs on 2026-11-30. This document preserves the distinction between observed test output, merged implementation, open approval gates and unproven acceptance.
