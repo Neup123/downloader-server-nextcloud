@@ -938,6 +938,58 @@ def check_hebrew_native_catalog(page) -> None:
 
 
 
+def check_progress_localization(page) -> None:
+    """Actual bundled native renderers with deterministic, read-only job fixtures.
+
+    Only GET job/library response bodies are mocked; no locale or DOM spoofing.
+    English/Hebrew native catalog is tested, not the stock Hebrew shell.
+    """
+    import re
+
+    pattern = re.compile(r"/user/api/(?:library|jobs)\?")
+    job = {
+        "id": "fixture-localized-progress", "url": "https://example.org/progress.mp4",
+        "status": "downloading", "engine": "yt-dlp", "output_files": [],
+        "progress": {"percent": 62.2, "speed_bytes_per_second": 3145728},
+    }
+
+    def fixture(route):
+        if route.request.method != "GET":
+            route.continue_()
+        elif "/user/api/library?" in route.request.url:
+            route.fulfill(json={"jobs": [job], "next_offset": None})
+        else:
+            route.fulfill(json=[job])
+
+    page.route(pattern, fixture)
+    try:
+        for language, full, bubble in (
+            ("en", "Downloading 62% · 3.0 MB/s", "Downloading · 3.0 MB/s"),
+            ("he", "בהורדה 62% · 3.0 MB לשנייה", "בהורדה · 3.0 MB לשנייה"),
+        ):
+            response = page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=" + language,
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            row = page.locator('#downloader-library-app .library-row[data-job-id="fixture-localized-progress"]')
+            expect(row.locator(".library-status")).to_have_text(full, timeout=25_000)
+            expect(row.locator(".library-status")).to_have_attribute("title", full)
+            trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+            expect(trigger).to_be_visible(timeout=25_000)
+            trigger.click()
+            popover = page.locator("#downloader-header-popover")
+            expect(popover).to_be_visible()
+            header_row = popover.locator('.dl-job[data-job-id="fixture-localized-progress"]')
+            expect(header_row.locator(".dl-job-state")).to_have_text(bubble)
+            expect(header_row.locator(".dl-job-state")).to_have_attribute("title", full)
+            expect(header_row.locator(".dl-job-pct")).to_have_text("62%")
+            capture(page, "progress-localization-" + language + ".png")
+            page.keyboard.press("Escape")
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    finally:
+        page.unroute(pattern, fixture)
+    print("Real Chromium: English/Hebrew complete progress labels in Library and header, no duplicated percent PASS", flush=True)
+
+
 def check_mobile_rtl_and_theme(page) -> None:
     page.set_viewport_size({"width": 390, "height": 844})
     response = page.goto(BASE + "/index.php/apps/downloader_bridge/library", wait_until="domcontentloaded")
@@ -1098,6 +1150,8 @@ def main() -> None:
             check_settings_http_failure(page)
             trace.phase = "hebrew-catalog"
             check_hebrew_native_catalog(page)
+            trace.phase = "progress-localization"
+            check_progress_localization(page)
             trace.phase = "arabic-rtl"
             check_mobile_rtl_and_theme(page)
         except Exception:

@@ -60,10 +60,26 @@ export function downloadStatusDetail(job) {
   return job.status === 'skipped' ? SKIPPED_DETAIL : downloadStatus(job);
 }
 
+/**
+ * Translate the complete progress message so the locale controls word order
+ * and rate notation. The bubble already displays its percentage separately.
+ * This only formats reported values; it never changes the job state.
+ * @param {Job} job
+ */
+function downloadingLabel(job, showPercentage) {
+  const percentage = Number(job.progress?.percent);
+  const percent = showPercentage && Number.isFinite(percentage)
+    ? Math.max(0, Math.min(100, percentage)).toFixed(0) : null;
+  const rate = Number(job.progress?.speed_bytes_per_second);
+  const speed = Number.isFinite(rate) && rate > 0 ? downloadAmount(rate) : null;
+  if (percent !== null && speed !== null) return t('downloader_bridge', 'Downloading {percent}% · {speed}/s', {percent, speed});
+  if (percent !== null) return t('downloader_bridge', 'Downloading {percent}%', {percent});
+  if (speed !== null) return t('downloader_bridge', 'Downloading · {speed}/s', {speed});
+  return t('downloader_bridge', 'Downloading');
+}
+
 /** @param {Job} job */
 export function downloadStatus(job) {
-  const percentage = Number(job.progress?.percent);
-  const percent = Number.isFinite(percentage) ? Math.max(0, Math.min(100, percentage)) : null;
   if (job.status === 'completed') {
     return job.output_files?.length && job.output_files.every(f => f.verified)
       ? t('downloader_bridge', 'Delivered ✓ Verified')
@@ -75,10 +91,7 @@ export function downloadStatus(job) {
   });
   if (job.status === 'cancelled') return t('downloader_bridge', 'Cancelled');
   if (job.status === 'paused') return t('downloader_bridge', 'Paused');
-  if (job.status === 'downloading') return t('downloader_bridge', 'Downloading') +
-    (percent === null ? '' : ' ' + percent.toFixed(0) + '%') +
-    (Number(job.progress?.speed_bytes_per_second) > 0
-      ? ' · ' + downloadAmount(job.progress.speed_bytes_per_second) + '/s' : '');
+  if (job.status === 'downloading') return downloadingLabel(job, true);
   if (job.status === 'delivering') return t('downloader_bridge', 'Delivering to your destination');
   if (job.status === 'queued') return t('downloader_bridge', 'Queued');
   if (job.status === 'starting') return t('downloader_bridge', 'Starting');
@@ -90,10 +103,7 @@ export function downloadStatus(job) {
 
 /** Bubble has a dedicated percentage beside the pause button. */
 export function downloadBubbleStatus(job) {
-  if (job.status !== 'downloading') return downloadStatus(job);
-  const speed = Number(job.progress?.speed_bytes_per_second);
-  return t('downloader_bridge', 'Downloading') + (Number.isFinite(speed) && speed > 0
-    ? ' · ' + downloadAmount(speed) + '/s' : '');
+  return job.status === 'downloading' ? downloadingLabel(job, false) : downloadStatus(job);
 }
 
 /**

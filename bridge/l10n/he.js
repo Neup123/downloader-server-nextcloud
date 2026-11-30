@@ -355,5 +355,8 @@ OC.L10N.register("downloader_bridge", {
   "Download cancelled: %s": "ההורדה בוטלה: %s",
   "Download updated: %s": "ההורדה עודכנה: %s",
   "Completed": "הושלמה",
-  "Unknown status: %s": "מצב לא ידוע: %s"
+  "Unknown status: %s": "מצב לא ידוע: %s",
+  "Downloading {percent}% · {speed}/s": "בהורדה {percent}% · {speed} לשנייה",
+  "Downloading {percent}%": "בהורדה {percent}%",
+  "Downloading · {speed}/s": "בהורדה · {speed} לשנייה"
 }, "nplurals=2; plural=(n != 1);");

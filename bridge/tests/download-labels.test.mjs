@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,deliveredFilesQuery} from '../src/download-labels.mjs';
 
 test('safe titles and statuses use human file labels rather than job IDs or URL tokens', () => {
@@ -69,4 +70,50 @@ test('durable skipped state is terminal and never claims delivered output', () =
   assert.equal(deliveredFilesQuery(job),null);
   assert.doesNotMatch(downloadStatus(job),/checking delivery/i);
   assert.equal(downloadStatus({...job,status:'completed',output_files:[{verified:true}]}),'Delivered ✓ Verified');
+});
+
+test('complete downloading messages share one formatter and preserve the English baseline',()=>{
+  const base={id:'fixture',url:'https://example.org/file',status:'downloading'};
+  const examples=[
+    [{},'Downloading','Downloading'],
+    [{percent:62.2},'Downloading 62%','Downloading'],
+    [{speed_bytes_per_second:3145728},'Downloading · 3.0 MB/s','Downloading · 3.0 MB/s'],
+    [{percent:62.2,speed_bytes_per_second:3145728},'Downloading 62% · 3.0 MB/s','Downloading · 3.0 MB/s'],
+    [{percent:125,speed_bytes_per_second:Infinity},'Downloading 100%','Downloading'],
+    [{percent:-9,speed_bytes_per_second:-1},'Downloading 0%','Downloading'],
+    [{percent:NaN,speed_bytes_per_second:0},'Downloading','Downloading'],
+  ];
+  for(const [progress,full,bubble] of examples){
+    const job={...base,progress};
+    assert.equal(downloadStatus(job),full);
+    assert.equal(downloadStatusDetail(job),full);
+    assert.equal(downloadBubbleStatus(job),bubble);
+  }
+});
+
+test('Hebrew complete progress messages use named placeholders and localized rate wording',()=>{
+  const catalog=JSON.parse(readFileSync(new URL('../l10n/he.json',import.meta.url),'utf8')).translations;
+  const previous=globalThis.t;
+  try {
+    globalThis.t=(app,key,replacements={})=>{
+      assert.equal(app,'downloader_bridge');
+      assert.ok(Object.hasOwn(catalog,key),key);
+      return catalog[key].replace(/\{(\w+)\}/g,(_,name)=>String(replacements[name]));
+    };
+    const job={id:'fixture',url:'https://example.org/file',status:'downloading'};
+    const cases=[
+      [{},'בהורדה','בהורדה'],
+      [{percent:62.2},'בהורדה 62%','בהורדה'],
+      [{speed_bytes_per_second:3145728},'בהורדה · 3.0 MB לשנייה','בהורדה · 3.0 MB לשנייה'],
+      [{percent:62.2,speed_bytes_per_second:3145728},'בהורדה 62% · 3.0 MB לשנייה','בהורדה · 3.0 MB לשנייה'],
+    ];
+    for(const [progress,full,bubble] of cases){
+      assert.equal(downloadStatus({...job,progress}),full);
+      assert.equal(downloadStatusDetail({...job,progress}),full);
+      assert.equal(downloadBubbleStatus({...job,progress}),bubble);
+    }
+  } finally {
+    if(previous===undefined)delete globalThis.t;
+    else globalThis.t=previous;
+  }
 });
