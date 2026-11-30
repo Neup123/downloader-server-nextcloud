@@ -789,6 +789,7 @@ def check_unified_search_localization(page) -> None:
     search.fill("dummy.pdf")
     panel = page.locator("#unified-search-results")
     expect(panel).to_be_visible(timeout=20_000)
+    print("Unified search Hebrew probe panel:", panel.inner_text()[:2500].replace("\\n", " | "), flush=True)
     downloads = panel.get_by_role("heading", name="הורדות")
     expect(downloads).to_be_visible(timeout=25_000)
     result = panel.get_by_role("option").filter(has_text="dummy.pdf")
