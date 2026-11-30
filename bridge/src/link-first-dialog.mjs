@@ -152,7 +152,7 @@ export function appendPreviewPage(current, response, offset) {
 /** Format preview dates using Nextcloud's regional locale, without changing source order. */
 export function localizedPreviewDate(value) {
   let date;
-  if (typeof value === 'string' && /^\\d{8}$/.test(value)) {
+  if (typeof value === 'string' && /^\d{8}$/.test(value)) {
     const year=Number(value.slice(0,4)), month=Number(value.slice(4,6)), day=Number(value.slice(6,8));
     date=new Date(Date.UTC(year,month-1,day));
     if (date.getUTCFullYear()!==year || date.getUTCMonth()!==month-1 || date.getUTCDate()!==day) return '';
