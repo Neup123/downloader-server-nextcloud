@@ -23,6 +23,8 @@ const physicalLayout=/["']?(?:left|right|inset-left|inset-right|margin-left|marg
 
 test('physical CSS layout directions are rejected by the source guard',()=>{
   assert.match('right: 0',physicalLayout);
+  assert.match("'left: 0'",physicalLayout);
+  assert.match("'margin-right: 4px'",physicalLayout);
   assert.match('margin-left: 4px',physicalLayout);
   assert.match('padding-right: 8px',physicalLayout);
   assert.doesNotMatch('margin-inline-start: 4px',physicalLayout);
