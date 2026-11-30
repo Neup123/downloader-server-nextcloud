@@ -317,7 +317,7 @@ def check_preview_date_locale(page) -> None:
         "kind": "playlist",
         "entries": [{
             "index": 1, "title": "Localized date fixture",
-            "upload_date": "20241027", "timestamp": 1730000000,
+            "upload_date": "20240230", "timestamp": 1730000000,
             "thumbnail": None, "duration": 81,
         }],
     }
