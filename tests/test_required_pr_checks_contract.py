@@ -27,9 +27,9 @@ class RequiredPullRequestChecksContract(unittest.TestCase):
                     source,
                 )
                 self.assertIsNotNone(trigger, "missing pull_request trigger")
-                branch_line = re.search(r"(?m)^    branches:\\s*\\[([^]]+)\\]\\s*$", trigger.group("body"))
+                branch_line = re.search(r"(?m)^    branches:\s*\[([^]]+)\]\s*$", trigger.group("body"))
                 self.assertIsNotNone(branch_line, "missing pull_request branch filter")
-                branches = {value.strip().strip("\\\"'") for value in branch_line.group(1).split(",")}
+                branches = {value.strip().strip("\"'") for value in branch_line.group(1).split(",")}
                 self.assertIn("main", branches, "pull_request trigger must include main")
 
     def test_required_context_names_match_the_rollout_document(self):
