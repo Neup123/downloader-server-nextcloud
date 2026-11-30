@@ -76,6 +76,9 @@ test('complete downloading messages share one formatter and preserve the English
   const base={id:'fixture',url:'https://example.org/file',status:'downloading'};
   const examples=[
     [{},'Downloading','Downloading'],
+    [{percent:null},'Downloading','Downloading'],
+    [{percent:null,speed_bytes_per_second:3145728},'Downloading · 3.0 MB/s','Downloading · 3.0 MB/s'],
+    [{percent:0},'Downloading 0%','Downloading'],
     [{percent:62.2},'Downloading 62%','Downloading'],
     [{speed_bytes_per_second:3145728},'Downloading · 3.0 MB/s','Downloading · 3.0 MB/s'],
     [{percent:62.2,speed_bytes_per_second:3145728},'Downloading 62% · 3.0 MB/s','Downloading · 3.0 MB/s'],
