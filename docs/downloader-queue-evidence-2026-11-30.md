@@ -299,3 +299,27 @@ APPAPI_DIAGNOSTIC_SUMMARY matched=4 malformed=0
 All four controlled failures correlated with Nextcloud AppAPI `GuzzleHttp\\Exception\\ConnectException`, cURL 6; all four one-shot recovery GETs returned HTTP 200. Cleanup succeeded.
 
 No runtime or upstream AppAPI policy change was made. A production fix is not justified until the historical first-response source and intended caching semantics are established.
+
+
+## Additional #190 localization slice — preview dates (2026-11-30)
+
+Repository inspection found one independent user-visible localization omission in the already implemented link-first preview: `previewMeta()` rendered extractor `upload_date` as fixed ISO `YYYY-MM-DD` and timestamps via `toISOString().slice(0,10)`, ignoring the user's Nextcloud regional locale. This does not depend on Core issue #153: the existing preview already supplies either an eight-digit date or a Unix timestamp; this change only formats that supplied date and does not change ordering or metadata availability.
+
+On `review/190-all-localization-slices`, commits:
+- `226943001113b1bddb643128344ac3865550aa5e`: adds `localizedPreviewDate()` using `OC.getLocale()` and `Intl.DateTimeFormat`, with UTC-stable date-only formatting, strict invalid-date rejection and English fallback.
+- `36727f0c0d72e3851fcded8cbf166c43f75dba74`: adds locale unit assertions.
+- `2918f5181a25c82ba0aa3625a429411bf17f40b6`: corrects the strict YYYYMMDD regex after the first CI run showed it was over-escaped.
+- `ecfb709fce52e3a1904123830172200011a030d7`: updates the existing ISO expectation to the new localized English rendering.
+
+Fresh unit/build evidence on the corrected branch head:
+- [Bridge build workflow #46437020549](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46437020549) completed success.
+- Raw output: `tests 172`, `pass 170`, `fail 0` (two pre-existing skips).
+- [Preflight workflow #46437020730](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46437020730) completed success.
+- [ExApp build/security workflow #46437020558](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46437020558) completed success.
+- The first exact-head bridge run #46436581899 exposed the over-escaped date regex and unrelated browser measurement/focus test failures. The regex and date expectation were corrected in subsequent commits; that failed run is retained, not represented as green.
+
+The final disposable AppAPI browser run [#46437020537](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46437020537) has passed deployment, bridge install, signing and authenticated proxy steps and reached native Chromium acceptance, but its job is still `in_progress`. A log retrieval attempt returned HTTP 404 `BlobNotFound` while the job was running. Therefore live browser rendering of the localized preview date and disposable cleanup are not yet certified; do not close this slice as full browser acceptance until that run reaches a terminal result.
+
+Unit tests exercise en-US (`Oct 27, 2024`), de-DE (`27.10.2024`), he-IL, timestamps, strict invalid calendar dates and malformed strings. They prove locale formatting behavior in Node; they are not a substitute for the pending live Chromium rendering.
+
+No changes to Core issue #153, #191, the deferred stock Hebrew shell, #19 or #24. No production changes or merges.
