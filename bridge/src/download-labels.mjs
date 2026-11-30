@@ -55,6 +55,7 @@ export function localizedNumber(value, digits = 0, group = true) {
  * Invalid or missing timestamps return an empty string for caller fallback.
  */
 export function localizedDateTime(value) {
+  if (value === null || value === undefined || value === '') return '';
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
   const host = globalThis.OC?.getLocale?.();
