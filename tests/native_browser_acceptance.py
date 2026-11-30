@@ -801,7 +801,17 @@ def check_unified_search_localization(page) -> None:
         occ("user:setting", "alice", "core", "lang", "he")
         page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
         search_responses = []
-        page.on("response", lambda response: search_responses.append((response.status, response.url)) if "search" in response.url.lower() else None)
+        def capture_search_response(response):
+            if "search" not in response.url.lower():
+                return
+            item = [response.status, response.url]
+            if "/providers/downloader_bridge_jobs/search" in response.url:
+                try:
+                    item.append(response.text()[:1800])
+                except Exception as error:
+                    item.append(type(error).__name__)
+            search_responses.append(tuple(item))
+        page.on("response", capture_search_response)
         search = page.get_by_role("combobox", name="Apps, files, messages, and more")
         expect(search).to_be_visible(timeout=25_000)
         search.fill("dummy.pdf")
