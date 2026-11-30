@@ -348,3 +348,29 @@ fail 0
 Preflight [#46439137950](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439137950) and ExApp build/security [#46439138492](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439138492) also completed success.
 
 The new exact-head disposable AppAPI browser workflow [#46439138024](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439138024) is still in progress at the time of this record. It has passed initial disposable Nextcloud setup, AppAPI daemon registration and Docker lifecycle, but has not yet reached/finished the native browser assertion step. Therefore the browser-rendered preview date assertion and final disposable cleanup are not certified yet. Unit/build acceptance is green; live browser acceptance remains pending.
+
+
+## Preview-date localization — live Chromium acceptance terminal result
+
+The exact-head disposable browser workflow for the preview-date localization slice has now completed successfully: [workflow #46439138024](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46439138024), job `141919109959`.
+
+The raw Chromium output includes the exact new assertion:
+
+```text
+Real Chromium localized preview date: Oct 27, 2024 PASS
+```
+
+The test uses the real disposable Nextcloud regional locale from `OC.getLocale()`, formats the known UTC date `2024-10-27` with browser `Intl.DateTimeFormat`, and compares it with the date metadata rendered in the actual native link-first dialog. Only the media-preview fixture is synthetic; the Nextcloud page, locale, browser and dialog are real disposable runtime components. No user locale was changed.
+
+The same job also passed:
+- English and Hebrew native settings error/reconciliation flows.
+- Hebrew Library and Link dialog catalog rendering.
+- Four Dashboard and native numeric locale combinations, including Arabic-Indic digits and byte totals.
+- Arabic RTL and dark theme.
+- Normal proxy bursts: 32/32 real GETs without retry.
+- Controlled proxy failure: 4/4 HTTP 500s correlated to route/request hashes and 4/4 one-shot recovery GETs passed.
+- `APPAPI_DIAGNOSTIC_SUMMARY matched=4 malformed=0`.
+- ExApp disable/unregister.
+- Removal of all disposable containers, volumes and network.
+
+All job steps concluded success; the disposable cleanup step explicitly concluded success. This closes live browser acceptance for the preview-date localization slice. It does not activate the stock Hebrew shell, which remains deferred.
