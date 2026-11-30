@@ -236,3 +236,28 @@ The next independent implementation candidate was re-evaluated from current GitH
 At this inspection point, no remaining end-to-end code item is proven unblocked under the active restrictions (no production tests, no use of the running standalone app as a test target, #153/#19/#24 read-only, #191 approval gate preserved, and stock Hebrew shell deferred). The concrete next dependency in the #138 chain is Core issue #153, but it is explicitly excluded from implementation in this drive. This is a verified queue blocker, not a claim that the Downloader backlog is complete.
 
 No source/runtime change, merge, deployment, production request or issue closure was performed by this audit.
+
+
+## Fresh next-unblocked-item audit — 2026-11-30
+
+I re-fetched the current GitHub issue records for #136, #138, #137, #153, #155, #156, #158, #159, #170, #191 and #195. The following is the evidence-based disposition under the current no-production, no-QA-rig-substitution, read-only and approval-gate constraints.
+
+| Item | Fresh repository evidence | Disposition |
+|---|---|---|
+| #137 presets removal | Closed, state_reason `completed`, 2026-11-10. | Completed prerequisite; no further work. |
+| #138 link-first dialog | Still open. Its explicit prerequisite #137 is complete, but Core dependency #153 remains open. | Blocked by #153; #153 is read-only. |
+| #153 Core extractor gaps | Still open, updated 2026-11-25; explicitly lists missing gallery metadata/paging, gallery-dl preview, CBZ/page-range, torrent manifest, direct-file HEAD metadata and instance-wide aria2 startup `seed-time=0`. | Read-only by owner instruction; do not implement or fabricate API responses. |
+| #136 Wikimedia Commons delivery | Still open, updated 2026-11-24. Issue evidence reports HTTP 429 for one file, zero output for another and no results for a category; the unresolved question is QA-rig egress/rate limit versus engine integration. | Requires original QA-rig reproduction. The running standalone app is not an approved substitute. |
+| #170 torrent selector visual fixes | Still open, updated 2026-11-25. Acceptance explicitly requires a retest screenshot evaluated against owner design principles. | Owner visual acceptance remains necessary; prior geometry checks do not substitute for it. |
+| #155 gated-engine hint | Still open; acceptance depends on Core gated-engine recognition/provisioning semantics. | Cannot implement independently without inventing Core behavior. |
+| #156 background-engine settings | Still open; requires Core background-service state, RAM/benefit contract and admin-covered identity precedence. | Core contract dependency. |
+| #158 captcha waiting | Still open; requires Core captcha-waiting state, notification, solve and resume behavior. | Core contract dependency. |
+| #159 captcha solver settings | Still open; depends on Core solver implementation and paid-provider credential precedence. | Core contract dependency. |
+| #191 directory picker | Still open, updated 2026-11-30. Its prototype #238 requires owner visual review before native interface implementation. | Approval gate preserved; do not implement the gated interface. |
+| #195 branch protection | Still open, updated 2026-11-25. Its own acceptance requires a GitHub ruleset plus verified trusted Core-sync bypass/PR flow and both positive/negative rehearsals. | Requires repository administration capability and coordinated sync rehearsal; CI-only documentation cannot close it. |
+
+### Decision
+
+No remaining end-to-end code item is demonstrated to be unblocked under the active restrictions. #138 is the nearest implementation candidate, but it is dependent on read-only #153. #136, #170, #191 and #195 each have explicit non-code acceptance or administrative gates. #155/#156/#158/#159 depend on Core behavior not yet established by their own open issue definitions.
+
+This is an evidence-backed queue disposition only. It does not close any issue or claim that the Downloader backlog is complete. No production target was tested, no owner approval was inferred, no stock Hebrew shell was activated, and no change was made to #19, #24 or #153.
