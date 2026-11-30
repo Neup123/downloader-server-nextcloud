@@ -781,6 +781,31 @@ def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
         raise AssertionError("Disposable Nextcloud did not restart after appearance update")
 
 
+def check_unified_search_localization(page) -> None:
+    """Exercise the actual Nextcloud unified-search UI and localized provider result."""
+    page.goto(BASE + "/index.php/apps/files/?forceLanguage=he", wait_until="domcontentloaded")
+    search = page.get_by_role("combobox", name="Apps, files, messages, and more")
+    expect(search).to_be_visible(timeout=25_000)
+    search.fill("dummy.pdf")
+    panel = page.locator("#unified-search-results")
+    expect(panel).to_be_visible(timeout=20_000)
+    downloads = panel.get_by_role("heading", name="הורדות")
+    expect(downloads).to_be_visible(timeout=25_000)
+    result = panel.get_by_role("option").filter(has_text="dummy.pdf")
+    expect(result).to_have_count(1, timeout=25_000)
+    expect(result).to_contain_text("הושלמה")
+    expect(result).to_contain_text("fixture-engine")
+    print("Real Chromium: Hebrew unified-search provider heading and completed metadata render in actual search UI PASS", flush=True)
+    capture(page, "26-unified-search-hebrew.png")
+
+    # Search by the translated status label as well as by the original filename.
+    search.fill("הושלמה")
+    expect(panel.get_by_role("option").filter(has_text="dummy.pdf")).to_have_count(1, timeout=25_000)
+    print("Real Chromium: Hebrew localized status term finds native unified-search result PASS", flush=True)
+    search.fill("")
+    page.keyboard.press("Escape")
+
+
 def check_settings_load_failure(page) -> None:
     """Distinguish a failed initial read from a failed write; no settings mutations."""
     import json
@@ -1272,6 +1297,8 @@ def main() -> None:
             check_torrent_selector(page)
             trace.phase = "job-journey"
             check_real_native_job_journey(page)
+            trace.phase = 'unified-search-localization'
+            check_unified_search_localization(page)
             trace.phase = "synthetic-read-failure"
             check_settings_load_failure(page)
             trace.phase = "synthetic-write-failure"
