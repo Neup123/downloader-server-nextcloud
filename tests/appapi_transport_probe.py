@@ -71,6 +71,30 @@ def emit(label, rows):
     print(label + " " + json.dumps(rows, sort_keys=True), flush=True)
 
 
+def await_finished(page, trace_rows, measured, phase, http_status):
+    """Wait for Playwright's asynchronous terminal events, not HTTP retries.
+
+    fetch()/JSON can resolve before Playwright delivers requestfinished.
+    Match only the measured response IDs; unrelated background GETs cannot
+    satisfy this assertion. The event pump sends no extra requests.
+    """
+    expected = {row["request"]: row["endpoint"].split("?", 1)[0] for row in measured}
+    assert None not in expected and len(expected) == len(measured)
+    deadline = time.monotonic() + 5
+    while True:
+        actual = {row["request"]: row for row in trace_rows
+                  if row["phase"] == phase and row["request"] in expected}
+        if len(actual) == len(expected):
+            break
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Missing terminal events: {len(expected) - len(actual)}")
+        page.wait_for_timeout(50)  # pump browser events only; never retry a GET
+    for key, route in expected.items():
+        row = actual[key]
+        assert row["route"] == route and row["http_status"] == http_status
+        assert row["outcome"] == "finished", row["outcome"]
+
+
 def restored_heartbeat():
     # The only polling in this experiment: explicit service startup readiness,
     # never retries on measured proxy traffic. Match the existing CI heartbeat.
@@ -124,6 +148,7 @@ def main():
                 assert len(report["normal"]) == 32
                 assert all(row["status"] == 200 and row["jsonValid"] and row["request"]
                            for row in report["normal"]), "Genuine proxy failure reproduced"
+                await_finished(page, report["browser_trace"], report["normal"], "normal-bursts", 200)
                 print("Normal proxy bursts: 32/32 real GETs passed without retry", flush=True)
 
                 # Browser-only negative control: deliberately abort before forwarding.
@@ -158,6 +183,7 @@ def main():
                     restored_heartbeat()
 
                 assert len(report["controlled"]) == len(ENDPOINTS)
+                await_finished(page, report["browser_trace"], report["controlled"], "controlled-outage", 500)
                 for control in report["controlled"]:
                     assert control["status"] == 500 and control["request"], "Controlled proxy HTTP 500 not observed"
                     route = control["endpoint"].split("?", 1)[0]
@@ -166,14 +192,12 @@ def main():
                     emit("Controlled correlated PHP records:", records)
                     assert any(record["exapp_warning"] and record["curl_code"] is not None
                                and record["route"] == route for record in records), "Controlled route/request correlation missing"
-                    assert any(row["phase"] == "controlled-outage" and row["route"] == route
-                               and row["http_status"] == 500 and row["request"] == control["request"]
-                               and row["outcome"] == "finished" for row in report["browser_trace"]), "Browser HTTP error lifecycle missing"
                 trace.phase = "recovery"
                 report["recovery"] = get_batch(page, ENDPOINTS)
                 emit("Restart recovery (one GET per route):", report["recovery"])
                 assert all(row["status"] == 200 and row["jsonValid"] and row["request"]
                            for row in report["recovery"])
+                await_finished(page, report["browser_trace"], report["recovery"], "recovery", 200)
                 print("Controlled proxy failure: 4/4 actual 500s, matching routes/request hashes, 4/4 recovery GETs PASS", flush=True)
             finally:
                 browser.close()
