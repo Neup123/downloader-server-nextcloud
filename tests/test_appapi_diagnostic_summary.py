@@ -136,7 +136,7 @@ class AppApiDiagnosticTests(unittest.TestCase):
             "status": 500, "fromDiskCache": True, "fromServiceWorker": False,
             "fromPrefetchCache": False,
             "headers": {"x-request-id": "fixtureRequest123",
-                        "Cache-Control": "private, max-age=0",
+                        "Cache-Control": "private, max-age=0", "Content-Type": "application/json; charset=utf-8",
                         "Age": "0", "Set-Cookie": "fixture-secret"},
         }})
         callback({"response": {
@@ -149,7 +149,8 @@ class AppApiDiagnosticTests(unittest.TestCase):
         self.assertTrue(rows[0]["from_disk_cache"])
         self.assertEqual(rows[0]["request"], request_key("fixtureRequest123"))
         self.assertEqual(rows[0]["cache_headers"],
-                         {"cache-control": "private, max-age=0", "age": "0"})
+                         {"cache-control": "private, max-age=0", "age": "0",
+                          "content-type": "application/json; charset=utf-8"})
         self.assertNotIn("fixture-secret", json.dumps(rows))
         self.assertNotIn("fixtureRequest123", json.dumps(rows))
 
