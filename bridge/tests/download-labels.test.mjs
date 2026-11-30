@@ -171,6 +171,8 @@ test('provenance timestamps follow the actual Nextcloud regional locale with inv
     assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('en-US').format(new Date(instant)));
     assert.equal(localizedDateTime('not-a-date'),'');
     assert.equal(localizedDateTime(null),'');
+    assert.equal(localizedDateTime(undefined),'');
+    assert.equal(localizedDateTime(''),'');
   } finally {
     if(previous===undefined)delete globalThis.OC;
     else globalThis.OC=previous;
