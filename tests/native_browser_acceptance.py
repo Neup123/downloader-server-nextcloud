@@ -782,29 +782,47 @@ def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
 
 
 def check_unified_search_localization(page) -> None:
-    """Exercise the actual Nextcloud unified-search UI and localized provider result."""
-    page.goto(BASE + "/index.php/apps/files/?forceLanguage=he", wait_until="domcontentloaded")
-    search = page.get_by_role("combobox", name="Apps, files, messages, and more")
-    expect(search).to_be_visible(timeout=25_000)
-    search.fill("dummy.pdf")
-    panel = page.locator("#unified-search-results")
-    expect(panel).to_be_visible(timeout=20_000)
-    print("Unified search Hebrew probe panel:", panel.inner_text()[:2500].replace("\\n", " | "), flush=True)
-    downloads = panel.get_by_role("heading", name="הורדות")
-    expect(downloads).to_be_visible(timeout=25_000)
-    result = panel.get_by_role("option").filter(has_text="dummy.pdf")
-    expect(result).to_have_count(1, timeout=25_000)
-    expect(result).to_contain_text("הושלמה")
-    expect(result).to_contain_text("fixture-engine")
-    print("Real Chromium: Hebrew unified-search provider heading and completed metadata render in actual search UI PASS", flush=True)
-    capture(page, "26-unified-search-hebrew.png")
+    """Exercise the actual Nextcloud unified-search UI under the user's Hebrew locale."""
+    import subprocess
 
-    # Search by the translated status label as well as by the original filename.
-    search.fill("הושלמה")
-    expect(panel.get_by_role("option").filter(has_text="dummy.pdf")).to_have_count(1, timeout=25_000)
-    print("Real Chromium: Hebrew localized status term finds native unified-search result PASS", flush=True)
-    search.fill("")
-    page.keyboard.press("Escape")
+    app = "downloader-appapi-nextcloud"
+    def occ(*args: str) -> str:
+        result = subprocess.run(
+            ["docker", "exec", "--user", "www-data", app, "php", "occ", *args],
+            check=True, capture_output=True, text=True, timeout=35,
+        )
+        return result.stdout.strip()
+
+    original_language = occ("user:setting", "alice", "core", "lang")
+    try:
+        # Set only the disposable user's locale. Nextcloud 35's core Hebrew
+        # catalog is absent, but the installed Downloader app has its Hebrew
+        # catalog; this verifies provider IL10N using the actual user locale.
+        occ("user:setting", "alice", "core", "lang", "he")
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        search = page.get_by_role("combobox", name="Apps, files, messages, and more")
+        expect(search).to_be_visible(timeout=25_000)
+        search.fill("dummy.pdf")
+        panel = page.locator("#unified-search-results")
+        expect(panel).to_be_visible(timeout=20_000)
+        print("Unified search Hebrew probe panel:", panel.inner_text()[:2500].replace("\\n", " | "), flush=True)
+        downloads = panel.get_by_role("heading", name="הורדות")
+        expect(downloads).to_be_visible(timeout=25_000)
+        result = panel.get_by_role("option").filter(has_text="dummy.pdf")
+        expect(result).to_have_count(1, timeout=25_000)
+        expect(result).to_contain_text("הושלמה")
+        expect(result).to_contain_text("generic")
+        print("Real Chromium: Hebrew unified-search provider heading and completed metadata render in actual search UI PASS", flush=True)
+        capture(page, "26-unified-search-hebrew.png")
+
+        # The provider must match both the original raw status and the translated label.
+        search.fill("הושלמה")
+        expect(panel.get_by_role("option").filter(has_text="dummy.pdf")).to_have_count(1, timeout=25_000)
+        print("Real Chromium: Hebrew localized status term finds native unified-search result PASS", flush=True)
+        search.fill("")
+        page.keyboard.press("Escape")
+    finally:
+        occ("user:setting", "alice", "core", "lang", original_language)
 
 
 def check_settings_load_failure(page) -> None:
