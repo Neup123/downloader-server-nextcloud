@@ -107,3 +107,38 @@ The second failure was corrected at [commit `ee04e97803ac32e8e5c964b1e0f58d0480a
 A third exact-head run is now queued/in progress: [AppAPI deployment acceptance #46425618676](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46425618676). Its terminal probe result and disposable cleanup are not yet available. The first two failures are retained; neither is represented as a successful diagnostic run.
 
 The second raw run independently reproduced the same cache behavior: the first `jobs` HTTP 500 response carried `private, max-age=3600`; subsequent repeated observations were disk-cache hits, not service-worker or prefetch-cache responses. This reinforces the disposable-run cache-replay finding but still does not identify the originating exception for the first 500 or establish the historical production incident's cause.
+
+
+## Third exact-head AppAPI diagnostic — terminal success
+
+The corrected third run completed successfully: [workflow #46425618676](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46425618676), job `141871683664`.
+
+Terminal job steps:
+- Chromium native UI acceptance: success.
+- AppAPI transport probe and controlled failure correlation: success.
+- Sanitized browser evidence and diagnostic summary: success.
+- ExApp disable/unregister: success.
+- Disposable Nextcloud/AppAPI containers, volumes and network cleanup: success.
+
+Raw terminal output:
+```text
+Normal proxy bursts: 32/32 real GETs passed without retry
+Controlled proxy failure: 4/4 actual 500s, matching routes/request hashes, 4/4 recovery GETs PASS
+APPAPI_DIAGNOSTIC_SUMMARY matched=4 malformed=0
+```
+
+The controlled outage correlated each of the four routes with an actual Nextcloud AppAPI warning and `GuzzleHttp\\Exception\\ConnectException`, cURL 6:
+- cookies: request hash `b20a2849f0e39dda`
+- me: `a0186ca785b81d82`
+- settings: `22f6916189803c04`
+- jobs: `33ddf7e1bb6ca1b9`
+
+The four one-shot recovery GETs returned HTTP 200 with valid JSON. The probe did not retry measured requests. Disposable cleanup completed successfully.
+
+### Cache provenance in the same run
+
+The raw CDP log contains 15 `jobs` HTTP 500 cache-provenance events. Thirteen report `fromDiskCache=true`; zero report service-worker or prefetch-cache use. The repeated cached response carries `Cache-Control: private, max-age=3600, must-revalidate`, with a fixed Date of 13:13:09 GMT and Expires of 14:13:10 GMT. The cache observations are consistent with one cacheable jobs 500 being replayed; they are not 15 distinct confirmed server failures.
+
+Normal baseline traffic independently passed 32/32 requests across the four routes. The controlled stop independently produced the expected four real 500s and four successful recovery GETs.
+
+**Conclusion boundary:** the disposable experiment now proves the browser can replay a cached HTTP 500 for the jobs route, and the controlled outage diagnostic can correlate real server-side connection failures to route and hashed request ID. It does not prove that the historical production incident began with the same first 500, nor identify the original exception that generated that first cacheable response. No production cache policy or runtime code was changed. The historical incident remains open.
