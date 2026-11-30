@@ -198,3 +198,14 @@ This is the exact code path capable of producing the observed `private, max-age=
 The fresh disposable browser evidence already confirms a jobs HTTP 500 response with that exact one-hour cache header and subsequent Chromium disk-cache replay. The source audit therefore identifies the upstream mechanism that generated the cache policy in the installed AppAPI version. The additional content-type provenance instrumentation has been committed at `9a909b2ec006bf1f8cbdb1c40221f9ab7fc4e873`; its fresh exact-head disposable run is [#46430104813](https://github.com/Neup123/downloader-server-nextcloud/actions/runs/46430104813), currently in progress.
 
 **Limit:** until the new run records the first response's Content-Type, we cannot say which specific condition made AppAPI apply the rule to that first response. More importantly, this does not identify the upstream ExApp/transport exception that caused the first 500 in the historical production incident, nor prove that the historical response had the same headers. No upstream or runtime change is made from this evidence alone.
+
+
+### Source-level distinction: proxied upstream 500 versus AppAPI transport exception
+
+The same AppAPI 35.0.0 controller shows a second important branch in `ExAppGet()`: when `requestToExApp2()` returns an array (the AppAPI error path), the controller returns a fresh `Response` with status 500 directly. That response does not pass through `createProxyResponse()` and therefore does not receive its one-hour cache policy.
+
+By contrast, when `requestToExApp2()` returns an HTTP response object with status 500, the controller calls `createProxyResponse()`; its cache condition can add `private, max-age=3600` to that 500.
+
+Therefore, the one-hour cache header observed on the disposable jobs 500 is evidence that this response took the proxied-response branch, not the controller's array/transport-exception branch. It was an upstream HTTP 500 response returned through AppAPI, then made cacheable by AppAPI's proxy cache rule. This narrows the disposable-run source path substantially.
+
+It still does not identify which ExApp handler or dependency generated that upstream 500, and does not establish that the historical production /me or /settings 500s followed the same branch. The current fresh run that additionally records Content-Type is still in progress; the originating production incident remains unproven.
