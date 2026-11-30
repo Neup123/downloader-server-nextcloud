@@ -795,6 +795,8 @@ def check_activity_feed_localization(page) -> None:
         )
         return result.stdout.strip()
 
+    # The disposable Nextcloud image may not have optional Activity enabled.
+    occ("app:enable", "activity")
     original_language = occ("user:setting", "alice", "core", "lang")
     responses = []
     page_errors = []
