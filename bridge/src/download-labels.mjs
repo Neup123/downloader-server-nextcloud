@@ -49,6 +49,24 @@ export function localizedNumber(value, digits = 0, group = true) {
   return numberFormatter({minimumFractionDigits:digits, maximumFractionDigits:digits, useGrouping:group}).format(value);
 }
 
+/**
+ * Format timestamps using Nextcloud's regional locale, not the browser's
+ * default locale (which can differ from the user's Nextcloud preference).
+ * Invalid or missing timestamps return an empty string for caller fallback.
+ */
+export function localizedDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const host = globalThis.OC?.getLocale?.();
+  const locale = typeof host === 'string' ? host.replaceAll('_', '-') : 'en-US';
+  try {
+    const supported = Intl.DateTimeFormat.supportedLocalesOf(locale);
+    return new Intl.DateTimeFormat(supported.length ? locale : 'en-US').format(date);
+  } catch {
+    return new Intl.DateTimeFormat('en-US').format(date);
+  }
+}
+
 export function localizedPercent(value) {
   return numberFormatter({style:'percent', maximumFractionDigits:0}).format(Math.max(0, Math.min(100, value))/100);
 }
