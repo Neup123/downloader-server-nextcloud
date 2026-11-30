@@ -78,7 +78,7 @@ class BrowserTrace:
         headers = response.get("headers")
         headers = headers if isinstance(headers, dict) else {}
         safe_headers = {}
-        for name in ("cache-control", "age", "expires", "pragma", "date", "vary"):
+        for name in ("cache-control", "age", "expires", "pragma", "date", "vary", "content-type"):
             value = next((v for k, v in headers.items() if str(k).lower() == name), None)
             if isinstance(value, str) and len(value) <= 256 and "\\r" not in value and "\\n" not in value:
                 safe_headers[name] = value
@@ -86,6 +86,7 @@ class BrowserTrace:
             "event": "cache-provenance",
             "route": proxy_route(response.get("url")),
             "status": response.get("status") if isinstance(response.get("status"), int) else None,
+            "mime_type": response.get("mimeType") if isinstance(response.get("mimeType"), str) and len(response.get("mimeType")) <= 128 else None,
             "request": request_key(headers.get("x-request-id")),
             "from_disk_cache": response.get("fromDiskCache") is True,
             "from_service_worker": response.get("fromServiceWorker") is True,
