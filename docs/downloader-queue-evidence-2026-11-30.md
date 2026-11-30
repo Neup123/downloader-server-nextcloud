@@ -419,3 +419,23 @@ For the additional fallback-specific browser case, the current branch head is `1
 The preview-date unit test itself passed in the prior bridge build at commit `b37383f57ecfb7cb3540b783e3f02c765874a48b`: `Core thumbnail, duration, dates and Live metadata survive without invented fields`, 172 tests, 170 pass, 0 fail, two skips. The current head's browser fallback assertion has not yet produced a terminal browser result. Do not mark the invalid-date fallback live browser acceptance complete until the full AppAPI run #46444913996 completes and its raw Chromium log explicitly prints the fallback result. The failed bridge run is not evidence that the date assertion failed; it failed in three separate browser measurement/focus tests.
 
 No production, #153, #191, #19, #24 or deferred stock Hebrew changes.
+
+
+## Follow-on RTL source audit — native bridge surfaces (2026-11-30)
+
+After closing the preview-date fallback browser acceptance, I checked the next independent #190 requirement: direction-sensitive CSS in the active native bridge. I fetched each of these files fresh from `review/190-all-localization-slices` and scanned declarations for physical `left`, `right`, `margin-left/right`, `padding-left/right`, `border-left/right` and `float` properties:
+
+- `bridge/src/bridge.ts`
+- `bridge/src/library.ts`
+- `bridge/src/dashboard.ts`
+- `bridge/src/settings.ts`
+- `bridge/src/link-first-dialog.mjs`
+- `bridge/src/files-live.mjs`
+- `bridge/src/folder-picker-pages.mjs`
+- `bridge/src/cookie-vault.ts`
+
+The exact declaration scan found zero matching physical-direction declarations in all eight files. The inspected torrent expander uses `border-right` as a chevron drawing primitive and explicitly reverses its transform with `:dir(rtl)`; the nested torrent tree uses `margin-inline-start`, `padding-inline-start` and `border-inline-start`. That is intentional directional geometry, not an unhandled physical layout offset.
+
+This is a bounded source audit of the eight listed active native surfaces only. It does not claim that every CSS file, generated stylesheet, third-party Nextcloud stylesheet, or every visual viewport combination has been audited. Existing live Chromium acceptance already passed Arabic RTL/dark-theme across pages in workflow #46444913996, but this audit adds no new visual test. No CSS code change was necessary or made, so no new code PR was created for this audit. The result is recorded here to avoid an unnecessary no-op PR.
+
+The invalid-date fallback's dedicated browser acceptance is independently complete in the same full workflow #46444913996: the raw log prints `Real Chromium localized preview date: Oct 27, 2024 PASS`; all job steps, including Chromium, transport probe, ExApp disable/unregister and disposable cleanup, concluded success. The test fixture used invalid `upload_date=20240230` plus valid timestamp `1730000000`, so the rendered date demonstrates timestamp fallback, not merely valid upload-date formatting.
