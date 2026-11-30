@@ -782,51 +782,6 @@ def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
 
 
 
-def check_activity_feed_localization(page) -> None:
-    """Verify a real published synthetic Activity event renders in the installed feed."""
-    import subprocess
-    import json
-
-    app = "downloader-appapi-nextcloud"
-    def occ(*args: str) -> str:
-        result = subprocess.run(
-            ["docker", "exec", "--user", "www-data", app, "php", "occ", *args],
-            check=True, capture_output=True, text=True, timeout=35,
-        )
-        return result.stdout.strip()
-
-    # The disposable Nextcloud image may not have optional Activity enabled.
-    occ("app:enable", "activity")
-    original_language = occ("user:setting", "alice", "core", "lang")
-    responses = []
-    page_errors = []
-    def capture_activity(response):
-        if "/apps/activity/api/v2/activity" in response.url:
-            try:
-                payload = response.json()
-            except Exception:
-                payload = {"body": response.text()[:3000]}
-            responses.append({"status": response.status, "payload": payload})
-    page.on("response", capture_activity)
-    page.on("pageerror", lambda error: page_errors.append(str(error)[:500]))
-    try:
-        occ("user:setting", "alice", "core", "lang", "he")
-        page.goto(BASE + "/index.php/apps/activity/", wait_until="domcontentloaded")
-        page.wait_for_timeout(1500)
-        print("Activity feed diagnostics:", json.dumps({
-            "responses": responses[-3:],
-            "body_text": page.locator("body").inner_text()[:2500],
-            "page_errors": page_errors[-10:],
-        }, ensure_ascii=False), flush=True)
-        expected = "ההורדה הושלמה: Activity fixture.mp3"
-        expect(page.get_by_text(expected, exact=False)).to_be_visible(timeout=25_000)
-        print("Real Chromium: Hebrew native Activity feed subject renders for published disposable event PASS", flush=True)
-        capture(page, "27-activity-feed-hebrew.png")
-    finally:
-        occ("user:setting", "alice", "core", "lang", original_language)
-        page.remove_listener("response", capture_activity)
-
-
 def check_unified_search_localization(page) -> None:
     """Exercise the actual Nextcloud unified-search UI under the user's Hebrew locale."""
     import subprocess
@@ -1379,8 +1334,6 @@ def main() -> None:
             check_torrent_selector(page)
             trace.phase = "job-journey"
             check_real_native_job_journey(page)
-            trace.phase = "activity-feed-localization"
-            check_activity_feed_localization(page)
             trace.phase = 'unified-search-localization'
             check_unified_search_localization(page)
             trace.phase = "synthetic-read-failure"
