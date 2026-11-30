@@ -174,7 +174,7 @@ export function localizedPreviewDate(value) {
 
 export function previewMeta(row) {
   const meta=[];
-  const date=localizedPreviewDate(row.upload_date || row.timestamp);
+  const date=localizedPreviewDate(row.upload_date) || localizedPreviewDate(row.timestamp);
   if(date)meta.push(date);
   if(row.size_bytes!==null)meta.push(sizeLabel(row.size_bytes));
   else if(row.size_estimate_bytes!==null)meta.push(t('downloader_bridge', 'About {size}', {size:sizeLabel(row.size_estimate_bytes)}));
