@@ -487,3 +487,18 @@ The command stopped before checkout, `npm ci`, or `npm test`. GitHub connector r
 This creates a useful RTL regression guard but it is **not closed as a tested item** until the bridge-package CI job or an equivalent test run executes it. Existing evidence from workflow #46444913996 still certifies the prior live Arabic RTL/dark-theme browser scenario, and the source scan still records zero physical layout declarations in the eight audited files. The new guard's execution is unverified.
 
 No issue closure, merge, production change, #191 implementation, #153/#19/#24 modification, or stock Hebrew shell activation.
+
+
+## RTL logical-CSS guard — fresh commit and execution status (2026-11-30)
+
+The RTL source audit is now represented by a repeatable Node test committed to PR #262:
+- File: `bridge/tests/rtl-logical-css.test.mjs`.
+- Initial guard commit: `dd79064ab0fe7bdc1840ae311e2e4edf055d47a1`.
+- Quoted CSS declaration fixtures: `dde5492c9334a3699c0e9790f5767ccb2b78e92f`.
+- Latest file blob: `b89be88d6facfa480dc6233903739434175c8d84`.
+
+The test covers eight native JS/TS surfaces and distinguishes physical directional layout properties from logical properties. It also explicitly tests quoted CSS declaration strings, so it covers the style-string representation used in the bridge source. The existing torrent chevron's `border-right` glyph is intentionally not forbidden because its transform is explicitly mirrored by `:dir(rtl)`.
+
+Fresh GitHub readback confirms PR #262 remains open, draft, mergeable, and targets `integration`; its current head is `dde5492c9334a3699c0e9790f5767ccb2b78e92f`. However, commit workflow lookup for that exact head returned no workflow runs and the combined commit status endpoint returned an empty statuses array. The connected builder previously failed checkout with the exact error `Could not resolve host: github.com`; there is no evidence that the new guard has run. It is committed but not test-certified.
+
+The evidence document is updated here rather than creating a duplicate PR for the same queue record. This is a completed documentation update, not a claim that the RTL guard's test execution passed. No source/runtime production behavior changed.
