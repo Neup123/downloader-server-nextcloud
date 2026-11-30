@@ -92,7 +92,7 @@ test('Native Files actions, Talk and header use the existing locale catalog',()=
   for(const key of ['Download into this folder','Download with Downloader','Download linked URL into my Files','Downloads: {count} unfinished','Resume this download','Pause this download','No active downloads.','Download complete. Open it in Nextcloud Files.']){
     assert.ok(matches.some(match=>match[1]===key),'Missing translated native control: '+key);
   }
-  assert.match(header,/\{count: running\.length\}/);
+  assert.match(header,/\{count: localizedNumber\(running\.length\)\}/);
 });
 
 
