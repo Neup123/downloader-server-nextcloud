@@ -974,6 +974,10 @@ def check_progress_localization(page) -> None:
         return subprocess.run(command + list(args), capture_output=True, text=True,
                               check=check, timeout=35)
     prior = occ("--default-value=__missing__").stdout.strip()
+    def layout(*args):
+        return subprocess.run(command[:-2] + ["dashboard", "layout"] + list(args),
+                              capture_output=True, text=True, check=True, timeout=35)
+    prior_layout = layout("--default-value=__missing__").stdout.strip()
     page.route(pattern, fixture)
     page.route(manifest_pattern, manifest)
     try:
@@ -1020,8 +1024,30 @@ def check_progress_localization(page) -> None:
                                  wait_until="domcontentloaded")
             assert response and response.status == 200
             assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
+            def dashboard_state():
+                return page.evaluate("""() => {
+                    const read = key => {
+                        const node = document.getElementById('initial-state-dashboard-' + key);
+                        return node ? JSON.parse(atob(node.value)) : null;
+                    };
+                    const panels = read('panels');
+                    return {layout: read('layout'),
+                            listed: panels ? Object.values(panels).some(p => p.id === 'downloader_bridge') : null,
+                            registrationAPI: typeof window.OCA?.Dashboard?.register,
+                            mounted: !!document.querySelector('.downloader-dashboard-content')};
+                }""")
+            before = dashboard_state()
+            print("Dashboard runtime before:", before, flush=True)
+            assert before["listed"] is True, before
+            if "downloader_bridge" not in before["layout"]:
+                layout(",".join([*before["layout"], "downloader_bridge"]))
+                page.reload(wait_until="domcontentloaded")
+            after = dashboard_state()
+            print("Dashboard runtime enabled:", after, flush=True)
+            assert "downloader_bridge" in after["layout"], after
             widget = page.locator(".downloader-dashboard-content")
             expect(widget).to_be_visible(timeout=25_000)
+            print("Dashboard runtime callback mounted:", dashboard_state(), flush=True)
             dashboard_row = widget.locator('.job-row[data-job-id="fixture-localized-progress"]')
             expect(dashboard_row.locator(".job-card-state")).to_have_text(full, timeout=25_000)
             expect(dashboard_row.locator(".job-card-state")).to_have_attribute("title", full)
@@ -1043,6 +1069,11 @@ def check_progress_localization(page) -> None:
         else:
             occ(prior)
         assert occ("--default-value=__missing__").stdout.strip() == prior
+        if prior_layout == "__missing__":
+            layout("--delete")
+        else:
+            layout(prior_layout)
+        assert layout("--default-value=__missing__").stdout.strip() == prior_layout
     page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
     print("Real Chromium: four native language/locale combinations, localized progress/bytes and picker totals, preference restored PASS", flush=True)
 
