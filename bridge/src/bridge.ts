@@ -8,7 +8,7 @@ import { emit } from '@nextcloud/event-bus';
 import { suggestTalkSource } from './talk-links.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import { ownDeliveredFilePaths } from './files-live.mjs';
-import { downloadTitle, localizedNumber, localizedPercent, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, t } from './download-labels.mjs';
+import { downloadTitle, localizedNumber, localizedPercent, localizedDateTime, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, t } from './download-labels.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
@@ -606,7 +606,7 @@ function registerProvenanceSidebar() {
             const entries: Array<[string, string]> = [
               [t('downloader_bridge', 'Filename'), record.filename || t('downloader_bridge', 'Unknown')],
               [t('downloader_bridge', 'Downloaded by'), record.owner_id || t('downloader_bridge', 'Unknown')],
-              [t('downloader_bridge', 'Downloaded on'), Number.isFinite(when.getTime()) ? when.toLocaleString() : t('downloader_bridge', 'Date unavailable')],
+              [t('downloader_bridge', 'Downloaded on'), localizedDateTime(record.created_at) || t('downloader_bridge', 'Date unavailable')],
               [t('downloader_bridge', 'Engine'), record.engine || t('downloader_bridge', 'Unknown')],
             ];
             for (const [key, value] of entries) {
