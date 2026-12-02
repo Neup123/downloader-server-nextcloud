@@ -759,7 +759,7 @@ def check_provenance_date_localization(page, file_id: str) -> None:
             # direct opendetails navigation did not mount the sidebar in CI.
             row = page.locator(f'[data-cy-files-list-row-fileid="{file_id}"]')
             expect(row).to_be_visible(timeout=25_000)
-            expect(row).to_contain_text("dummy.pdf")
+            expect(row).to_have_attribute("data-cy-files-list-row-name", "dummy.pdf")
             row.locator("button.action-item__menutoggle").click()
             action = page.locator('[data-cy-files-list-row-action="details"]')
             expect(action).to_be_visible()
