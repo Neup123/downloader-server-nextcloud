@@ -553,8 +553,9 @@ test('quality picker is inline and accessible without a visible label; other inp
 });
 
 
-test('video and audio default to the same plain Best quality label',()=>{
-  assert.equal((dialog.match(/\['best',t\('downloader_bridge', 'Best quality'\)\]/g)||[]).length,2);
+test('video, audio and recording share one plain Best quality label',()=>{
+  assert.equal((dialog.match(/\['best',t\('downloader_bridge', 'Best quality'\)\]/g)||[]).length,1);
+  assert.equal((dialog.match(/\[bestQuality,/g)||[]).length,3);
   assert.doesNotMatch(dialog,/Best available video|Best available audio/);
 });
 

@@ -25,7 +25,7 @@ test('Nextcloud Hebrew JavaScript and PHP catalog forms are identical',()=>{
 });
 
 test('Library labels resolve through the same Nextcloud domain and catalog',()=>{
-  assert.match(library,/downloadSymbol, t \} from '\.\/download-labels\.mjs'/);
+  assert.match(library,/downloadSymbol, recordingCanStop, recordingStopLabel, t \} from '\.\/download-labels\.mjs'/);
   const matches=[...library.matchAll(/t\('downloader_bridge', '([^']+)'/g)];
   assert.ok(matches.length>=35,'A full Library screen must not fall back to unlocalized raw labels');
   for(const match of matches){

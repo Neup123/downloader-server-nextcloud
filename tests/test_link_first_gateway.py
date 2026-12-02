@@ -335,15 +335,15 @@ class LiveRecordingGatewayTests(TestCase):
                 ("bob","streamlink",True,404),("alice","yt-dlp",True,409),
                 ("alice","streamlink",False,409),
             ]:
-                job={"id":"job-1","owner_id":owner,"engine":engine,"can_stop":capable}
+                job={"id":"01234567-89ab-4cde-8f01-23456789abcd","owner_id":owner,"engine":engine,"can_stop":capable}
                 with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value=job)) as core:
                     with self.assertRaises(HTTPException) as error:
-                        await user_job_action("job-1","stop",request,context())
+                        await user_job_action("01234567-89ab-4cde-8f01-23456789abcd","stop",request,context())
                     self.assertEqual(error.exception.status_code,code)
                     self.assertEqual(core.await_count,1)
-            job={"id":"job-1","owner_id":"alice","engine":"streamlink","can_stop":True}
+            job={"id":"01234567-89ab-4cde-8f01-23456789abcd","owner_id":"alice","engine":"streamlink","can_stop":True}
             with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=[job,{**job,"can_stop":False,"stop_requested":True}])) as core:
-                result=await user_job_action("job-1","stop",request,context())
+                result=await user_job_action("01234567-89ab-4cde-8f01-23456789abcd","stop",request,context())
                 self.assertTrue(result["stop_requested"])
-                self.assertEqual(core.await_args_list[-1].args,("POST","jobs/job-1/stop"))
+                self.assertEqual(core.await_args_list[-1].args,("POST","jobs/01234567-89ab-4cde-8f01-23456789abcd/stop"))
         asyncio.run(run())

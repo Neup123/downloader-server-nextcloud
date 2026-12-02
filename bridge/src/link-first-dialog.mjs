@@ -393,11 +393,12 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     quality=qualityPicker;
     const update=()=>{
       const audio=soundOnly || Boolean(audioOnly?.checked);
+      const bestQuality=['best',t('downloader_bridge', 'Best quality')];
       const options=recording
-        ? [['best',t('downloader_bridge', 'Best quality')],['1080','1080p'],['720','720p'],['480','480p']]
+        ? [bestQuality,['1080','1080p'],['720','720p'],['480','480p']]
         : audio
-        ? [['best',t('downloader_bridge', 'Best quality')],['192',t('downloader_bridge', 'Up to 192 kbps')],['128',t('downloader_bridge', 'Up to 128 kbps')],['small',t('downloader_bridge', 'Smallest audio')]]
-        : [['best',t('downloader_bridge', 'Best quality')],['1080',t('downloader_bridge', 'Up to 1080p')],['720',t('downloader_bridge', 'Up to 720p')],['480',t('downloader_bridge', 'Up to 480p')]];
+        ? [bestQuality,['192',t('downloader_bridge', 'Up to 192 kbps')],['128',t('downloader_bridge', 'Up to 128 kbps')],['small',t('downloader_bridge', 'Smallest audio')]]
+        : [bestQuality,['1080',t('downloader_bridge', 'Up to 1080p')],['720',t('downloader_bridge', 'Up to 720p')],['480',t('downloader_bridge', 'Up to 480p')]];
       qualityPicker.replaceChildren(...options.map(([value,label])=>{
         const node=e('option',label); node.value=value; return node;
       }));
