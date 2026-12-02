@@ -973,6 +973,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       // WebM, audio-only conversion, or subtitles in this public-only slice.
       container=pick([['original',t('downloader_bridge', 'Automatic format (no conversion)')],
         ['mp4','MP4'],['mkv','MKV'],['ts','MPEG-TS']], 'original');
+      container.setAttribute('aria-label',t('downloader_bridge', 'Format'));
       media.append(labeled(t('downloader_bridge', 'Format'),container));
       details.append(media,e('p',t('downloader_bridge', 'The stream is checked when the download starts.'),'dl-muted'));
     }else if(kind==='video' && recordingPreview(preview)){
