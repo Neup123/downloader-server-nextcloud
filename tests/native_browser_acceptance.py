@@ -1300,6 +1300,103 @@ def check_mobile_rtl_and_theme(page) -> None:
 
 
 
+def check_library_action_localization(page) -> None:
+    """Installed Library: independent regional locale and translated bulk-action feedback.
+
+    All action POSTs are intercepted; no history is cleared or jobs retried in
+    the backend. The actual native bundle and real Nextcloud locale are used.
+    """
+    import json
+    import re
+    import subprocess
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
+    pattern = re.compile(r"/user/api/(?:library\?|jobs/(?:clear-history|retry-failed)$)")
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice", "core", "locale"]
+
+    def occ(*args):
+        return subprocess.run(command + list(args), capture_output=True, text=True,
+                              check=True, timeout=35).stdout.strip()
+
+    prior = occ("--default-value=__missing__")
+    reads, writes = [], []
+    job = {"id": "fixture-action-feedback", "url": "https://example.test/fixture.pdf",
+           "status": "failed", "engine": "generic", "output_files": []}
+
+    def fixture(route):
+        url = route.request.url
+        method = route.request.method
+        if "/user/api/library?" in url:
+            assert method == "GET"
+            reads.append(True)
+            route.fulfill(json={"jobs": [job], "next_offset": None})
+        elif url.endswith("/jobs/clear-history"):
+            assert method == "POST"
+            assert route.request.post_data_json == {"confirm": True}
+            writes.append("clear-history")
+            route.fulfill(json={"hidden": 1234})
+        elif url.endswith("/jobs/retry-failed"):
+            assert method == "POST"
+            writes.append("retry-failed")
+            route.fulfill(json={"retried": 1234})
+        else:
+            raise AssertionError("Unexpected action fixture route")
+
+    page.route(pattern, fixture)
+    try:
+        cases = (("en", "en_US", "1,234"), ("en", "de_DE", "1.234"),
+                 ("he", "ar_EG", "١٬٢٣٤"))
+        for language, locale, count in cases:
+            labels = catalog if language == "he" else {}
+            occ(locale)
+            assert occ() == locale
+            page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=" + language,
+                      wait_until="domcontentloaded")
+            root = page.locator("#downloader-library-app")
+            expect(root.locator('[data-job-id="fixture-action-feedback"]')).to_be_visible(timeout=25_000)
+            assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
+            action = root.locator(".library-action-message")
+            load = root.locator(".library-load-message")
+            expect(action).to_have_attribute("role", "status")
+            expect(load).to_have_text("")
+            start = len(writes)
+            for endpoint, button, key in (
+                ("retry-failed", "Retry all failed", "{count} downloads queued to retry."),
+                ("clear-history", "Clear history", "{count} history entries hidden. Files were not deleted."),
+            ):
+                root.get_by_role("button", name=labels.get(button, button), exact=True).click()
+                if endpoint == "clear-history":
+                    page.locator("dialog.downloader-library-modal").get_by_role(
+                        "button", name=labels.get(button, button), exact=True).click()
+                expected = labels.get(key, key).replace("{count}", count)
+                expect(action).to_have_text(expected)
+                # Wait for the action reload, then an additional real periodic
+                # list request; neither may overwrite the action outcome.
+                expect(load).to_have_text("")
+                prior_reads = len(reads)
+                page.wait_for_function(
+                    "() => document.querySelector('.library-load-message') !== null")
+                with page.expect_response(lambda response: "/user/api/library?" in response.url,
+                                          timeout=12_000):
+                    pass
+                assert len(reads) > prior_reads
+                expect(load).to_have_text("")
+                expect(action).to_have_text(expected)
+                capture(page, f"library-action-{language}-{locale}-{endpoint}.png")
+                print("Real Library action localization:", language, locale, endpoint, expected, "PASS", flush=True)
+            assert writes[start:] == ["retry-failed", "clear-history"]
+    finally:
+        page.unroute(pattern, fixture)
+        if prior == "__missing__":
+            occ("--delete")
+        else:
+            occ(prior)
+        assert occ("--default-value=__missing__") == prior
+    print("Real Chromium: six localized Library action outcomes survive periodic reload; locale restored; no backend mutations PASS", flush=True)
+
+
 def main() -> None:
     # Exercise the installed PHP Activity adapter and actual Nextcloud L10N factory.
     import subprocess
@@ -1342,6 +1439,8 @@ def main() -> None:
             check_settings_http_failure(page)
             trace.phase = "hebrew-catalog"
             check_hebrew_native_catalog(page)
+            trace.phase = "library-action-localization"
+            check_library_action_localization(page)
             trace.phase = "progress-localization"
             check_progress_localization(page)
             trace.phase = "arabic-rtl"
