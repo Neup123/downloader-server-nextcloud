@@ -310,6 +310,88 @@ def check_subtitle_layout(page) -> None:
     page.unroute("**/user/api/media-preview", preview)
 
 
+def check_live_recording_controls(page) -> None:
+    """Installed native dialog and Header, deterministic metadata/job response."""
+    import re
+    source_url = "https://www.twitch.tv/synthetic_fixture"
+    preview_data = {"kind":"video","title":"Synthetic live broadcast","is_live":True,
+                    "live_status":"is_live","recording_engine":"streamlink","formats":[]}
+    submissions = []
+    job = {"id":"fixture-live-recording","url":source_url,"engine":"streamlink",
+           "status":"downloading","can_stop":True,"stop_requested":False,
+           "output_files":[],"progress":{}}
+    def preview(route):
+        route.fulfill(json=preview_data)
+    def submit(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=422,json={"detail":"Synthetic submission captured"})
+    def jobs(route):
+        if route.request.method != "GET":
+            route.continue_()
+        elif "/user/api/library?" in route.request.url:
+            route.fulfill(json={"jobs":[job],"next_offset":None})
+        else:
+            route.fulfill(json=[job])
+    def stop(route):
+        assert route.request.method=="POST"
+        job.update(can_stop=False,stop_requested=True)
+        route.fulfill(json=job)
+    pattern=re.compile(r"/user/api/(?:library|jobs)\?")
+    stop_pattern="**/user/api/jobs/fixture-live-recording/stop"
+    page.route("**/user/api/media-preview",preview)
+    page.route("**/user/api/jobs",submit)
+    page.route(pattern,jobs)
+    page.route(stop_pattern,stop)
+    try:
+        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+        trigger=page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_be_visible(timeout=25_000)
+        trigger.click()
+        popover=page.locator("#downloader-header-popover")
+        popover.locator(".dl-popover-add").click()
+        dialog=page.locator("dialog.dl-link-dialog")
+        dialog.get_by_role("textbox",name="Source link").fill(source_url)
+        expect(dialog.locator(".dl-live-badge")).to_have_text("Live",timeout=20_000)
+        expect(dialog.get_by_text("Audio only",exact=True)).to_have_count(0)
+        expect(dialog.get_by_text("Advanced",exact=True)).to_have_count(0)
+        dialog.get_by_label("Quality").select_option("720")
+        expect(dialog.get_by_role("button",name="Download",exact=True)).to_be_enabled(timeout=20_000)
+        capture(page,"live-recording-dialog.png")
+        with page.expect_response(lambda r:r.url.endswith("/user/api/jobs") and r.request.method=="POST"):
+            dialog.get_by_role("button",name="Download",exact=True).click()
+        assert submissions[-1]["engine"]=="streamlink"
+        assert submissions[-1]["overrides"]=={"quality":"720p"}
+        page.keyboard.press("Escape")
+        page.goto(BASE+"/index.php/apps/downloader_bridge/library",wait_until="domcontentloaded")
+        row=page.locator('.library-row[data-job-id="fixture-live-recording"]')
+        expect(row.locator(".library-status")).to_have_text("Recording",timeout=25_000)
+        row.locator("summary").click()
+        expect(row.get_by_role("button",name="Stop recording")).to_be_visible()
+        expect(row.get_by_role("button",name="Cancel download")).to_be_visible()
+        row.locator("summary").click()
+        trigger=page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_be_visible(timeout=25_000)
+        trigger.click()
+        active=page.locator('#downloader-header-popover .dl-job[data-job-id="fixture-live-recording"]')
+        expect(active.get_by_role("button",name="Stop recording")).to_be_enabled(timeout=20_000)
+        with page.expect_response(lambda r:r.url.endswith("/fixture-live-recording/stop")):
+            active.get_by_role("button",name="Stop recording").click()
+        expect(active.locator(".dl-job-state")).to_have_text("Finalizing recording…",timeout=20_000)
+        expect(active.get_by_role("button",name="Stop recording")).to_be_disabled()
+        capture(page,"live-recording-finalizing.png")
+        print("Real Chromium: positive live offer, exact quality, distinct Stop/Cancel and finalization PASS",flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        for pattern_value,handler in [("**/user/api/media-preview",preview),
+            ("**/user/api/jobs",submit),(pattern,jobs),(stop_pattern,stop)]:
+            page.unroute(pattern_value,handler)
+        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+
+
 def check_preview_date_locale(page) -> None:
     """Verify preview date text follows the real Nextcloud regional locale."""
     import json
@@ -1327,6 +1409,8 @@ def main() -> None:
             check_header_and_dialog(page)
             trace.phase = "subtitles"
             check_subtitle_layout(page)
+            trace.phase = 'live-recording'
+            check_live_recording_controls(page)
             check_preview_date_locale(page)
             trace.phase = "gallery"
             check_gallery_identity_selector(page)
