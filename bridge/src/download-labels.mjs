@@ -62,9 +62,9 @@ export function localizedDateTime(value) {
   const locale = typeof host === 'string' ? host.replaceAll('_', '-') : 'en-US';
   try {
     const supported = Intl.DateTimeFormat.supportedLocalesOf(locale);
-    return new Intl.DateTimeFormat(supported.length ? locale : 'en-US').format(date);
+    return date.toLocaleString(supported.length ? locale : 'en-US');
   } catch {
-    return new Intl.DateTimeFormat('en-US').format(date);
+    return date.toLocaleString('en-US');
   }
 }
 

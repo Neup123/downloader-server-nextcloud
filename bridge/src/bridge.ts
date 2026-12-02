@@ -602,7 +602,6 @@ function registerProvenanceSidebar() {
             url.href = record.source_url;
             url.target = '_blank'; url.rel = 'noopener noreferrer';
             const info = node('dl', '', 'dl-provenance-details');
-            const when = new Date(record.created_at);
             const entries: Array<[string, string]> = [
               [t('downloader_bridge', 'Filename'), record.filename || t('downloader_bridge', 'Unknown')],
               [t('downloader_bridge', 'Downloaded by'), record.owner_id || t('downloader_bridge', 'Unknown')],

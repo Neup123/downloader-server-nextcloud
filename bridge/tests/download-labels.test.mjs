@@ -162,13 +162,14 @@ test('provenance timestamps follow the actual Nextcloud regional locale with inv
   try {
     const instant='2024-10-27T13:05:00.000Z';
     globalThis.OC={getLocale:()=> 'en_US'};
-    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('en-US').format(new Date(instant)));
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('en-US'));
     globalThis.OC={getLocale:()=> 'de_DE'};
-    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('de-DE').format(new Date(instant)));
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('de-DE'));
+    assert.notEqual(localizedDateTime(instant),localizedDateTime('2024-10-27T13:06:00.000Z'), 'Provenance must retain the time of download');
     globalThis.OC={getLocale:()=> 'he_IL'};
-    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('he-IL').format(new Date(instant)));
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('he-IL'));
     globalThis.OC={getLocale:()=> 'invalid_locale_!'};
-    assert.equal(localizedDateTime(instant),new Intl.DateTimeFormat('en-US').format(new Date(instant)));
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('en-US'));
     assert.equal(localizedDateTime('not-a-date'),'');
     assert.equal(localizedDateTime(null),'');
     assert.equal(localizedDateTime(undefined),'');
