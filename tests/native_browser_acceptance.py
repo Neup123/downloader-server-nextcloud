@@ -1127,8 +1127,12 @@ def check_progress_localization(page) -> None:
     Alice's regional preference using supported occ, then restore it exactly.
     No stock Hebrew shell configuration or simulated locale/DOM attributes.
     """
+    import json
     import re
     import subprocess
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
 
     pattern = re.compile(r"/user/api/(?:library|jobs)\?")
     manifest_pattern = "**/user/api/torrent-manifest"
@@ -1138,13 +1142,27 @@ def check_progress_localization(page) -> None:
         "progress": {"percent": 62.2, "speed_bytes_per_second": 3145728},
     }
 
+    recording = {"id": "fixture-dashboard-recording", "url": "https://example.test/recording",
+                 "status": "downloading", "engine": "streamlink", "can_stop": True,
+                 "stop_requested": False, "output_files": [], "progress": {}}
+    show_recording = False
+    stop_calls = []
+    stop_pattern = "**/user/api/jobs/fixture-dashboard-recording/stop"
+
+    def stop_recording(route):
+        assert route.request.method == "POST"
+        assert show_recording and recording["can_stop"] and not recording["stop_requested"]
+        stop_calls.append(True)
+        recording.update(can_stop=False, stop_requested=True)
+        route.fulfill(json=recording)
+
     def fixture(route):
         if route.request.method != "GET":
             route.continue_()
         elif "/user/api/library?" in route.request.url:
             route.fulfill(json={"jobs": [job], "next_offset": None})
         else:
-            route.fulfill(json=[job])
+            route.fulfill(json=[recording if show_recording else job])
 
     def manifest(route):
         route.fulfill(json={"files": [{"index": 1, "path": "Album/progress.mp3",
@@ -1163,6 +1181,7 @@ def check_progress_localization(page) -> None:
     prior_layout = layout("--default-value=__missing__").stdout.strip()
     page.route(pattern, fixture)
     page.route(manifest_pattern, manifest)
+    page.route(stop_pattern, stop_recording)
     try:
         cases = (
             ("en", "en_US", "Downloading 62% · 3.0 MB/s", "Downloading · 3.0 MB/s", "62%", "1.5 MiB"),
@@ -1244,7 +1263,45 @@ def check_progress_localization(page) -> None:
             details.locator(".job-modal-actions button").click()
             expect(details).to_have_count(0)
             print("Real native numeric rendering:", language, observed, full, size, "PASS", flush=True)
+            # Recording uses the same mounted Dashboard, but a separate
+            # synthetic job and Stop response. No provider or backend write.
+            if (language, locale) in (("en", "en_US"), ("he", "en_US")):
+                def label(key):
+                    return catalog[key] if language == "he" else key
+
+                recording.update(can_stop=True, stop_requested=False)
+                show_recording = True
+                before_stops = len(stop_calls)
+                recording_row = widget.locator('.job-row[data-job-id="fixture-dashboard-recording"]')
+                state = recording_row.locator(".job-card-state")
+                expect(state).to_have_text(label("Recording"), timeout=15_000)
+                expect(state).to_have_attribute("title", label("Recording"))
+                expect(recording_row.locator("progress")).not_to_have_attribute("value", re.compile(".*"))
+                stop = recording_row.get_by_role("button", name=label("Stop recording"), exact=True)
+                expect(stop).to_be_enabled()
+                recording_row.locator(".job-menu summary").click()
+                expect(recording_row.get_by_role("button", name=label("Cancel download"), exact=True)).to_be_visible()
+                recording_row.locator(".job-menu summary").click()
+                capture(page, f"dashboard-recording-{language}.png")
+                with page.expect_response(lambda r: r.url.endswith("/fixture-dashboard-recording/stop")
+                                          and r.request.method == "POST") as result:
+                    stop.click()
+                assert result.value.status == 200 and len(stop_calls) == before_stops + 1
+                expect(state).to_have_text(label("Finalizing recording…"), timeout=20_000)
+                expect(state).to_have_attribute("title", label("Finalizing recording…"))
+                expect(recording_row.get_by_role("button", name=label("Stop recording"), exact=True)).to_have_count(0)
+                recording_row.locator(".job-card-title").click()
+                expect(details.locator("p").first).to_have_text(label("Finalizing recording…"))
+                capture(page, f"dashboard-recording-finalizing-{language}.png")
+                details.locator(".job-modal-actions button").click()
+                expect(details).to_have_count(0)
+                print("Real Dashboard recording localization:", language, label("Recording"),
+                      label("Stop recording"), label("Cancel download"),
+                      label("Finalizing recording…"), "PASS", flush=True)
+                show_recording = False
+        assert len(stop_calls) == 2
     finally:
+        page.unroute(stop_pattern, stop_recording)
         page.unroute(pattern, fixture)
         page.unroute(manifest_pattern, manifest)
         if prior == "__missing__":
