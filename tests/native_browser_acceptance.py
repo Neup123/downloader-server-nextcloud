@@ -310,9 +310,26 @@ def check_subtitle_layout(page) -> None:
     page.unroute("**/user/api/media-preview", preview)
 
 
-def check_live_recording_controls(page) -> None:
-    """Installed native dialog and Header, deterministic metadata/job response."""
+def check_live_recording_controls(page, language: str = "en") -> None:
+    """Installed native dialog, Library and Header with actual app translations.
+
+    Each invocation owns a fresh synthetic job; no real recording starts.
+    Hebrew app-catalog coverage uses forceLanguage, not stock-shell activation.
+    """
+    import json
     import re
+
+    assert language in ("en", "he")
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
+    def label(key):
+        if language == "en":
+            return key
+        translated = catalog[key]
+        assert translated != key, key
+        return translated
+
+    suffix = "" if language == "en" else "-he"
     source_url = "https://www.twitch.tv/synthetic_fixture"
     preview_data = {"kind":"video","title":"Synthetic live broadcast","is_live":True,
                     "live_status":"is_live","recording_engine":"streamlink","formats":[]}
@@ -346,43 +363,50 @@ def check_live_recording_controls(page) -> None:
     page.route(pattern,jobs)
     page.route(stop_pattern,stop)
     try:
-        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+        entry = "/index.php/apps/files/" if language == "en" else "/index.php/apps/downloader_bridge/library"
+        response = page.goto(BASE+entry+"?forceLanguage="+language,wait_until="domcontentloaded")
+        assert response and response.status == 200
         trigger=page.locator("#downloader-topbar-progress .dl-trigger")
         expect(trigger).to_be_visible(timeout=25_000)
         trigger.click()
         popover=page.locator("#downloader-header-popover")
         popover.locator(".dl-popover-add").click()
         dialog=page.locator("dialog.dl-link-dialog")
-        dialog.get_by_role("textbox",name="Source link").fill(source_url)
-        expect(dialog.locator(".dl-live-badge")).to_have_text("Live",timeout=20_000)
-        expect(dialog.get_by_text("Audio only",exact=True)).to_have_count(0)
-        expect(dialog.get_by_text("Advanced",exact=True)).to_have_count(0)
-        dialog.get_by_label("Quality").select_option("720")
-        expect(dialog.get_by_role("button",name="Download",exact=True)).to_be_enabled(timeout=20_000)
-        capture(page,"live-recording-dialog.png")
+        dialog.get_by_role("textbox",name=label("Source link")).fill(source_url)
+        expect(dialog.locator(".dl-live-badge")).to_have_text(label("Live"),timeout=20_000)
+        expect(dialog.get_by_text(label("Audio only"),exact=True)).to_have_count(0)
+        expect(dialog.get_by_text(label("Advanced"),exact=True)).to_have_count(0)
+        dialog.get_by_label(label("Quality")).select_option("720")
+        expect(dialog.get_by_role("button",name=label("Download"),exact=True)).to_be_enabled(timeout=20_000)
+        capture(page,f"live-recording-dialog{suffix}.png")
         with page.expect_response(lambda r:r.url.endswith("/user/api/jobs") and r.request.method=="POST"):
-            dialog.get_by_role("button",name="Download",exact=True).click()
+            dialog.get_by_role("button",name=label("Download"),exact=True).click()
         assert submissions[-1]["engine"]=="streamlink"
         assert submissions[-1]["overrides"]=={"quality":"720p"}
         page.keyboard.press("Escape")
-        page.goto(BASE+"/index.php/apps/downloader_bridge/library",wait_until="domcontentloaded")
+        response = page.goto(BASE+"/index.php/apps/downloader_bridge/library?forceLanguage="+language,
+                             wait_until="domcontentloaded")
+        assert response and response.status == 200
         row=page.locator('.library-row[data-job-id="fixture-live-recording"]')
-        expect(row.locator(".library-status")).to_have_text("Recording",timeout=25_000)
+        expect(row.locator(".library-status")).to_have_text(label("Recording"),timeout=25_000)
         row.locator("summary").click()
-        expect(row.get_by_role("button",name="Stop recording")).to_be_visible()
-        expect(row.get_by_role("button",name="Cancel download")).to_be_visible()
+        expect(row.get_by_role("button",name=label("Stop recording"))).to_be_visible()
+        expect(row.get_by_role("button",name=label("Cancel download"))).to_be_visible()
         row.locator("summary").click()
         trigger=page.locator("#downloader-topbar-progress .dl-trigger")
         expect(trigger).to_be_visible(timeout=25_000)
         trigger.click()
         active=page.locator('#downloader-header-popover .dl-job[data-job-id="fixture-live-recording"]')
-        expect(active.get_by_role("button",name="Stop recording")).to_be_enabled(timeout=20_000)
+        expect(active.get_by_role("button",name=label("Stop recording"))).to_be_enabled(timeout=20_000)
         with page.expect_response(lambda r:r.url.endswith("/fixture-live-recording/stop")):
-            active.get_by_role("button",name="Stop recording").click()
-        expect(active.locator(".dl-job-state")).to_have_text("Finalizing recording…",timeout=20_000)
-        expect(active.get_by_role("button",name="Stop recording")).to_be_disabled()
-        capture(page,"live-recording-finalizing.png")
+            active.get_by_role("button",name=label("Stop recording")).click()
+        expect(active.locator(".dl-job-state")).to_have_text(label("Finalizing recording…"),timeout=20_000)
+        expect(active.get_by_role("button",name=label("Stop recording"))).to_be_disabled()
+        capture(page,f"live-recording-finalizing{suffix}.png")
         print("Real Chromium: positive live offer, exact quality, distinct Stop/Cancel and finalization PASS",flush=True)
+        print("Real native recording localization:", language, label("Live"), label("Recording"),
+              label("Stop recording"), label("Cancel download"), label("Finalizing recording…"),
+              "PASS", flush=True)
     finally:
         if page.locator("dialog.dl-link-dialog").count():
             page.keyboard.press("Escape")
@@ -1411,6 +1435,8 @@ def main() -> None:
             check_subtitle_layout(page)
             trace.phase = 'live-recording'
             check_live_recording_controls(page)
+            trace.phase = "live-recording-hebrew-catalog"
+            check_live_recording_controls(page, language="he")
             check_preview_date_locale(page)
             trace.phase = "gallery"
             check_gallery_identity_selector(page)
