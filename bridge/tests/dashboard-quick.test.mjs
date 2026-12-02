@@ -28,7 +28,7 @@ test('Provenance remains owner-scoped and readable with download date and engine
   for (const expected of [
     "[t('downloader_bridge', 'Filename'), record.filename", "[t('downloader_bridge', 'Downloaded by'), record.owner_id",
     "[t('downloader_bridge', 'Downloaded on'),", "[t('downloader_bridge', 'Engine'), record.engine",
-    'new Date(record.created_at)', 'node(\'dl\'', 'node(\'dt\'', 'node(\'dd\'',
+    'localizedDateTime(record.created_at)', 'node(\'dl\'', 'node(\'dt\'', 'node(\'dd\'',
     "'/provenance?file_id='", '/redownload'
   ]) {
     assert.ok(bridge.includes(expected), expected);
