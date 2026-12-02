@@ -628,6 +628,33 @@ def verify_disposable_dav_fixture() -> None:
 
 
 
+def inspect_provenance_sidebar_entry(page) -> None:
+    """Inspect actual Nextcloud Files row controls for the delivered fixture."""
+    import json
+    page.goto(
+        BASE + "/index.php/apps/files/?dir=/Downloads/Direct%20files/ci-first-use-user-job",
+        wait_until="domcontentloaded",
+    )
+    expect(page.get_by_text("dummy.pdf", exact=True).last).to_be_visible(timeout=25_000)
+    snapshot = page.evaluate("""() => ({
+        title: document.title,
+        rows: [...document.querySelectorAll('tr, [role="row"], .files-list__row')]
+            .filter(el => el.innerText.includes('dummy.pdf'))
+            .slice(0, 4)
+            .map(el => ({tag: el.tagName, cls: String(el.className), id: el.id,
+                         text: el.innerText.slice(0, 500),
+                         buttons: [...el.querySelectorAll('button,[role="button"]')].map(b => ({
+                           label: b.getAttribute('aria-label'), title: b.getAttribute('title'),
+                           text: b.innerText, cls: String(b.className)
+                         }))})),
+        buttons: [...document.querySelectorAll('button,[role="button"]')].map(b => ({
+          label: b.getAttribute('aria-label'), title: b.getAttribute('title'),
+          text: b.innerText, cls: String(b.className)
+        })).filter(b => /detail|sidebar|info/i.test([b.label,b.title,b.text,b.cls].join(' '))).slice(0, 30)
+    })""")
+    print("Provenance sidebar DOM discovery:", json.dumps(snapshot, ensure_ascii=False), flush=True)
+
+
 def check_real_native_job_journey(page) -> None:
     """One real UI POST -> signed ExApp -> mock Core state -> native progress.
 
@@ -691,6 +718,7 @@ def check_real_native_job_journey(page) -> None:
         # Core cannot claim verification until the actual owner-scoped DAV
         # bytes are read back from the disposable Nextcloud server.
         verify_disposable_dav_fixture()
+        inspect_provenance_sidebar_entry(page)
         fixture_core_transition("complete-after-dav-readback")
         expect(header).to_contain_text("Delivered", timeout=25_000)
         capture(page, "16-native-real-job-completed.png")
