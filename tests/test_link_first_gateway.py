@@ -347,3 +347,33 @@ class LiveRecordingGatewayTests(TestCase):
                 self.assertTrue(result["stop_requested"])
                 self.assertEqual(core.await_args_list[-1].args,("POST","jobs/01234567-89ab-4cde-8f01-23456789abcd/stop"))
         asyncio.run(run())
+
+
+class RawManifestGatewayTests(TestCase):
+    def test_signed_manifest_submission_is_exact_and_never_uses_saved_engine_flags(self):
+        req={"url":"https://example.org/fixture.mpd", "engine":"n-m3u8dl-re",
+             "content_type":"video","folder":"Downloads",
+             "overrides":{"quality":"720p","container":"mp4"}}
+        ctx=context()
+        async def run():
+            payload=await job_submission(ctx,req)
+            self.assertEqual(payload["owner_id"],"alice")
+            self.assertEqual(payload["engine"],"n-m3u8dl-re")
+            self.assertEqual(payload["overrides"],req["overrides"])
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock()) as core:
+                await attach_owner_cookie(ctx,payload)
+                core.assert_not_awaited()
+            for extra in (
+                {"quality":"--force","container":"mp4"},
+                {"quality":"best","container":"webm"},
+                {"quality":"best","container":"mp4","cookies_file":"bob.txt"},
+                {"quality":"best","container":"mp4","key":"synthetic"},
+                {"quality":"best","container":"mp4","headers":{}},
+                {"quality":"best"},
+            ):
+                with self.assertRaises(HTTPException) as error:
+                    await job_submission(ctx,{**req,"overrides":extra})
+                self.assertEqual(error.exception.status_code,422)
+            with self.assertRaises(HTTPException):
+                await job_submission(ctx,{**req,"audio_only":True,"quality":"best"})
+        asyncio.run(run())

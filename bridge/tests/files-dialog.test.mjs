@@ -614,3 +614,24 @@ test('only a positive recording offer changes the video submission contract', as
   assert.equal(recordingCanStop({...job,stop_requested:true}),false);
   assert.equal(recordingCanStop({...job,engine:'yt-dlp'}),false);
 });
+
+
+test('direct manifest detection requires the live Core capability and exact payload',async()=>{
+  const {isRawManifestLink,rawManifestAvailable}=await import('../src/link-first-dialog.mjs');
+  for(const url of ['https://example.org/one.m3u8','https://example.org/two.MPD?token=fixture'])
+    assert.equal(isRawManifestLink(url),true);
+  for(const url of ['https://example.org/watch?file=one.m3u8','https://user@example.org/one.m3u8','file:///one.mpd','https://example.org/one.mpd/'])
+    assert.equal(isRawManifestLink(url),false);
+  const row={name:'n-m3u8dl-re',installed:true,enabled:true,available:true};
+  assert.ok(rawManifestAvailable([row]));
+  for(const inventory of [null,[],[{...row,enabled:false}],[{...row,installed:false}],[{...row,available:false}]])
+    assert.equal(rawManifestAvailable(inventory),false);
+  const url='https://example.org/one.m3u8';
+  const options={kind:'video',manifestEngine:'n-m3u8dl-re',container:'mkv'};
+  assert.deepEqual(filesJobRequest(url,'Movies','720',false,options),{
+    url,engine:'n-m3u8dl-re',content_type:'video',folder:'Movies',overrides:{quality:'720p',container:'mkv'},
+  });
+  assert.throws(()=>filesJobRequest(url,null,'best',true,options));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,container:'webm'}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,subtitles:true}));
+});

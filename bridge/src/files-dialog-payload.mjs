@@ -81,10 +81,13 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
   const media = !['auto','direct','torrent'].includes(kind);
   const container = options.container || 'original';
   const recording = options.recordingEngine === 'streamlink';
+  const manifest = options.manifestEngine === 'n-m3u8dl-re';
+  if(manifest && (recording || kind!=='video' || audioOnly || options.subtitles===true || !['original','mp4','mkv','ts'].includes(container)))
+    throw new Error('Unsupported stream manifest options.');
   if(recording && (kind!=='video' || audioOnly || container!=='original' || options.subtitles===true))
     throw new Error('Unsupported live recording options.');
-  const format = recording || ['direct','torrent'].includes(kind) ? null : selectedMediaFormat(quality, audioOnly, container);
-  const engine = recording ? 'streamlink' : kind === 'torrent' ? 'aria2c' : kind === 'direct' ? 'generic' : media || format ? 'yt-dlp' : 'auto';
+  const format = recording || manifest || ['direct','torrent'].includes(kind) ? null : selectedMediaFormat(quality, audioOnly, container);
+  const engine = manifest ? 'n-m3u8dl-re' : recording ? 'streamlink' : kind === 'torrent' ? 'aria2c' : kind === 'direct' ? 'generic' : media || format ? 'yt-dlp' : 'auto';
   const category = contentCategoryFor(kind, audioOnly);
   const payload = {url, engine, content_type: category};
   if(options.submissionId!==undefined){
@@ -96,7 +99,8 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
   }
   if (folder !== null) payload.folder = folder;
   const overrides = {};
-  if(recording) overrides.quality = quality==='best'?'best':quality+'p';
+  if(recording || manifest) overrides.quality = quality==='best'?'best':quality+'p';
+  if(manifest) overrides.container=container;
   if (format !== null) {
     overrides.format = format;
     payload.audio_only = Boolean(audioOnly);

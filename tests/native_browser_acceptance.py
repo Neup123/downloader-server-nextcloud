@@ -392,6 +392,50 @@ def check_live_recording_controls(page) -> None:
         page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
 
 
+def check_raw_manifest_controls(page) -> None:
+    """Installed native dialog, Core capability and submission fixtures only."""
+    submissions=[]
+    source_url="https://example.org/fixture.mpd"
+    inventory=[{"name":"n-m3u8dl-re","installed":True,"enabled":True,"available":True}]
+    def engines(route):
+        route.fulfill(json=inventory)
+    def submit(route):
+        if route.request.method!="POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=422,json={"detail":"Synthetic submission captured"})
+    page.route("**/user/api/engines",engines)
+    page.route("**/user/api/jobs",submit)
+    try:
+        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+        trigger=page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_be_visible(timeout=25_000)
+        trigger.click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog=page.locator("dialog.dl-link-dialog")
+        dialog.get_by_role("textbox",name="Source link").fill(source_url)
+        expect(dialog.get_by_role("heading",name="Stream manifest")).to_be_visible(timeout=20_000)
+        expect(dialog.get_by_text("Audio only",exact=True)).to_have_count(0)
+        expect(dialog.get_by_text("Advanced",exact=True)).to_have_count(0)
+        dialog.get_by_label("Quality").select_option("720")
+        dialog.get_by_label("Format",exact=True).select_option("mkv")
+        download=dialog.get_by_role("button",name="Download",exact=True)
+        expect(download).to_be_enabled(timeout=20_000)
+        capture(page,"raw-manifest-dialog.png")
+        with page.expect_response(lambda r:r.url.endswith("/user/api/jobs") and r.request.method=="POST"):
+            download.click()
+        assert submissions[-1]["engine"]=="n-m3u8dl-re"
+        assert submissions[-1]["overrides"]=={"quality":"720p","container":"mkv"}
+        print("Real Chromium: manifest capability, exact quality and container payload PASS",flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute("**/user/api/engines",engines)
+        page.unroute("**/user/api/jobs",submit)
+        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+
+
 def check_preview_date_locale(page) -> None:
     """Verify preview date text follows the real Nextcloud regional locale."""
     import json
@@ -1411,6 +1455,8 @@ def main() -> None:
             check_subtitle_layout(page)
             trace.phase = 'live-recording'
             check_live_recording_controls(page)
+            trace.phase = 'raw-manifest'
+            check_raw_manifest_controls(page)
             check_preview_date_locale(page)
             trace.phase = "gallery"
             check_gallery_identity_selector(page)
