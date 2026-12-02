@@ -35,14 +35,23 @@ export function downloadTitle(job) {
 }
 
 /** Use Nextcloud's regional locale, independently of its translation language. */
-function numberFormatter(options) {
+export function regionalLocale(formatter) {
   const host = globalThis.OC?.getLocale?.();
   const locale = typeof host === 'string' ? host.replaceAll('_', '-') : 'en-US';
   try {
-    return new Intl.NumberFormat(Intl.NumberFormat.supportedLocalesOf(locale).length ? locale : 'en-US', options);
+    return formatter.supportedLocalesOf(locale).length ? locale : 'en-US';
   } catch {
-    return new Intl.NumberFormat('en-US', options);
+    return 'en-US';
   }
+}
+
+function numberFormatter(options) {
+  return new Intl.NumberFormat(regionalLocale(Intl.NumberFormat), options);
+}
+
+/** Construct once per sort, not once per comparison of potentially large manifests. */
+export function regionalCollator() {
+  return new Intl.Collator(regionalLocale(Intl.Collator));
 }
 
 export function localizedNumber(value, digits = 0, group = true) {
@@ -58,14 +67,7 @@ export function localizedDateTime(value) {
   if (value === null || value === undefined || value === '') return '';
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
-  const host = globalThis.OC?.getLocale?.();
-  const locale = typeof host === 'string' ? host.replaceAll('_', '-') : 'en-US';
-  try {
-    const supported = Intl.DateTimeFormat.supportedLocalesOf(locale);
-    return date.toLocaleString(supported.length ? locale : 'en-US');
-  } catch {
-    return date.toLocaleString('en-US');
-  }
+  return date.toLocaleString(regionalLocale(Intl.DateTimeFormat));
 }
 
 export function localizedPercent(value) {
