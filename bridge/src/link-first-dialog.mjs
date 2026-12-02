@@ -1,5 +1,5 @@
 import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
-import {DOWNLOAD_QUEUED_MESSAGE, t} from './download-labels.mjs';
+import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, t} from './download-labels.mjs';
 
 const PAGE = 24;
 const MAX = 100;
@@ -149,21 +149,39 @@ export function appendPreviewPage(current, response, offset) {
     response.next_offset>offset && response.next_offset<=maxOffset ? response.next_offset : null;
   return {rows:[...current,...fresh],fresh,nextOffset};
 }
+/** Format preview dates using Nextcloud's regional locale, without changing source order. */
+export function localizedPreviewDate(value) {
+  let date;
+  if (typeof value === 'string' && /^\d{8}$/.test(value)) {
+    const year=Number(value.slice(0,4)), month=Number(value.slice(4,6)), day=Number(value.slice(6,8));
+    date=new Date(Date.UTC(year,month-1,day));
+    if (date.getUTCFullYear()!==year || date.getUTCMonth()!==month-1 || date.getUTCDate()!==day) return '';
+  } else if (typeof value === 'number' && Number.isFinite(value) && value>=0) {
+    date=new Date(value*1000);
+  } else {
+    return '';
+  }
+  if (!Number.isFinite(date.getTime())) return '';
+  const host=globalThis.OC?.getLocale?.();
+  const locale=typeof host==='string'?host.replaceAll('_','-'):'en-US';
+  try {
+    const supported=Intl.DateTimeFormat.supportedLocalesOf(locale);
+    return new Intl.DateTimeFormat(supported.length?locale:'en-US',{dateStyle:'medium',timeZone:'UTC'}).format(date);
+  } catch {
+    return new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'UTC'}).format(date);
+  }
+}
+
 export function previewMeta(row) {
   const meta=[];
-  if(row.upload_date){
-    const date=row.upload_date;
-    meta.push(date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6,8));
-  }else if(row.timestamp!==null){
-    const date=new Date(row.timestamp*1000);
-    if(Number.isFinite(date.getTime()))meta.push(date.toISOString().slice(0,10));
-  }
+  const date=localizedPreviewDate(row.upload_date) || localizedPreviewDate(row.timestamp);
+  if(date)meta.push(date);
   if(row.size_bytes!==null)meta.push(sizeLabel(row.size_bytes));
   else if(row.size_estimate_bytes!==null)meta.push(t('downloader_bridge', 'About {size}', {size:sizeLabel(row.size_estimate_bytes)}));
   if(row.duration!==null){
     const seconds=Math.round(row.duration);
     const minutes=Math.floor(seconds/60);
-    meta.push(minutes+':'+String(seconds%60).padStart(2,'0'));
+    meta.push(localizedNumber(minutes,0,false)+':'+(seconds%60<10?localizedNumber(0,0,false):'')+localizedNumber(seconds%60,0,false));
   }
   return meta.join(' · ');
 }
@@ -244,12 +262,6 @@ function pick(choices, value) {
 export function shouldDisableSubtitleLanguage(checked, audioOnly, languagesAvailable) {
   return !checked || audioOnly || !languagesAvailable;
 }
-function sizeLabel(value) {
-  if (!Number.isSafeInteger(value) || value < 0) return t('downloader_bridge', 'Size not available');
-  if (value < 1024) return value + ' B';
-  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KiB';
-  return (value / (1024 * 1024)).toFixed(1) + ' MiB';
-}
 
 /** Honest count and byte summary for selectable non-torrent media entries. */
 export function previewSelectionSummary(rows, selected) {
@@ -264,15 +276,15 @@ export function previewSelectionSummary(rows, selected) {
     bytes+=amount;withSize++;
     if(estimate)approximate++;
   }
-  const parts=[t('downloader_bridge', '{selected} of {total} selected', {selected:count,total:rows.length})];
-  if(!count)return parts[0]+' · '+t('downloader_bridge', '0 B selected');
+  const parts=[t('downloader_bridge', '{selected} of {total} selected', {selected:localizedNumber(count),total:localizedNumber(rows.length)})];
+  if(!count)return parts[0]+' · '+t('downloader_bridge', '{size} selected', {size:sizeLabel(0)});
   if(withSize){
-    const values={size:sizeLabel(bytes),count:withSize};
+    const values={size:sizeLabel(bytes),count:localizedNumber(withSize)};
     parts.push(approximate
       ? (withSize===1?t('downloader_bridge', 'About {size} for {count} sized item', values):t('downloader_bridge', 'About {size} for {count} sized items', values))
       : (withSize===1?t('downloader_bridge', '{size} for {count} sized item', values):t('downloader_bridge', '{size} for {count} sized items', values)));
   }
-  if(missing)parts.push(missing===1?t('downloader_bridge', 'size unknown for {count} item', {count:missing}):t('downloader_bridge', 'size unknown for {count} items', {count:missing}));
+  if(missing)parts.push(missing===1?t('downloader_bridge', 'size unknown for {count} item', {count:localizedNumber(missing)}):t('downloader_bridge', 'size unknown for {count} items', {count:localizedNumber(missing)}));
   return parts.join(' · ');
 }
 
@@ -359,7 +371,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     if(count && kind!=='torrent'){
       count.textContent=previewSelectionSummary(choices,selected);
-      if(!validIdentity)count.textContent+=' · '+t('downloader_bridge', 'Select up to {limit} distinct files.', {limit:MAX_GALLERY_SELECTION});
+      if(!validIdentity)count.textContent+=' · '+t('downloader_bridge', 'Select up to {limit} distinct files.', {limit:localizedNumber(MAX_GALLERY_SELECTION)});
     }
     download.disabled=!available() || !validIdentity || (['playlist','channel','gallery','manga','torrent'].includes(kind) && selected.size===0);
     buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource!=='magnet');
@@ -749,7 +761,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         sizeOutput.textContent=sizeLabel(torrentSelectedBytes(totalRows,selected));
       }
       count.textContent=t('downloader_bridge', '{selected} of {total} files selected · {size} total', {
-        selected:selected.size,total:manifestFiles.length,size:sizeLabel(torrentSelectedBytes(manifestFiles,selected)),
+        selected:localizedNumber(selected.size),total:localizedNumber(manifestFiles.length),size:sizeLabel(torrentSelectedBytes(manifestFiles,selected)),
       });
     }
     function applyScope(rows,checked){

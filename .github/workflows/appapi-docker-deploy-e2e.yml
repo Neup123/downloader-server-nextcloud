@@ -16,6 +16,10 @@ on:
       - ".github/workflows/publish-exapp-commit-image.yml"
       - "tests/exapp_mock_core.py"
       - "tests/native_browser_acceptance.py"
+      - "tests/appapi_diagnostic_summary.py"
+      - "tests/appapi_transport_probe.py"
+      - "tests/test_appapi_diagnostic_summary.py"
+      - "tests/native_search_localization.php"
       - "tests/test_native_browser_workflow.py"
       - "web/**"
       - "bridge/**"
@@ -40,6 +44,9 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+
+      - name: Test sanitized AppAPI diagnostic collector
+        run: python3 -m unittest discover -s tests -p test_appapi_diagnostic_summary.py
 
       - name: Create masked credentials and isolated Docker network
         shell: bash
@@ -515,6 +522,12 @@ jobs:
           print("Signed per-user Nextcloud routes: Alice entitled, Bob denied, personal settings scoped")
 
           PY
+      - name: Verify native unified search localization against installed Nextcloud
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i --user www-data downloader-appapi-nextcloud php < tests/native_search_localization.php
+
       - name: Exercise real native Nextcloud UI in Chromium (keyboard/mobile/RTL)
         shell: bash
         env:
@@ -526,14 +539,34 @@ jobs:
           google-chrome --version
           python3 tests/native_browser_acceptance.py
 
+      - name: Probe actual AppAPI proxy transport and correlate controlled failure
+        shell: bash
+        env:
+          BROWSER_ACCEPTANCE_BASE: http://127.0.0.1:8099
+        run: python3 tests/appapi_transport_probe.py
+
       - name: Retain sanitized disposable-browser visual evidence
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: nextcloud-native-browser-evidence
-          path: browser-evidence/*.png
+          path: |
+            browser-evidence/*.png
+            browser-evidence/appapi-transport-probe.json
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Collect sanitized Nextcloud AppAPI diagnostic summary
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          if docker exec downloader-appapi-nextcloud test -f /var/www/html/data/nextcloud.log; then
+            docker exec downloader-appapi-nextcloud cat /var/www/html/data/nextcloud.log \
+              | python3 tests/appapi_diagnostic_summary.py
+          else
+            echo "APPAPI_DIAGNOSTIC_SUMMARY unavailable: Nextcloud log missing"
+          fi
 
       - name: Verify ExApp can be disabled and unregistered cleanly
         if: success()
@@ -548,24 +581,6 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          # Native PHP controller failures are recorded in Nextcloud's JSON app
-          # log, not in Docker's Apache stdout. Print only exception class and
-          # sanitized message for disposable test requests, never credentials.
-          docker exec downloader-appapi-nextcloud cat /var/www/html/data/nextcloud.log 2>/dev/null \
-            | python3 -c 'import json,sys,re
-          for line in sys.stdin:
-              try:
-                  item=json.loads(line)
-              except (ValueError,TypeError):
-                  continue
-              content=json.dumps(item)
-              if "downloader_bridge" not in content:
-                  continue
-              exc=item.get("exception") or {}
-              cls=str(exc.get("Exception") or item.get("level") or "unknown")
-              message=str(exc.get("Message") or item.get("message") or "")
-              message=re.sub(r"https?://[^\\s]+", "[URL]", message)
-              print("NATIVE_PHP_ISSUE",cls,message[:350].replace("\\n"," "))' || true
           docker logs --tail 150 downloader-appapi-dsp 2>&1 || true
           docker logs --tail 150 downloader-appapi-nextcloud 2>&1 || true
           docker logs --tail 100 nc_app_downloader-server-nextcloud 2>&1 || true

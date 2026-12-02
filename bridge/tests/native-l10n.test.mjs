@@ -92,7 +92,7 @@ test('Native Files actions, Talk and header use the existing locale catalog',()=
   for(const key of ['Download into this folder','Download with Downloader','Download linked URL into my Files','Downloads: {count} unfinished','Resume this download','Pause this download','No active downloads.','Download complete. Open it in Nextcloud Files.']){
     assert.ok(matches.some(match=>match[1]===key),'Missing translated native control: '+key);
   }
-  assert.match(header,/\{count: running\.length\}/);
+  assert.match(header,/\{count: localizedNumber\(running\.length\)\}/);
 });
 
 
@@ -146,7 +146,8 @@ test('Media and non-torrent picker controls use native translations',()=>{
 
 test('Native personal settings use translated static labels and placeholders without changing route IDs',()=>{
   const settings=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
-  const keys=[...settings.matchAll(/t\('downloader_bridge', '([^']+)'/g)].map(match=>match[1]);
+  const fieldLabels=readFileSync(new URL('../src/settings-field-labels.mjs',import.meta.url),'utf8');
+  const keys=[...(settings+fieldLabels).matchAll(/t\('downloader_bridge', '([^']+)'/g)].map(match=>match[1]);
   assert.ok(keys.length>=65);
   for(const key of keys)assert.equal(typeof catalog.translations[key],'string','Missing native settings translation: '+key);
   for(const key of ['Downloader settings','Choose folder','Use default','Current folder: /{path}','Default Files folder','Video folder','Default download quality','Connect my Files','Save Files connection','Notifications','Advanced — technical engine settings'])assert.ok(keys.includes(key),key);
@@ -169,7 +170,7 @@ import {previewSelectionSummary, previewRows, previewMeta} from '../src/link-fir
 
 test('Remaining dynamic Link and Library messages are extracted and keep named replacements',()=>{
   const dialog=readFileSync(new URL('../src/link-first-dialog.mjs',import.meta.url),'utf8');
-  const keys=["Untitled","About {size}","Size not available","{selected} of {total} selected","0 B selected","About {size} for {count} sized item","About {size} for {count} sized items","{size} for {count} sized item","{size} for {count} sized items","size unknown for {count} item","size unknown for {count} items","Please review your download options and try again.","A secure browser connection is required to start downloads.","Downloader is unavailable. Retry in a moment.","Source: {url}","Verified","Awaiting verification","{count} history entries hidden. Files were not deleted.","More actions for {name}","{count} downloads queued to retry.","Download skipped: a file already exists in Nextcloud Files. The existing file was kept."];
+  const keys=["Untitled","About {size}","Size not available","{selected} of {total} selected","{size} selected","About {size} for {count} sized item","About {size} for {count} sized items","{size} for {count} sized item","{size} for {count} sized items","size unknown for {count} item","size unknown for {count} items","Please review your download options and try again.","A secure browser connection is required to start downloads.","Downloader is unavailable. Retry in a moment.","Source: {url}","Verified","Awaiting verification","{count} history entries hidden. Files were not deleted.","More actions for {name}","{count} downloads queued to retry.","Download skipped: a file already exists in Nextcloud Files. The existing file was kept."];
   for(const key of keys){
     assert.ok([dialog,library,labels].some(source=>source.includes("t('downloader_bridge', '"+key+"'")),key);
     assert.equal(typeof catalog.translations[key],'string',key);
@@ -256,4 +257,15 @@ test('Dashboard and native PHP headings use the shared catalog and logical menu 
   assert.match(provider,/return \$this->l10n->t\('Downloads'\)/);
   assert.doesNotMatch(provider,/SearchResult::complete\('Downloads'/);
   for(const php of [widget,provider])for(const match of php.matchAll(/->t\('([^']+)'/g))assert.equal(typeof catalog.translations[match[1]],'string',match[1]);
+});
+
+
+test('Native settings HTTP failure fallback uses the shared catalog and preserves server detail',()=>{
+  const settings=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
+  assert.match(settings,/const fallback=method==='GET'&&path==='\/settings'\s*\? t\('downloader_bridge', 'Could not load settings\.'\)\s*: t\('downloader_bridge', 'Could not save settings\.'\)/);
+  assert.ok(settings.includes('throw new Error(error?.detail||fallback)'));
+  for(const key of ['Could not load settings.','Could not save settings.']){
+    assert.equal(typeof catalog.translations[key],'string');
+    assert.notEqual(catalog.translations[key],key);
+  }
 });

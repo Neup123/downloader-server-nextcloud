@@ -350,7 +350,24 @@
     "Unable to copy source link in this browser.": "לא ניתן להעתיק את קישור המקור בדפדפן זה.",
     "Delivered files": "קבצים שנמסרו",
     "Progress for {name}": "התקדמות עבור {name}",
-    "Copy source link": "העתקת קישור המקור"
+    "Copy source link": "העתקת קישור המקור",
+    "Download completed: %s": "ההורדה הושלמה: %s",
+    "Download failed: %s": "ההורדה נכשלה: %s",
+    "Download cancelled: %s": "ההורדה בוטלה: %s",
+    "Download updated: %s": "ההורדה עודכנה: %s",
+    "Completed": "הושלמה",
+    "Unknown status: %s": "מצב לא ידוע: %s",
+    "Downloading {percent} · {speed}/s": "בהורדה {percent} · {speed} לשנייה",
+    "Downloading {percent}": "בהורדה {percent}",
+    "Downloading · {speed}/s": "בהורדה · {speed} לשנייה",
+    "{size} B": "{size} בייט",
+    "{size} KB": "{size} ק״ב",
+    "{size} MB": "{size} מ״ב",
+    "{size} GB": "{size} ג״ב",
+    "{size} TB": "{size} ט״ב",
+    "{size} KiB": "{size} KiB",
+    "{size} MiB": "{size} MiB",
+    "{size} selected": "נבחרו {size}"
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }

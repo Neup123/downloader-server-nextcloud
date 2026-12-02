@@ -8,7 +8,7 @@ import { emit } from '@nextcloud/event-bus';
 import { suggestTalkSource } from './talk-links.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import { ownDeliveredFilePaths } from './files-live.mjs';
-import { downloadTitle, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, t } from './download-labels.mjs';
+import { downloadTitle, localizedNumber, localizedPercent, localizedDateTime, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, t } from './download-labels.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
@@ -412,9 +412,9 @@ function headerProgress(ownerId: string) {
     frame.style.strokeDashoffset=String(length*(1-bounded/100));
     frame.style.display=activeRing?'':'none';
     badge.hidden=!running.length;
-    badge.textContent=String(running.length);
+    badge.textContent=localizedNumber(running.length);
     button.setAttribute('aria-label',running.length
-      ? t('downloader_bridge', 'Downloads: {count} unfinished', {count: running.length}) : t('downloader_bridge', 'My downloads'));
+      ? t('downloader_bridge', 'Downloads: {count} unfinished', {count: localizedNumber(running.length)}) : t('downloader_bridge', 'My downloads'));
     // If a user hides the indicator while the panel is open, close it too.
     if(!show){panel.hidden=true;button.setAttribute('aria-expanded','false');}
   }
@@ -450,7 +450,7 @@ function headerProgress(ownerId: string) {
     subtitle.dir='auto';
     subtitle.title=downloadStatusDetail(job);
     info.append(name,subtitle);
-    const pct=node('span',isTerminalJobState(job.status)?'':safePercent+'%','dl-job-pct');
+    const pct=node('span',isTerminalJobState(job.status)?'':localizedPercent(safePercent),'dl-job-pct');
     if(isTerminalJobState(job.status)){
       pct.textContent=job.status==='completed'?'✓':'—';
     }
@@ -602,11 +602,10 @@ function registerProvenanceSidebar() {
             url.href = record.source_url;
             url.target = '_blank'; url.rel = 'noopener noreferrer';
             const info = node('dl', '', 'dl-provenance-details');
-            const when = new Date(record.created_at);
             const entries: Array<[string, string]> = [
               [t('downloader_bridge', 'Filename'), record.filename || t('downloader_bridge', 'Unknown')],
               [t('downloader_bridge', 'Downloaded by'), record.owner_id || t('downloader_bridge', 'Unknown')],
-              [t('downloader_bridge', 'Downloaded on'), Number.isFinite(when.getTime()) ? when.toLocaleString() : t('downloader_bridge', 'Date unavailable')],
+              [t('downloader_bridge', 'Downloaded on'), localizedDateTime(record.created_at) || t('downloader_bridge', 'Date unavailable')],
               [t('downloader_bridge', 'Engine'), record.engine || t('downloader_bridge', 'Unknown')],
             ];
             for (const [key, value] of entries) {

@@ -1,4 +1,5 @@
 import {t} from './download-labels.mjs';
+import {settingLabel} from './settings-field-labels.mjs';
 import {renderCookieVault} from './cookie-vault';
 import {reconcileSettingsPatch,mergePendingPatches,overlayPendingSettings} from './settings-reconcile.mjs';
 import {extendFolderResults} from './folder-picker-pages.mjs';
@@ -33,7 +34,10 @@ async function api<T>(path:string,method='GET',payload?:unknown):Promise<T>{
   const body=await response.json().catch(()=>null);
   if(!response.ok){
     const error=body as {detail?:string}|null;
-    throw new Error(error?.detail||'Your settings could not be saved.');
+    const fallback=method==='GET'&&path==='/settings'
+      ? t('downloader_bridge', 'Could not load settings.')
+      : t('downloader_bridge', 'Could not save settings.');
+    throw new Error(error?.detail||fallback);
   }
   return body as T;
 }
@@ -146,9 +150,9 @@ function start() {
         dirty=mergePendingPatches(outcome.remaining,dirty);
         setup(overlayPendingSettings(saved,dirty) as Personal);
         const report=[
-          outcome.applied.length?t('downloader_bridge', 'Applied: {fields}', {fields:outcome.applied.join(', ')}):t('downloader_bridge', 'No requested values were applied'),
-          outcome.pending.length?t('downloader_bridge', 'Not saved: {fields}', {fields:outcome.pending.join(', ')}):'',
-          outcome.unverified.length?t('downloader_bridge', 'Cannot verify: {fields}', {fields:outcome.unverified.join(', ')}):'',
+          outcome.applied.length?t('downloader_bridge', 'Applied: {fields}', {fields:outcome.applied.map(settingLabel).join(', ')}):t('downloader_bridge', 'No requested values were applied'),
+          outcome.pending.length?t('downloader_bridge', 'Not saved: {fields}', {fields:outcome.pending.map(settingLabel).join(', ')}):'',
+          outcome.unverified.length?t('downloader_bridge', 'Cannot verify: {fields}', {fields:outcome.unverified.map(settingLabel).join(', ')}):'',
         ].filter(Boolean).join('. ');
         status.firstChild!.textContent=reason+' '+report+'.';
         retry.hidden=!Object.keys(dirty).length;
@@ -221,9 +225,9 @@ function start() {
     const routeSubfolders:Record<string,string>=Object.fromEntries(
       CONTENT_ROUTES.map(route=>[route.id,route.subfolder]));
     const routeLabels:Record<string,string>={
-      video:t('downloader_bridge', 'Video folder'),audio:t('downloader_bridge', 'Audio folder'),
-      images:t('downloader_bridge', 'Images / galleries folder'),manga:t('downloader_bridge', 'Manga / comics folder'),
-      direct:t('downloader_bridge', 'Direct files folder'),torrent:t('downloader_bridge', 'Torrents folder'),
+      video:settingLabel('destination_routes.video'),audio:settingLabel('destination_routes.audio'),
+      images:settingLabel('destination_routes.images'),manga:settingLabel('destination_routes.manga'),
+      direct:settingLabel('destination_routes.direct'),torrent:settingLabel('destination_routes.torrent'),
     };
     const customRoutes=new Set(Object.keys(data.destination_route_overrides||{}));
     const routeFields:Record<string,HTMLInputElement>={};
@@ -319,7 +323,7 @@ function start() {
       }
     }
     // The default base folder is the first row of this same routing list.
-    routeRow('downloader-route-default',t('downloader_bridge', 'Default Files folder'),folder,()=>{
+    routeRow('downloader-route-default',settingLabel('destination_folder'),folder,()=>{
       if(!picker.hidden){picker.hidden=true;return;}
       onFolderChosen=setDefaultFolder;
       void openFolder(data.destination_folder||'');
@@ -406,7 +410,7 @@ function start() {
     }
     collisionChoice.value=data.existing_file_behavior==='skip'?'skip':'rename';
     collisionChoice.addEventListener('change',()=>changed('existing_file_behavior',collisionChoice.value));
-    collisions.append(label(t('downloader_bridge', 'Existing-file behaviour'),collisionChoice));
+    collisions.append(label(settingLabel('existing_file_behavior'),collisionChoice));
 
     const header=card(t('downloader_bridge', 'Header downloads'),
       t('downloader_bridge', 'Choose when the downloads arrow appears and which downloads its bubble shows.'));
@@ -422,7 +426,7 @@ function start() {
     }
     content.value=data.dropdown_content||'active';
     content.addEventListener('change',()=>changed('dropdown_content',content.value));
-    header.append(label(t('downloader_bridge', 'Header indicator visibility'),visibility),label(t('downloader_bridge', 'Dropdown content'),content));
+    header.append(label(settingLabel('header_indicator_visibility'),visibility),label(settingLabel('dropdown_content'),content));
 
     const qualityDefaults=card(t('downloader_bridge', 'Default download quality'),
       t('downloader_bridge', 'New Download into my Files dialogs start with these preferences. You can change quality for each download.'));
@@ -438,10 +442,10 @@ function start() {
       input.addEventListener('change',()=>changed(field,input.value));
       qualityDefaults.append(label(heading,input));
     }
-    qualityPreference('default_video_quality',t('downloader_bridge', 'Default video quality'),[
+    qualityPreference('default_video_quality',settingLabel('default_video_quality'),[
       ['best',t('downloader_bridge', 'Best available')],['1080',t('downloader_bridge', 'Up to 1080p')],['720',t('downloader_bridge', 'Up to 720p')],['480',t('downloader_bridge', 'Up to 480p')],
     ],'best');
-    qualityPreference('default_audio_quality',t('downloader_bridge', 'Default audio quality'),[
+    qualityPreference('default_audio_quality',settingLabel('default_audio_quality'),[
       ['best',t('downloader_bridge', 'Best available')],['192',t('downloader_bridge', 'Up to 192 kbps')],['128',t('downloader_bridge', 'Up to 128 kbps')],['small',t('downloader_bridge', 'Smallest available')],
     ],'best');
 
@@ -458,7 +462,7 @@ function start() {
     const apply=element('button',t('downloader_bridge', 'Save Files connection'));apply.className='primary';apply.type='submit';
     const security=element('a',t('downloader_bridge', 'Create an app password in Nextcloud Security'));
     security.href=oc()!.generateUrl('/settings/user/security');
-    form.append(label(t('downloader_bridge', 'Dedicated Files password'),password),security,apply);
+    form.append(label(settingLabel('app_password'),password),security,apply);
     connect.addEventListener('click',()=>{form.hidden=!form.hidden;if(!form.hidden)password.focus();});
     form.addEventListener('submit',event=>{event.preventDefault();
       if(!password.value)return;
@@ -492,8 +496,8 @@ function start() {
       const holder=element('label',name);holder.className='downloader-check';holder.prepend(checkbox);
       notifications.append(holder);
     }
-    check(t('downloader_bridge', 'Notify me when a download finishes'),'notify_finished',data.notify_finished!==false);
-    check(t('downloader_bridge', 'Notify me if a download fails'),'notify_failed',data.notify_failed!==false);
+    check(settingLabel('notify_finished'),'notify_finished',data.notify_finished!==false);
+    check(settingLabel('notify_failed'),'notify_failed',data.notify_failed!==false);
 
     const advanced=element('details');advanced.className='downloader-advanced';
     const toggle=element('summary',t('downloader_bridge', 'Advanced — technical engine settings'));
@@ -514,7 +518,7 @@ function start() {
     });
     advanced.append(toggle);
     renderCookieVault(advanced,api);
-    advanced.append(explanation,label(t('downloader_bridge', 'Engine settings JSON'),json),saveJson);
+    advanced.append(explanation,label(settingLabel('engine_settings'),json),saveJson);
     root.append(advanced);
   }
   async function reload(){

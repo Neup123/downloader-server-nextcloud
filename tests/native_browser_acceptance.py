@@ -310,6 +310,44 @@ def check_subtitle_layout(page) -> None:
     page.unroute("**/user/api/media-preview", preview)
 
 
+def check_preview_date_locale(page) -> None:
+    """Verify preview date text follows the real Nextcloud regional locale."""
+    import json
+    fixture = {
+        "kind": "playlist",
+        "entries": [{
+            "index": 1, "title": "Localized date fixture",
+            "upload_date": "20240230", "timestamp": 1730000000,
+            "thumbnail": None, "duration": 81,
+        }],
+    }
+    def preview(route):
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(fixture))
+    page.route("**/user/api/media-preview", preview)
+    try:
+        page.locator("#downloader-topbar-progress button.dl-trigger").click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        expect(dialog).to_be_visible()
+        dialog.get_by_role("textbox", name="Source link").fill("https://example.org/channel/date-fixture")
+        expect(dialog.get_by_text("Localized date fixture")).to_be_visible(timeout=20_000)
+        expected = page.evaluate("""() => {
+            const locale = OC?.getLocale?.() || 'en-US';
+            const date = new Date(Date.UTC(2024, 9, 27));
+            return new Intl.DateTimeFormat(locale.replaceAll('_','-'),
+                {dateStyle:'medium', timeZone:'UTC'}).format(date);
+        }""")
+        meta = dialog.locator("small").filter(has_text=expected)
+        expect(meta).to_have_count(1, timeout=10_000)
+        assert expected, "Nextcloud regional locale produced no date"
+        print("Real Chromium localized preview date:", expected, "PASS", flush=True)
+        capture(page, "localized-preview-date.png")
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute("**/user/api/media-preview", preview)
+
+
 def check_gallery_identity_selector(page) -> None:
     """Real native selection UI; deterministic preview and submission fixture."""
     import json
@@ -743,6 +781,182 @@ def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
         raise AssertionError("Disposable Nextcloud did not restart after appearance update")
 
 
+
+def check_unified_search_localization(page) -> None:
+    """Exercise the actual Nextcloud unified-search UI under the user's Hebrew locale."""
+    import subprocess
+
+    app = "downloader-appapi-nextcloud"
+    def occ(*args: str) -> str:
+        result = subprocess.run(
+            ["docker", "exec", "--user", "www-data", app, "php", "occ", *args],
+            check=True, capture_output=True, text=True, timeout=35,
+        )
+        return result.stdout.strip()
+
+    original_language = occ("user:setting", "alice", "core", "lang")
+    try:
+        # Set only the disposable user's locale. Nextcloud 35's core Hebrew
+        # catalog is absent, but the installed Downloader app has its Hebrew
+        # catalog; this verifies provider IL10N using the actual user locale.
+        occ("user:setting", "alice", "core", "lang", "he")
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        search_responses = []
+        def capture_search_response(response):
+            if "search" not in response.url.lower():
+                return
+            item = [response.status, response.url]
+            if "/providers/downloader_bridge_jobs/search" in response.url:
+                try:
+                    item.append(response.text()[:1800])
+                except Exception as error:
+                    item.append(type(error).__name__)
+            search_responses.append(tuple(item))
+        page.on("response", capture_search_response)
+        search = page.get_by_role("combobox", name="Apps, files, messages, and more")
+        expect(search).to_be_visible(timeout=25_000)
+        search.fill("dummy.pdf")
+        panel = page.locator("#unified-search-results")
+        expect(panel).to_be_visible(timeout=20_000)
+        print("Unified search Hebrew probe panel:", panel.inner_text()[:2500].replace("\\n", " | "), flush=True)
+        downloads = panel.get_by_role("heading", name="הורדות")
+        expect(downloads).to_be_visible(timeout=25_000)
+        result = panel.locator('a[href*="/apps/downloader_bridge/library?job=ci-first-use-user-job"]')
+        try:
+            expect(result).to_have_count(1, timeout=25_000)
+        except Exception:
+            print("Unified search settled probe:", panel.inner_text()[:2500].replace("\\n", " | "), flush=True)
+            print("Unified search HTTP responses:", search_responses[-30:], flush=True)
+            raise
+        expect(result).to_contain_text("הושלמה")
+        expect(result).to_contain_text("generic")
+        print("Real Chromium: Hebrew unified-search provider heading and completed metadata render in actual search UI PASS", flush=True)
+        capture(page, "26-unified-search-hebrew.png")
+
+        # The provider must match both the original raw status and the translated label.
+        search.fill("הושלמה")
+        expect(panel.locator('a[href*="/apps/downloader_bridge/library?job=ci-first-use-user-job"]')).to_have_count(1, timeout=25_000)
+        print("Real Chromium: Hebrew localized status term finds native unified-search result PASS", flush=True)
+        search.fill("")
+        page.keyboard.press("Escape")
+    finally:
+        occ("user:setting", "alice", "core", "lang", original_language)
+
+
+def check_settings_load_failure(page) -> None:
+    """Distinguish a failed initial read from a failed write; no settings mutations."""
+    import json
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
+    pattern = "**/user/api/settings"
+    settings_url = BASE + "/index.php/settings/user/downloader"
+    for language in ("en", "he"):
+        labels = catalog if language == "he" else {}
+        for payload, expected in (
+            ({}, labels.get("Could not load settings.", "Could not load settings.")),
+            ({"detail": "Synthetic read failure"}, "Synthetic read failure"),
+        ):
+            reads = []
+            writes = []
+
+            def fail_read(route):
+                if route.request.method == "GET":
+                    reads.append(True)
+                    route.fulfill(status=503, json=payload)
+                else:
+                    writes.append(route.request.method)
+                    route.abort()
+
+            page.route(pattern, fail_read)
+            try:
+                page.goto(settings_url + "?forceLanguage=" + language,
+                          wait_until="domcontentloaded")
+                root = page.locator("#downloader-settings-app")
+                status = root.locator(".downloader-save-status")
+                expect(status).to_contain_text(expected, timeout=30_000)
+                expect(status).not_to_contain_text(labels.get(
+                    "Could not save settings.", "Could not save settings."))
+                expect(root.get_by_label(labels.get(
+                    "Notify me if a download fails", "Notify me if a download fails"))).to_have_count(0)
+                assert reads and not writes, "Initial read failure unexpectedly wrote settings"
+                capture(page, f"settings-load-failure-{language}-{'detail' if payload else 'fallback'}.png")
+                page.goto(BASE + "/index.php/apps/downloader_bridge/library",
+                          wait_until="domcontentloaded")
+                assert not writes
+            finally:
+                page.unroute(pattern, fail_read)
+    # Return to the real signed settings API with no synthetic responses.
+    page.goto(settings_url + "?forceLanguage=en", wait_until="domcontentloaded")
+    expect(page.locator("#downloader-settings-app").get_by_label(
+        "Notify me if a download fails")).to_be_visible(timeout=30_000)
+    print("Real Chromium: four initial settings read failures distinguish load/save, no writes, real form recovery PASS", flush=True)
+
+
+def check_settings_http_failure(page) -> None:
+    """Exercise the actual bundled settings UI with synthetic failed writes.
+
+    A route intercepts only the test user's PUT; the signed GET reconciliation
+    remains real. No settings are written by this test, and no locale is spoofed.
+    """
+    import json
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
+    settings_url = BASE + "/index.php/settings/user/downloader"
+    pattern = "**/user/api/settings"
+    for language in ("en", "he"):
+        labels = catalog if language == "he" else {}
+        for payload, expected in (
+            ({}, labels.get("Could not save settings.", "Could not save settings.")),
+            ({"detail": "Synthetic server detail"}, "Synthetic server detail"),
+        ):
+            page.goto(settings_url + "?forceLanguage=" + language,
+                      wait_until="domcontentloaded")
+            root = page.locator("#downloader-settings-app")
+            checkbox_label = "Notify me if a download fails"
+            control = root.get_by_label(labels.get(checkbox_label, checkbox_label))
+            expect(control).to_be_visible(timeout=30_000)
+            original = control.is_checked()
+            intercepted = []
+
+            def fail_write(route):
+                if route.request.method == "PUT":
+                    intercepted.append(True)
+                    route.fulfill(status=503, json=payload)
+                else:
+                    route.continue_()
+
+            page.route(pattern, fail_write)
+            try:
+                with page.expect_response(
+                    lambda response: response.url.endswith("/user/api/settings")
+                    and response.request.method == "GET", timeout=30_000
+                ) as readback:
+                    control.set_checked(not original)
+                # Reconciliation reads through the real signed AppAPI gateway:
+                # only the failing PUT is synthetic.
+                assert readback.value.status == 200
+                assert readback.value.json()["notify_failed"] == original
+                status = root.locator(".downloader-save-status")
+                expect(status).to_contain_text(expected, timeout=30_000)
+                expect(root.get_by_role("button", name=labels.get(
+                    "Retry saving", "Retry saving"))).to_be_visible()
+                assert len(intercepted) == 1, "Expected exactly one failed settings PUT"
+                capture(page, f"settings-http-failure-{language}-{'detail' if payload else 'fallback'}.png")
+                print(f"Settings HTTP failure {language}: {'detail' if payload else 'fallback'}; signed readback unchanged PASS", flush=True)
+                # Navigate away with the intercept still active to discard local
+                # pending edits. Do not rely on forceLanguage settings reload:
+                # Nextcloud can change the selected settings section on reload.
+                page.goto(BASE + "/index.php/apps/downloader_bridge/library",
+                          wait_until="domcontentloaded")
+                assert len(intercepted) == 1, "Unexpected settings PUT on navigation"
+            finally:
+                page.unroute(pattern, fail_write)
+
+    print("Real Chromium: English/Hebrew settings HTTP error fallback and server detail PASS", flush=True)
+
+
 def check_hebrew_native_catalog(page) -> None:
     """Real installed app translation via Nextcloud's documented forceLanguage.
 
@@ -780,6 +994,189 @@ def check_hebrew_native_catalog(page) -> None:
     capture(page, "25-link-dialog-hebrew-catalog.png")
     page.keyboard.press("Escape")
     print("Real Nextcloud native Hebrew catalog: Library and Link dialog render translated labels and validation PASS", flush=True)
+
+    # A translated form must use that same label when a write fails.
+    # Only the PUT is synthetic; signed reconciliation GET remains real.
+    page.goto(BASE + "/index.php/settings/user/downloader?forceLanguage=he",
+              wait_until="domcontentloaded")
+    settings = page.locator("#downloader-settings-app")
+    field_name = catalog["Notify me if a download fails"]
+    control = settings.get_by_label(field_name)
+    expect(control).to_be_visible(timeout=30_000)
+    original = control.is_checked()
+    pattern = "**/user/api/settings"
+    writes = []
+
+    def fail_settings_write(route):
+        if route.request.method == "PUT":
+            writes.append(True)
+            route.fulfill(status=503, json={"detail": "Synthetic settings error"})
+        else:
+            route.continue_()
+
+    page.route(pattern, fail_settings_write)
+    try:
+        with page.expect_response(
+            lambda response: response.url.endswith("/user/api/settings")
+            and response.request.method == "GET", timeout=30_000
+        ) as readback:
+            control.set_checked(not original)
+        assert readback.value.status == 200
+        assert readback.value.json()["notify_failed"] == original
+        status = settings.locator(".downloader-save-status")
+        expect(status).to_contain_text(catalog["Not saved: {fields}"].replace("{fields}", field_name))
+        expect(status).not_to_contain_text("notify_failed")
+        expect(settings.get_by_role("button", name=catalog["Retry saving"])).to_be_visible()
+        assert len(writes) == 1
+        capture(page, "settings-hebrew-reconciliation-label.png")
+        page.goto(BASE + "/index.php/apps/downloader_bridge/library",
+                  wait_until="domcontentloaded")
+        assert len(writes) == 1
+    finally:
+        page.unroute(pattern, fail_settings_write)
+    print("Real Chromium: Hebrew settings reconciliation uses translated field label, signed value unchanged PASS", flush=True)
+
+
+
+def check_progress_localization(page) -> None:
+    """Live native rendering: regional preference is real, job bytes are fixtures.
+
+    Locale is independent of translated app language. Change only synthetic
+    Alice's regional preference using supported occ, then restore it exactly.
+    No stock Hebrew shell configuration or simulated locale/DOM attributes.
+    """
+    import re
+    import subprocess
+
+    pattern = re.compile(r"/user/api/(?:library|jobs)\?")
+    manifest_pattern = "**/user/api/torrent-manifest"
+    job = {
+        "id": "fixture-localized-progress", "url": "https://example.org/progress.mp4",
+        "status": "downloading", "engine": "yt-dlp", "output_files": [],
+        "progress": {"percent": 62.2, "speed_bytes_per_second": 3145728},
+    }
+
+    def fixture(route):
+        if route.request.method != "GET":
+            route.continue_()
+        elif "/user/api/library?" in route.request.url:
+            route.fulfill(json={"jobs": [job], "next_offset": None})
+        else:
+            route.fulfill(json=[job])
+
+    def manifest(route):
+        route.fulfill(json={"files": [{"index": 1, "path": "Album/progress.mp3",
+                                      "name": "progress.mp3", "size_bytes": 1572864}]})
+
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice", "core", "locale"]
+    def occ(*args, check=True):
+        return subprocess.run(command + list(args), capture_output=True, text=True,
+                              check=check, timeout=35)
+    prior = occ("--default-value=__missing__").stdout.strip()
+    def layout(*args):
+        return subprocess.run(["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+                              "php", "occ", "user:setting", "alice", "dashboard", "layout"] + list(args),
+                              capture_output=True, text=True, check=True, timeout=35)
+    prior_layout = layout("--default-value=__missing__").stdout.strip()
+    page.route(pattern, fixture)
+    page.route(manifest_pattern, manifest)
+    try:
+        cases = (
+            ("en", "en_US", "Downloading 62% · 3.0 MB/s", "Downloading · 3.0 MB/s", "62%", "1.5 MiB"),
+            ("he", "en_US", "בהורדה 62% · 3.0 מ״ב לשנייה", "בהורדה · 3.0 מ״ב לשנייה", "62%", "1.5 MiB"),
+            ("en", "de_DE", "Downloading 62\u00a0% · 3,0 MB/s", "Downloading · 3,0 MB/s", "62\u00a0%", "1,5 MiB"),
+        )
+        cases += (("en", "ar_EG", "Downloading ٦٢٪\u061c · ٣٫٠ MB/s", "Downloading · ٣٫٠ MB/s", "٦٢٪\u061c", "١٫٥ MiB"),)
+        for language, locale, full, bubble, percent, size in cases:
+            occ(locale)
+            assert occ().stdout.strip() == locale
+            response = page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=" + language,
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            row = page.locator('#downloader-library-app .library-row[data-job-id="fixture-localized-progress"]')
+            expect(row.locator(".library-status")).to_have_text(full, timeout=25_000)
+            expect(row.locator(".library-status")).to_have_attribute("title", full)
+            observed = page.evaluate("() => OC.getLocale()")
+            assert observed.replace("-", "_") == locale, (observed, locale)
+            trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+            expect(trigger).to_be_visible(timeout=25_000)
+            trigger.click()
+            popover = page.locator("#downloader-header-popover")
+            expect(popover).to_be_visible()
+            header_row = popover.locator('.dl-job[data-job-id="fixture-localized-progress"]')
+            expect(header_row.locator(".dl-job-state")).to_have_text(bubble)
+            expect(header_row.locator(".dl-job-state")).to_have_attribute("title", full)
+            expect(header_row.locator(".dl-job-pct")).to_have_text(percent)
+            capture(page, "progress-localization-" + language + "-" + locale + ".png")
+            popover.locator(".dl-popover-add").click()
+            dialog = page.locator("dialog.dl-link-dialog")
+            expect(dialog).to_be_visible()
+            dialog.locator("input[autocomplete='url']").fill(
+                "magnet:?xt=urn:btih:0123456789012345678901234567890123456789")
+            picker = dialog.locator(".dl-torrent-picker")
+            expect(picker).to_be_visible(timeout=20_000)
+            expect(picker.locator(".dl-torrent-file").first).to_contain_text(size)
+            expect(picker.locator(".dl-picker-count")).to_contain_text(size)
+            expect(picker.locator(".dl-torrent-folder-size").first).to_contain_text(size)
+            capture(page, "picker-localization-" + language + "-" + locale + ".png")
+            page.keyboard.press("Escape")
+            response = page.goto(BASE + "/index.php/apps/dashboard/?forceLanguage=" + language,
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
+            def dashboard_state():
+                return page.evaluate("""() => {
+                    const read = key => {
+                        const node = document.getElementById('initial-state-dashboard-' + key);
+                        return node ? JSON.parse(atob(node.value)) : null;
+                    };
+                    const panels = read('panels');
+                    return {layout: read('layout'),
+                            listed: panels ? Object.values(panels).some(p => p.id === 'downloader_bridge') : null,
+                            registrationAPI: typeof window.OCA?.Dashboard?.register,
+                            mounted: !!document.querySelector('.downloader-dashboard-content')};
+                }""")
+            before = dashboard_state()
+            print("Dashboard runtime before:", before, flush=True)
+            assert before["listed"] is True, before
+            if "downloader_bridge" not in before["layout"]:
+                layout(",".join([*before["layout"], "downloader_bridge"]))
+                page.reload(wait_until="domcontentloaded")
+            after = dashboard_state()
+            print("Dashboard runtime enabled:", after, flush=True)
+            assert "downloader_bridge" in after["layout"], after
+            widget = page.locator(".downloader-dashboard-content")
+            expect(widget).to_be_visible(timeout=25_000)
+            print("Dashboard runtime callback mounted:", dashboard_state(), flush=True)
+            dashboard_row = widget.locator('.job-row[data-job-id="fixture-localized-progress"]')
+            expect(dashboard_row.locator(".job-card-state")).to_have_text(full, timeout=25_000)
+            expect(dashboard_row.locator(".job-card-state")).to_have_attribute("title", full)
+            capture(page, "dashboard-localization-" + language + "-" + locale + ".png")
+            dashboard_row.locator(".job-card-title").click()
+            details = page.locator("dialog.downloader-widget-dialog")
+            expect(details).to_be_visible()
+            expect(details.locator("p").first).to_have_text(full)
+            capture(page, "dashboard-detail-localization-" + language + "-" + locale + ".png")
+            print("Real Dashboard numeric rendering:", language, observed, dashboard_row.locator(".job-card-state").inner_text(), "PASS", flush=True)
+            details.locator(".job-modal-actions button").click()
+            expect(details).to_have_count(0)
+            print("Real native numeric rendering:", language, observed, full, size, "PASS", flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+        page.unroute(manifest_pattern, manifest)
+        if prior == "__missing__":
+            occ("--delete")
+        else:
+            occ(prior)
+        assert occ("--default-value=__missing__").stdout.strip() == prior
+        if prior_layout == "__missing__":
+            layout("--delete")
+        else:
+            layout(prior_layout)
+        assert layout("--default-value=__missing__").stdout.strip() == prior_layout
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    print("Real Chromium: four native language/locale combinations, localized progress/bytes and picker totals, preference restored PASS", flush=True)
 
 
 def check_mobile_rtl_and_theme(page) -> None:
@@ -904,21 +1301,50 @@ def check_mobile_rtl_and_theme(page) -> None:
 
 
 def main() -> None:
+    # Exercise the installed PHP Activity adapter and actual Nextcloud L10N factory.
+    import subprocess
+    subprocess.run(
+        ["docker", "exec", "-i", "--user", "www-data", "downloader-appapi-nextcloud", "php"],
+        input=(Path(__file__).parent / "native_activity_localization.php").read_text(encoding="utf-8"),
+        text=True, check=True, timeout=60,
+    )
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
         context = browser.new_context(viewport={"width": 1360, "height": 900})
         page = context.new_page()
         page.set_default_timeout(15_000)
+        from appapi_diagnostic_summary import BrowserTrace
+        trace = BrowserTrace()
+        trace.attach(page)
         try:
+            trace.phase = "login"
             login(page)
+            trace.phase = "library"
             check_library(page)
+            trace.phase = "settings"
             check_settings(page)
+            trace.phase = "header-dialog"
             check_header_and_dialog(page)
+            trace.phase = "subtitles"
             check_subtitle_layout(page)
+            check_preview_date_locale(page)
+            trace.phase = "gallery"
             check_gallery_identity_selector(page)
+            trace.phase = "torrent"
             check_torrent_selector(page)
+            trace.phase = "job-journey"
             check_real_native_job_journey(page)
+            trace.phase = 'unified-search-localization'
+            check_unified_search_localization(page)
+            trace.phase = "synthetic-read-failure"
+            check_settings_load_failure(page)
+            trace.phase = "synthetic-write-failure"
+            check_settings_http_failure(page)
+            trace.phase = "hebrew-catalog"
             check_hebrew_native_catalog(page)
+            trace.phase = "progress-localization"
+            check_progress_localization(page)
+            trace.phase = "arabic-rtl"
             check_mobile_rtl_and_theme(page)
         except Exception:
             capture(page, "failure-last-page.png")
