@@ -285,6 +285,7 @@
     "Or upload cookies.txt": "או העלאת cookies.txt",
     "Not set — no site cookies saved.": "לא הוגדרו — אין עוגיות אתרים שמורות.",
     "Saved · validity not tested": "נשמרו · טרם נבדק התוקף",
+    "Expired or invalid · replace cookies": "פג התוקף או שהעוגיות אינן תקינות · יש להחליף אותן",
     "Could not load saved site cookie status.": "לא ניתן לטעון את מצב עוגיות האתרים.",
     "Could not remove those cookies.": "לא ניתן להסיר את העוגיות.",
     "Site cookies reset to default.": "עוגיות האתרים אופסו.",

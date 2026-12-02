@@ -95,7 +95,7 @@ function mount(initial=[]){
   document.createTextNode=text=>{const el=new ElementStub('#text',document);el.textContent=text;return el;};
   const host=document.createElement('div');
   const calls=[];
-  const saved=initial.map(name=>({filename:name+'.txt',size_bytes:65}));
+  const saved=initial.map(name=>typeof name==='string'?({filename:name+'.txt',size_bytes:65}):({...name}));
   const api=async(path,method='GET',payload)=>{
     calls.push({path,method,payload});
     if(path==='/cookies'&&method==='GET')return saved.map(entry=>({...entry}));
@@ -104,7 +104,9 @@ function mount(initial=[]){
     const filename=decodeURIComponent(match[1]);
     if(method==='PUT'){
       assert.equal(typeof payload.content_base64,'string');
-      if(!saved.some(entry=>entry.filename===filename))saved.push({filename,size_bytes:65});
+      const index=saved.findIndex(entry=>entry.filename===filename);
+      if(index<0)saved.push({filename,size_bytes:65});
+      else saved[index]={filename,size_bytes:65};
       return {};
     }
     if(method==='DELETE'){
@@ -218,4 +220,21 @@ test('save accepts uploaded Netscape content and rejects invalid pasted text',as
   view.button('Save site cookies').click();await tick();
   assert.equal(view.feedback.textContent,'Provide cookies.txt in Netscape format.');
   assert.equal(view.calls.filter(call=>call.method==='PUT').length,1);
+});
+
+test('only explicit current-generation negative evidence changes the row, replacement resets to untested',async()=>{
+  const view=mount([
+    {filename:'example.com.txt',size_bytes:65,authentication_status:'expired_or_invalid'},
+    {filename:'old-core.com.txt',size_bytes:65},
+    {filename:'unknown.com.txt',size_bytes:65,authentication_status:'unexpected'},
+  ]);await tick();
+  assert.match(view.row('example.com').textContent,/Expired or invalid · replace cookies/);
+  assert.match(view.row('old-core.com').textContent,/Saved · validity not tested/);
+  assert.match(view.row('unknown.com').textContent,/Saved · validity not tested/);
+  view.row('example.com').click();
+  assert.equal(view.paste.value,'');
+  view.paste.value=content;
+  view.button('Save site cookies').click();await tick();
+  assert.match(view.row('example.com').textContent,/Saved · validity not tested/);
+  assert.doesNotMatch(view.row('example.com').textContent,/Expired or invalid/);
 });
