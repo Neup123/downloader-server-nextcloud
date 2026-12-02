@@ -747,19 +747,28 @@ def check_provenance_date_localization(page, file_id: str) -> None:
             occ(locale)
             assert occ() == locale
             record["created_at"] = timestamp
+            before = len(seen)
             query = urlencode({"dir": "/Downloads/Direct files/ci-first-use-user-job",
-                               "opendetails": "true", "forceLanguage": "en"})
-            response = page.goto(BASE + "/index.php/apps/files/files/" + file_id + "?" + query,
+                               "forceLanguage": "en"})
+            response = page.goto(BASE + "/index.php/apps/files/?" + query,
                                  wait_until="domcontentloaded")
             assert response and response.status == 200
             assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
-            sidebar = page.locator("#app-sidebar")
+            # Nextcloud 35.0.2 FileEntry.vue / FileEntryActions.vue expose
+            # these stable row and action IDs. Use the actual Details action:
+            # direct opendetails navigation did not mount the sidebar in CI.
+            row = page.locator(f'[data-cy-files-list-row-fileid="{file_id}"]')
+            expect(row).to_be_visible(timeout=25_000)
+            expect(row).to_contain_text("dummy.pdf")
+            row.locator("button.action-item__menutoggle").click()
+            action = page.locator('[data-cy-files-list-row-action="details"]')
+            expect(action).to_be_visible()
+            action.click()
+            sidebar = page.locator("#app-sidebar-vue")
             expect(sidebar).to_be_visible(timeout=25_000)
-            tab = sidebar.get_by_role("tab", name="Downloads", exact=True)
+            tab = sidebar.locator("#tab-button-downloader_bridge-provenance")
             expect(tab).to_be_visible(timeout=25_000)
-            before = len(seen)
-            # If Nextcloud restores the selected tab, its initial GET may
-            # already have completed; clicking the registered tab is harmless.
+            expect(tab).to_have_accessible_name("Downloads")
             tab.click()
             panel = sidebar.locator("downloader_bridge-provenance-tab")
             expect(panel.get_by_role("heading", name="Original download source")).to_be_visible(timeout=25_000)
@@ -768,7 +777,7 @@ def check_provenance_date_localization(page, file_id: str) -> None:
             expected = "Date unavailable" if timestamp is None else page.evaluate(
                 "([value, region]) => new Date(value).toLocaleString(region)", [timestamp, locale.replace("_", "-")])
             expect(date).to_have_text(expected)
-            assert seen and seen[-1] == timestamp
+            assert len(seen) > before and seen[-1] == timestamp
             rendered.append(date.inner_text())
             capture(page, f"provenance-date-{index}-{locale}.png")
             print("Real Files provenance date:", locale, expected, "PASS", flush=True)

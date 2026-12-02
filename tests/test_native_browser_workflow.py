@@ -125,8 +125,9 @@ def test_provenance_date_browser_uses_actual_files_sidebar_and_read_only_fixture
     source = TEST.read_text(encoding="utf-8")
     section = source[source.index("def check_provenance_date_localization("):
                      source.index("def configure_disposable_appearance(")]
-    for value in ('"/index.php/apps/files/files/"', '"opendetails": "true"',
-                  'get_by_role("tab", name="Downloads"', 'downloader_bridge-provenance-tab',
+    for value in ('"/index.php/apps/files/?"', 'data-cy-files-list-row-fileid',
+                  'data-cy-files-list-row-action="details"', '#app-sidebar-vue',
+                  '#tab-button-downloader_bridge-provenance', 'downloader_bridge-provenance-tab',
                   '"de_DE"', '"Date unavailable"', 'rendered[1] != rendered[2]',
                   'route.request.method == "GET"', 'page.unroute(pattern, fixture)',
                   'assert occ("--default-value=__missing__") == prior'):
