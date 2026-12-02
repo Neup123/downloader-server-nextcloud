@@ -679,11 +679,21 @@ async def user_job_action(job_id: str, action: str, request: Request,
 @APP.get("/user/api/cookies")
 async def user_cookies(context: UserContext = Depends(require_user)):
     files = await core_json("GET", "cookies")
-    return [
-        {**cookie, "filename": visible}
-        for cookie in files if isinstance(cookie, dict)
-        if (visible := unscoped_cookie_filename(context.user_id, str(cookie.get("filename", "")))) is not None
-    ]
+    rows = []
+    for cookie in files:
+        if not isinstance(cookie, dict):
+            continue
+        visible = unscoped_cookie_filename(context.user_id, str(cookie.get("filename", "")))
+        size = cookie.get("size_bytes")
+        if visible is None or type(size) is not int or size < 0:
+            continue
+        row = {"filename": visible, "size_bytes": size}
+        # Older Core versions omit evidence; unknown status is never "valid".
+        # Do not proxy arbitrary Core fields into a regular user's vault.
+        if cookie.get("authentication_status") == "expired_or_invalid":
+            row["authentication_status"] = "expired_or_invalid"
+        rows.append(row)
+    return rows
 
 
 @APP.put("/user/api/cookies/{filename}")

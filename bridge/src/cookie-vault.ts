@@ -1,7 +1,7 @@
 import {t} from './download-labels.mjs';
 /** Owner-scoped cookie vault. Never rehydrate or log saved cookie values. */
 type Api = <T>(path:string,method?:string,payload?:unknown)=>Promise<T>;
-type CookieRecord={filename:string;size_bytes:number};
+type CookieRecord={filename:string;size_bytes:number;authentication_status?:'expired_or_invalid'};
 const EXTENSION='https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc';
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,copy=''):HTMLElementTagNameMap[K]{
   const el=document.createElement(tag);el.textContent=copy;return el;
@@ -79,7 +79,9 @@ export function renderCookieVault(host:HTMLElement,api:Api):void{
       const row=iconButton(t('downloader_bridge', 'Select site cookies for {site}', {site:name}),'');row.className='downloader-vault-site';
       row.setAttribute('role','option');
       const title=node('span',name);title.className='downloader-vault-site-name';
-      const status=node('span',t('downloader_bridge', 'Saved · validity not tested'));status.className='downloader-vault-site-status';
+      const status=node('span',entry.authentication_status==='expired_or_invalid'
+        ? t('downloader_bridge', 'Expired or invalid · replace cookies')
+        : t('downloader_bridge', 'Saved · validity not tested'));status.className='downloader-vault-site-status';
       row.append(title,status);
       row.addEventListener('click',()=>selectEntry(entry.filename));
       rowButtons.set(entry.filename,row);rows.append(row);
