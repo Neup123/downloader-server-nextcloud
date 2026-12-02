@@ -2,7 +2,7 @@
  * Shared presentation-only helpers for the Nextcloud header, Dashboard and
  * Files bridge. They never fetch, download, or handle API/WebDAV credentials.
  * @typedef {{id:string,url:string,status:string,engine?:string,owner_id?:string,
- * error?:string|null,progress?:{percent?:number,speed_bytes_per_second?:number,downloaded_bytes?:number},
+ * can_stop?:boolean,stop_requested?:boolean,error?:string|null,progress?:{percent?:number,speed_bytes_per_second?:number,downloaded_bytes?:number},
  * output_files?:Array<{filename:string,path?:string,verified?:boolean,file_id?:string|number,size_bytes?:number}>}} Job
  */
 
@@ -111,7 +111,7 @@ export function pickerAmount(value) {
 export function downloadSymbol(job) {
   if (job.engine === 'gallery-dl' || job.engine === 'get-sauce') return '▧';
   if (/\.(mp3|ogg|wav|flac)(?:$|\?)/i.test(job.url)) return '♫';
-  if (/\.(mp4|mkv|webm)(?:$|\?)/i.test(job.url) || job.engine === 'yt-dlp') return '▶';
+  if (/\.(mp4|mkv|webm)(?:$|\?)/i.test(job.url) || job.engine === 'yt-dlp' || job.engine === 'streamlink') return '▶';
   return '↓';
 }
 
@@ -128,7 +128,15 @@ export function downloadStatusDetail(job) {
  * This only formats reported values; it never changes the job state.
  * @param {Job} job
  */
+export function recordingCanStop(job) {
+  return job.engine==='streamlink' && job.can_stop===true && job.stop_requested!==true;
+}
+export function recordingStopLabel() {
+  return t('downloader_bridge', 'Stop recording');
+}
 function downloadingLabel(job, showPercentage) {
+  if(job.engine==='streamlink')return job.stop_requested===true
+    ? t('downloader_bridge', 'Finalizing recording…') : t('downloader_bridge', 'Recording');
   const percentage = job.progress?.percent;
   const percent = showPercentage && Number.isFinite(percentage)
     ? localizedPercent(percentage) : null;

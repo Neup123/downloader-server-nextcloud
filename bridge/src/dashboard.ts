@@ -1,11 +1,11 @@
 /** Native Nextcloud Dashboard widget; fetches only current signed-in user's jobs. */
-import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, downloadAmount, t } from './download-labels.mjs';
+import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, downloadAmount, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 type Oc = {generateUrl: (path: string) => string; requestToken?: string};
 type Job = {
   id: string; url: string; status: string; created_at: string;
-  owner_id?: string; engine?: string;
+  owner_id?: string; engine?: string; can_stop?:boolean;stop_requested?:boolean;
   progress?: {percent?: number; downloaded_bytes?: number; speed_bytes_per_second?: number};
   error?: string | null; log_text?: string;
   output_files?: {filename:string;size_bytes?:number;path?:string;verified?:boolean;file_id?:string|number}[];
@@ -150,10 +150,10 @@ function renderDashboard(element: HTMLElement) {
   element.replaceChildren(area);
   let active = true;
   let refreshing = false;
-  async function runAction(job: Job, action: 'cancel'|'retry'|'redeliver') {
+  async function runAction(job: Job, action: 'cancel'|'retry'|'redeliver'|'stop') {
     try {
       await api('/jobs/' + encodeURIComponent(job.id) + '/' + action, 'POST');
-      feedback.textContent = action === 'cancel' ? t('downloader_bridge', 'Download cancelled.') : t('downloader_bridge', 'Download queued. Follow progress in Downloads.');
+      feedback.textContent = action === 'stop' ? t('downloader_bridge', 'Finalizing recording…') : action === 'cancel' ? t('downloader_bridge', 'Download cancelled.') : t('downloader_bridge', 'Download queued. Follow progress in Downloads.');
       await refresh();
     } catch (error) {
       feedback.textContent = error instanceof Error ? error.message : t('downloader_bridge', 'Could not update download.');
@@ -228,17 +228,17 @@ function renderDashboard(element: HTMLElement) {
     if (!isTerminalJobState(job.status)) {
       const progress = elem('progress'); progress.className = 'mini-progress';
       progress.max = 100;
-      progress.value = Math.max(0, Math.min(100, Number(job.progress?.percent || 0)));
+      if(job.engine!=='streamlink')progress.value = Math.max(0, Math.min(100, Number(job.progress?.percent || 0)));
       progress.setAttribute('aria-label', t('downloader_bridge', 'Progress for {name}', {name:downloadTitle(job)}));
       info.append(progress);
     }
     const actions = elem('div'); actions.className = 'job-actions';
     const operation = ['completed','skipped'].includes(job.status) ? 'redeliver'
-      : isTerminalJobState(job.status) ? 'retry' : 'cancel';
-    const rerun = elem('button', operation === 'redeliver' ? '↻' : operation === 'retry' ? '⟳' : '×');
+      : isTerminalJobState(job.status) ? 'retry' : recordingCanStop(job) ? 'stop' : 'cancel';
+    const rerun = elem('button', operation === 'redeliver' ? '↻' : operation === 'retry' ? '⟳' : operation==='stop'?'■':'×');
     rerun.type = 'button';
     rerun.title = operation === 'redeliver' ? t('downloader_bridge', 'Deliver again')
-      : operation === 'retry' ? t('downloader_bridge', 'Try again') : t('downloader_bridge', 'Cancel download');
+      : operation === 'retry' ? t('downloader_bridge', 'Try again') : operation==='stop'?recordingStopLabel():t('downloader_bridge', 'Cancel download');
     rerun.setAttribute('aria-label', rerun.title);
     rerun.addEventListener('click', () => {void runAction(job, operation);});
     actions.append(rerun);
@@ -256,6 +256,7 @@ function renderDashboard(element: HTMLElement) {
     if (query) item(t('downloader_bridge', 'Open in Files'), () => {
       window.location.href = host.OC!.generateUrl('/apps/files/files') + query;
     });
+    if(operation==='stop')item(t('downloader_bridge', 'Cancel download'),()=>{void runAction(job,'cancel');});
     item(t('downloader_bridge', 'View details'), () => showDetails(job));
     item(t('downloader_bridge', 'Copy source link'), () => {void copySource(job);});
     item(t('downloader_bridge', 'Remove from history'), () => {void (async () => {

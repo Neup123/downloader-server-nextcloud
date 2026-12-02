@@ -589,3 +589,27 @@ test('gallery identity preview never mistakes an older Core response for selecta
   assert.deepEqual(request,{url:'https://example.org/album',engine:'gallery-dl',content_type:'images',overrides:{gallery_item_ids:['a'.repeat(64),'c'.repeat(64)]}});
   assert.throws(()=>filesJobRequest('https://example.org/album',null,'best',false,{kind:'gallery',extractor:'gallery-dl',galleryItemIds:['a'.repeat(64),'a'.repeat(64)]}));
 });
+
+
+test('only a positive recording offer changes the video submission contract', async()=>{
+  const {recordingPreview}=await import('../src/link-first-dialog.mjs');
+  const {recordingCanStop,downloadStatus,downloadBubbleStatus}=await import('../src/download-labels.mjs');
+  const url='https://www.twitch.tv/fixture';
+  const preview={kind:'video',recording_engine:'streamlink',is_live:true,live_status:'is_live'};
+  assert.ok(recordingPreview(preview));
+  assert.equal(classifyPreview(url,preview),'video');
+  for(const bad of [{...preview,is_live:false},{...preview,live_status:'was_live'},{...preview,recording_engine:undefined},{...preview,kind:'playlist'}])
+    assert.equal(recordingPreview(bad),false);
+  assert.deepEqual(filesJobRequest(url,null,'720',false,{kind:'video',recordingEngine:'streamlink'}),{
+    url,engine:'streamlink',content_type:'video',overrides:{quality:'720p'},
+  });
+  assert.throws(()=>filesJobRequest(url,null,'best',true,{kind:'video',recordingEngine:'streamlink'}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'video',recordingEngine:'streamlink',container:'mp4'}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'video',recordingEngine:'streamlink',subtitles:true}));
+  const job={engine:'streamlink',status:'downloading',can_stop:true};
+  assert.ok(recordingCanStop(job));
+  assert.equal(downloadStatus(job),'Recording');
+  assert.equal(downloadBubbleStatus({...job,stop_requested:true}),'Finalizing recording…');
+  assert.equal(recordingCanStop({...job,stop_requested:true}),false);
+  assert.equal(recordingCanStop({...job,engine:'yt-dlp'}),false);
+});
