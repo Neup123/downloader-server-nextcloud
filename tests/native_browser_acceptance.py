@@ -480,7 +480,12 @@ def check_preview_limit_localization(page) -> None:
             expect(grid).to_be_visible(timeout=20_000)
             advanced = dialog.locator("details.dl-options")
             advanced.locator("summary").click()
-            limit = dialog.get_by_label("Maximum visible items", exact=True)
+            # The native select is nested in a label alongside its option text.
+            # Scope to the single existing filter fieldset select, then assert its label.
+            limit = advanced.locator("fieldset.dl-advanced-filters select")
+            expect(limit).to_have_count(1)
+            expect(limit).to_be_visible()
+            expect(limit.locator("xpath=..")).to_contain_text("Maximum visible items")
             expect(limit.locator("option")).to_have_text(["All available", *labels])
             assert limit.locator("option").evaluate_all("(nodes) => nodes.map(n => n.value)") == [
                 "all", "25", "50", "100"]
