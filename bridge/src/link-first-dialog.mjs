@@ -550,7 +550,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       filter=e('input');filter.type='search';filter.placeholder=t('downloader_bridge', 'Filter loaded titles');
       filter.addEventListener('input',()=>{drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Filter loaded items'),filter));
-      const count=pick([['all',t('downloader_bridge', 'All available')],['25','25'],['50','50'],['100','100']], 'all');
+      const count=pick([['all',t('downloader_bridge', 'All available')],...[25,50,100].map(value=>[String(value),localizedNumber(value)])], 'all');
       count.addEventListener('change',()=>{limit=count.value==='all'?Infinity:Number(count.value);drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Maximum visible items'),count));
       const action=e('label','','dl-audio-toggle');

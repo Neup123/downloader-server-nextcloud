@@ -614,3 +614,10 @@ test('only a positive recording offer changes the video submission contract', as
   assert.equal(recordingCanStop({...job,stop_requested:true}),false);
   assert.equal(recordingCanStop({...job,engine:'yt-dlp'}),false);
 });
+
+
+test('preview visibility limits localize display numbers but retain numeric option values',()=>{
+  assert.match(dialog,/\[25,50,100\]\.map\(value=>\[String\(value\),localizedNumber\(value\)\]\)/);
+  assert.match(dialog,/limit=count\.value==='all'\?Infinity:Number\(count\.value\)/);
+  assert.match(dialog,/item\.value = id; select\.append\(item\)/);
+});
