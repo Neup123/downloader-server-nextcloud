@@ -662,3 +662,9 @@ test('torrent name, path tie-breaks and size ties use Nextcloud regional collati
     assert.equal(torrentSelectedBytes(files,new Set([2,4])),30);
   }finally{if(prior===undefined)delete globalThis.OC;else globalThis.OC=prior;}
 });
+
+test('preview visibility limits localize display numbers but retain numeric option values',()=>{
+  assert.match(dialog,/\[25,50,100\]\.map\(value=>\[String\(value\),localizedNumber\(value\)\]\)/);
+  assert.match(dialog,/limit=count\.value==='all'\?Infinity:Number\(count\.value\)/);
+  assert.match(dialog,/item\.value = id; select\.append\(item\)/);
+});
