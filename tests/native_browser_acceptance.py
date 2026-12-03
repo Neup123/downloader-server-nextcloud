@@ -392,6 +392,50 @@ def check_live_recording_controls(page) -> None:
         page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
 
 
+def check_raw_manifest_controls(page) -> None:
+    """Installed native dialog, Core capability and submission fixtures only."""
+    submissions=[]
+    source_url="https://example.org/fixture.mpd"
+    inventory=[{"name":"n-m3u8dl-re","installed":True,"enabled":True,"available":True}]
+    def engines(route):
+        route.fulfill(json=inventory)
+    def submit(route):
+        if route.request.method!="POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=422,json={"detail":"Synthetic submission captured"})
+    page.route("**/user/api/engines",engines)
+    page.route("**/user/api/jobs",submit)
+    try:
+        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+        trigger=page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_be_visible(timeout=25_000)
+        trigger.click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog=page.locator("dialog.dl-link-dialog")
+        dialog.get_by_role("textbox",name="Source link").fill(source_url)
+        expect(dialog.get_by_role("heading",name="Stream manifest")).to_be_visible(timeout=20_000)
+        expect(dialog.get_by_text("Audio only",exact=True)).to_have_count(0)
+        expect(dialog.get_by_text("Advanced",exact=True)).to_have_count(0)
+        dialog.get_by_label("Quality").select_option("720")
+        dialog.get_by_label("Format",exact=True).select_option("mkv")
+        download=dialog.get_by_role("button",name="Download",exact=True)
+        expect(download).to_be_enabled(timeout=20_000)
+        capture(page,"raw-manifest-dialog.png")
+        with page.expect_response(lambda r:r.url.endswith("/user/api/jobs") and r.request.method=="POST"):
+            download.click()
+        assert submissions[-1]["engine"]=="n-m3u8dl-re"
+        assert submissions[-1]["overrides"]=={"quality":"720p","container":"mkv"}
+        print("Real Chromium: manifest capability, exact quality and container payload PASS",flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute("**/user/api/engines",engines)
+        page.unroute("**/user/api/jobs",submit)
+        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+
+
 def check_preview_date_locale(page) -> None:
     """Verify preview date text follows the real Nextcloud regional locale."""
     import json
@@ -659,6 +703,81 @@ def check_torrent_selector(page) -> None:
     page.unroute("**/user/api/torrent-manifest", respond)
     print("Real Chromium: torrent filters, selected sizes, root/folder scope and failure controls PASS", flush=True)
 
+
+
+def check_torrent_regional_order(page) -> None:
+    """Real regional setting and native picker, with a read-only synthetic manifest."""
+    import subprocess
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice", "core", "locale"]
+
+    def occ(*args):
+        return subprocess.run(command + list(args), capture_output=True, text=True,
+                              check=True, timeout=35).stdout.strip()
+
+    prior = occ("--default-value=__missing__")
+    manifest = {"file_count": 3, "files": [
+        {"index": 1, "path": "Z/z.mp3", "name": "z.mp3", "size_bytes": 1048576},
+        {"index": 2, "path": "Ä/ä.mp3", "name": "ä.mp3", "size_bytes": 1048576},
+        {"index": 3, "path": "A/a.mp3", "name": "a.mp3", "size_bytes": 1048576},
+    ]}
+    pattern = "**/user/api/torrent-manifest"
+
+    def fixture(route):
+        assert route.request.method == "POST"
+        route.fulfill(json=manifest)
+
+    page.route(pattern, fixture)
+    try:
+        for locale, folders, paths in (
+            ("de_DE", ["A", "Ä", "Z"], ["A/a.mp3", "Ä/ä.mp3", "Z/z.mp3"]),
+            ("sv_SE", ["A", "Z", "Ä"], ["A/a.mp3", "Z/z.mp3", "Ä/ä.mp3"]),
+        ):
+            occ(locale)
+            assert occ() == locale
+            response = page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=en",
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
+            trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+            expect(trigger).to_be_visible(timeout=25_000)
+            trigger.click()
+            page.locator("#downloader-header-popover .dl-popover-add").click()
+            dialog = page.locator("dialog.dl-link-dialog")
+            dialog.locator("input[autocomplete='url']").fill(
+                "magnet:?xt=urn:btih:0123456789012345678901234567890123456789")
+            picker = dialog.locator(".dl-torrent-picker")
+            expect(picker).to_be_visible(timeout=20_000)
+            names = picker.locator(".dl-torrent-folder:not(.dl-torrent-all-files) .dl-torrent-folder-name")
+            expect(names).to_have_text(folders)
+            capture(page, f"torrent-collation-tree-{locale}.png")
+            picker.locator(".dl-torrent-file").filter(has_text="ä.mp3").locator("input").uncheck()
+            picker.get_by_role("button", name="Flat list").click()
+            files = picker.locator(".dl-torrent-file .dl-torrent-name")
+            expect(files).to_have_text(paths)
+            expect(picker.locator(".dl-torrent-file").filter(has_text="Ä/ä.mp3").locator("input")).not_to_be_checked()
+            order = picker.get_by_role("button", name="Order by")
+            order.click()
+            picker.get_by_role("menuitemradio", name="Size", exact=True).click()
+            expect(files).to_have_text(paths)
+            order.click()
+            picker.get_by_role("menuitemradio", name="Descending (Z–A)").click()
+            expect(files).to_have_text(list(reversed(paths)))
+            expect(picker.locator(".dl-torrent-file").filter(has_text="Ä/ä.mp3").locator("input")).not_to_be_checked()
+            expect(picker.locator(".dl-torrent-file").filter(has_text="A/a.mp3").locator("input")).to_be_checked()
+            expect(picker.locator(".dl-torrent-file").filter(has_text="Z/z.mp3").locator("input")).to_be_checked()
+            capture(page, f"torrent-collation-flat-{locale}.png")
+            page.keyboard.press("Escape")
+            print("Real torrent regional collation:", locale, folders, paths, "PASS", flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+        if prior == "__missing__":
+            occ("--delete")
+        else:
+            occ(prior)
+        assert occ("--default-value=__missing__") == prior
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    print("Real Chromium: torrent folder/file collation, size tie-breaks, selection identity and locale restoration PASS", flush=True)
 
 
 def fixture_core_transition(action: str) -> None:
@@ -1508,11 +1627,15 @@ def main() -> None:
             check_subtitle_layout(page)
             trace.phase = 'live-recording'
             check_live_recording_controls(page)
+            trace.phase = 'raw-manifest'
+            check_raw_manifest_controls(page)
             check_preview_date_locale(page)
             trace.phase = "gallery"
             check_gallery_identity_selector(page)
             trace.phase = "torrent"
             check_torrent_selector(page)
+            trace.phase = "torrent-regional-collation"
+            check_torrent_regional_order(page)
             trace.phase = "job-journey"
             check_real_native_job_journey(page)
             trace.phase = 'unified-search-localization'

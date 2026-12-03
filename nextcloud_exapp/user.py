@@ -53,6 +53,7 @@ def _saved_destination_route_overrides(value: Any) -> dict[str, str]:
 ENGINES = frozenset({"yt-dlp", "aria2c", "gallery-dl", "generic", "you-get", "svtplay-dl", "get-sauce"})
 # Recording is an explicit preview-advertised capability, not a configurable engine preference.
 RECORDING_QUALITIES = frozenset({"best", "1080p", "720p", "480p"})
+MANIFEST_CONTAINERS = frozenset({"original", "mp4", "mkv", "ts"})
 PRIVILEGED_CORE_ROUTES = frozenset({"settings", "delivery", "cookies", "engine-rules"})
 # Compatibility-only list for obsolete saved Nextcloud values. The Core adapter
 # remains the authoritative enforcement of these mandatory policy options.
@@ -508,7 +509,7 @@ async def job_submission(
                      else prefs["destination_folder"])
     folder = validate_folder(target_folder)
     engine = data.get("engine", "auto")
-    if engine not in ENGINES and engine not in {"auto", "streamlink"}:
+    if engine not in ENGINES and engine not in {"auto", "streamlink", "n-m3u8dl-re"}:
         raise HTTPException(status_code=422, detail="Unsupported engine")
     options = data.get("overrides", {})
     if not isinstance(options, dict) or len(json.dumps(options)) > 16000:
@@ -519,6 +520,16 @@ async def job_submission(
                 or options["quality"] not in RECORDING_QUALITIES
                 or "audio_only" in data or "quality" in data):
             raise HTTPException(status_code=422, detail="Invalid live recording selection")
+    if engine == "n-m3u8dl-re":
+        if (content_type != "video" or set(options) != {"quality", "container"}
+                or not isinstance(options.get("quality"), str)
+                or options["quality"] not in RECORDING_QUALITIES
+                or not isinstance(options.get("container"), str)
+                or options["container"] not in MANIFEST_CONTAINERS
+                or "audio_only" in data or "quality" in data):
+            raise HTTPException(status_code=422, detail="Invalid stream manifest selection")
+        # Core is authoritative for URL admission and engine enablement.
+        # This native request cannot add cookies, keys, or arbitrary CLI flags.
     gallery_identity_selection = "gallery_item_ids" in options
     if gallery_identity_selection:
         identities = options["gallery_item_ids"]
@@ -554,7 +565,7 @@ async def job_submission(
     # newer Core versions reject ineffective settings instead of ignoring them.
     if engine == "auto" and source.lower().startswith("magnet:"):
         engine = "aria2c"
-    chosen = {} if gallery_identity_selection or engine == "streamlink" else prefs["engine_settings"].get(engine, {})
+    chosen = {} if gallery_identity_selection or engine in {"streamlink", "n-m3u8dl-re"} else prefs["engine_settings"].get(engine, {})
     overrides = {**chosen, **options}
     if engine == "aria2c":
         saved_options = chosen.get("options", {})

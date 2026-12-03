@@ -614,3 +614,51 @@ test('only a positive recording offer changes the video submission contract', as
   assert.equal(recordingCanStop({...job,stop_requested:true}),false);
   assert.equal(recordingCanStop({...job,engine:'yt-dlp'}),false);
 });
+
+
+test('direct manifest detection requires the live Core capability and exact payload',async()=>{
+  const {isRawManifestLink,rawManifestAvailable}=await import('../src/link-first-dialog.mjs');
+  for(const url of ['https://example.org/one.m3u8','https://example.org/two.MPD?token=fixture'])
+    assert.equal(isRawManifestLink(url),true);
+  for(const url of ['https://example.org/watch?file=one.m3u8','https://user@example.org/one.m3u8','file:///one.mpd','https://example.org/one.mpd/'])
+    assert.equal(isRawManifestLink(url),false);
+  const row={name:'n-m3u8dl-re',installed:true,enabled:true,available:true};
+  assert.ok(rawManifestAvailable([row]));
+  for(const inventory of [null,[],[{...row,enabled:false}],[{...row,installed:false}],[{...row,available:false}]])
+    assert.equal(rawManifestAvailable(inventory),false);
+  const url='https://example.org/one.m3u8';
+  const options={kind:'video',manifestEngine:'n-m3u8dl-re',container:'mkv'};
+  assert.deepEqual(filesJobRequest(url,'Movies','720',false,options),{
+    url,engine:'n-m3u8dl-re',content_type:'video',folder:'Movies',overrides:{quality:'720p',container:'mkv'},
+  });
+  assert.throws(()=>filesJobRequest(url,null,'best',true,options));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,container:'webm'}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,subtitles:true}));
+});
+
+test('torrent name, path tie-breaks and size ties use Nextcloud regional collation without changing identities',()=>{
+  const prior=globalThis.OC;
+  const files=torrentRows({files:[
+    {index:1,path:'Z/z.mp3',name:'z.mp3',size_bytes:20},
+    {index:2,path:'Ä/ä.mp3',name:'ä.mp3',size_bytes:20},
+    {index:3,path:'A/a.mp3',name:'a.mp3',size_bytes:20},
+    {index:4,path:'Z/same.txt',name:'same.txt',size_bytes:10},
+    {index:5,path:'Ä/same.txt',name:'same.txt',size_bytes:10},
+  ]});
+  const before=JSON.stringify(files);
+  try{
+    for(const [locale,letters,ties] of [
+      ['de_DE',[3,2,1],[5,4]],['sv_SE',[3,1,2],[4,5]],
+      ['not_a_locale_!',[3,2,1],[5,4]],['zz_ZZ',[3,2,1],[5,4]],
+    ]){
+      globalThis.OC={getLocale:()=>locale};
+      assert.deepEqual(torrentMatches(files,'mp3').map(f=>f.index),letters);
+      assert.deepEqual(torrentMatches(files,'mp3','name',{},'desc').map(f=>f.index),[...letters].reverse());
+      assert.deepEqual(torrentMatches(files,'same').map(f=>f.index),ties);
+      assert.deepEqual(torrentMatches(files,'','size').map(f=>f.index),[...ties,...letters]);
+      assert.deepEqual(torrentMatches(files,'','size',{},'desc').map(f=>f.index),[...ties,...letters].reverse());
+    }
+    assert.equal(JSON.stringify(files),before);
+    assert.equal(torrentSelectedBytes(files,new Set([2,4])),30);
+  }finally{if(prior===undefined)delete globalThis.OC;else globalThis.OC=prior;}
+});

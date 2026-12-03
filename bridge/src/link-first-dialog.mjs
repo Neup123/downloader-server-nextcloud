@@ -1,5 +1,5 @@
 import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
-import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, t} from './download-labels.mjs';
+import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalLocale, regionalCollator, t} from './download-labels.mjs';
 
 const PAGE = 24;
 const MAX = 100;
@@ -16,6 +16,21 @@ export function looksLikeDirectFile(url) {
     const parsed = new URL(url);
     return ['http:', 'https:'].includes(parsed.protocol) && DIRECT.test(parsed.pathname);
   } catch { return false; }
+}
+// A file-shaped link is a routing hint, not proof that the remote manifest
+// exists or contains playable tracks. Only Core's signed inventory can offer it.
+export function isRawManifestLink(url) {
+  try {
+    const p=new URL(url);
+    return ['http:','https:'].includes(p.protocol)&&!p.username&&!p.password&&/\.(m3u8|mpd)$/i.test(p.pathname);
+  } catch {return false;}
+}
+export function rawManifestAvailable(inventory) {
+  return Array.isArray(inventory)&&inventory.some(row=>row?.name==='n-m3u8dl-re'
+    &&row.installed===true&&row.enabled===true&&row.available===true);
+}
+function manifestPreview(preview) {
+  return preview?.kind==='video'&&preview.manifest_engine==='n-m3u8dl-re';
 }
 export function recordingPreview(preview) {
   return preview?.kind==='video' && preview.recording_engine==='streamlink'
@@ -168,14 +183,7 @@ export function localizedPreviewDate(value) {
     return '';
   }
   if (!Number.isFinite(date.getTime())) return '';
-  const host=globalThis.OC?.getLocale?.();
-  const locale=typeof host==='string'?host.replaceAll('_','-'):'en-US';
-  try {
-    const supported=Intl.DateTimeFormat.supportedLocalesOf(locale);
-    return new Intl.DateTimeFormat(supported.length?locale:'en-US',{dateStyle:'medium',timeZone:'UTC'}).format(date);
-  } catch {
-    return new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'UTC'}).format(date);
-  }
+  return new Intl.DateTimeFormat(regionalLocale(Intl.DateTimeFormat),{dateStyle:'medium',timeZone:'UTC'}).format(date);
 }
 
 export function previewMeta(row) {
@@ -219,14 +227,15 @@ export function torrentMatches(files, query='', order='name', criteria={}, direc
   const minBytes=Number.isFinite(criteria.minBytes) ? criteria.minBytes : 0;
   const maxBytes=Number.isFinite(criteria.maxBytes) ? criteria.maxBytes : Infinity;
   const sign=direction==='desc' ? -1 : 1;
+  const compare=regionalCollator().compare;
   return files.filter(item=>item.name.toLowerCase().includes(q)
     && (!(extensions instanceof Set) || extensions.has(torrentExtension(item)))
     && item.size_bytes>=minBytes && item.size_bytes<=maxBytes
     && (!pathTerm || item.path.split('/').slice(0,-1)
       .some(segment=>segment.toLowerCase().includes(pathTerm))))
     .sort((a,b)=>sign*(order==='size'
-      ? a.size_bytes-b.size_bytes || a.name.localeCompare(b.name) || a.path.localeCompare(b.path)
-      : a.name.localeCompare(b.name) || a.path.localeCompare(b.path)));
+      ? a.size_bytes-b.size_bytes || compare(a.name,b.name) || compare(a.path,b.path)
+      : compare(a.name,b.name) || compare(a.path,b.path)));
 }
 /** Selected bytes are computed against the full folder manifest, not the visible filter result. */
 export function torrentSelectedBytes(files, selected) {
@@ -582,8 +591,9 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     const picker=e('div','','dl-picker dl-torrent-picker');
     let view='tree', order='name', direction='asc';
     // The choices are computed afresh for each manifest, including extensionless files.
+    const compare=regionalCollator().compare;
     const availableExtensions=[...new Set(manifestFiles.map(torrentExtension))]
-      .sort((a,b)=>a.localeCompare(b));
+      .sort(compare);
     const extensions=new Set(availableExtensions);
     let minBytes=0, maxBytes=Infinity;
 
@@ -823,7 +833,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
           const delta=bytes(childA)-bytes(childB);
           if(delta)return direction==='desc'?-delta:delta;
         }
-        return (direction==='desc'?-1:1)*a.localeCompare(b);
+        return (direction==='desc'?-1:1)*compare(a,b);
       });
       for(const [name,child] of folders){
         const allRows=descendants(fullNode.folders.get(name));
@@ -943,7 +953,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       video:t('downloader_bridge', 'Video'),audio:t('downloader_bridge', 'Audio / music'),playlist:t('downloader_bridge', 'Playlist'),
       channel:t('downloader_bridge', 'Channel / series'),gallery:t('downloader_bridge', 'Image gallery / album'),manga:t('downloader_bridge', 'Manga / comics'),
     }[kind]||t('downloader_bridge', 'Media');
-    const title=e('h3',headingText+(preview?.title?' · '+preview.title:''));
+    const title=e('h3',(manifestPreview(preview)?t('downloader_bridge', 'Stream manifest'):headingText)+(preview?.title?' · '+preview.title:''));
     details.append(title);
     if(kind==='video' && (preview?.live_status==='is_live'||preview?.is_live===true))
       title.append(e('span',t('downloader_bridge', 'Live'),'dl-live-badge'));
@@ -952,6 +962,15 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       advanced=e('details','','dl-options');
       advanced.append(e('summary',t('downloader_bridge', 'Advanced')));
       details.append(advanced);
+    }else if(kind==='video' && manifestPreview(preview)){
+      const media=mediaControls(prefs,false,false,true);
+      // The pinned native engine muxes without transcoding. Do not promise
+      // WebM, audio-only conversion, or subtitles in this public-only slice.
+      container=pick([['original',t('downloader_bridge', 'Automatic format (no conversion)')],
+        ['mp4','MP4'],['mkv','MKV'],['ts','MPEG-TS']], 'original');
+      container.setAttribute('aria-label',t('downloader_bridge', 'Format'));
+      media.append(labeled(t('downloader_bridge', 'Format'),container));
+      details.append(media,e('p',t('downloader_bridge', 'The stream is checked when the download starts.'),'dl-muted'));
     }else if(kind==='video' && recordingPreview(preview)){
       // Live recording supports only its original stream and exact quality.
       // Do not display subtitle, audio conversion or container promises.
@@ -1000,6 +1019,20 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(token===generation&&!closed)spinner.hidden=true;
       return;
     }
+    if(isRawManifestLink(value)){
+      try {
+        const inventory=await api('/engines');
+        if(token!==generation||closed)return;
+        if(rawManifestAvailable(inventory)){
+          spinner.hidden=true;
+          await render('video',{kind:'video',manifest_engine:'n-m3u8dl-re'});
+          return;
+        }
+      } catch {
+        if(token!==generation||closed)return;
+        // An older or temporarily unavailable Core keeps the prior preview path.
+      }
+    }
     let original=null, detected='unsupported', failure='could_not_check';
     try{
       original=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0});
@@ -1044,6 +1077,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       body=filesJobRequest(target,folder,quality?.value||'best',audio,{
         kind,container:container?.value||'original',
         ...(kind==='video'&&recordingPreview(preview)?{recordingEngine:'streamlink'}:{}),
+        ...(kind==='video'&&manifestPreview(preview)?{manifestEngine:'n-m3u8dl-re'}:{}),
         subtitles:Boolean(subtitles?.checked),subtitleLanguage:subtitleLanguage?.value||
           (navigator.language||'en').split('-')[0].toLowerCase(),
         selectedIndices:[...selected],cbz:cbz?.checked,
