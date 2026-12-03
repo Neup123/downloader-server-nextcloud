@@ -590,8 +590,10 @@ async def attach_owner_cookie(context: UserContext, payload: dict) -> None:
         # running server explicitly advertises its scoped transport contract.
         try:
             options = await core_json("GET", "engines/n-m3u8dl-re/options")
-        except HTTPException:
-            return
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return
+            raise
         capabilities = options.get("capabilities") if isinstance(options, dict) else None
         if not isinstance(capabilities, list) or "origin-scoped-cookies-v1" not in capabilities:
             return

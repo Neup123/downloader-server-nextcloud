@@ -370,7 +370,9 @@ class RawManifestGatewayTests(TestCase):
                     self.assertEqual(core.await_count, 1)
                     self.assertNotIn("cookies_file", payload["overrides"])
             with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=HTTPException(status_code=503))):
-                await attach_owner_cookie(ctx,payload)
+                with self.assertRaises(HTTPException) as error:
+                    await attach_owner_cookie(ctx,payload)
+                self.assertEqual(error.exception.status_code, 503)
                 self.assertNotIn("cookies_file", payload["overrides"])
             from nextcloud_exapp.user import scoped_cookie_filename
             own = scoped_cookie_filename("alice", "example.org.txt")
