@@ -480,7 +480,7 @@ def check_preview_duration_localization(page) -> None:
             dialog = page.locator("dialog.dl-link-dialog")
             before = len(requests)
             dialog.get_by_role("textbox", name="Source link").fill(
-                "https://example.org/channel/duration-fixture")
+                "https://example.org/playlist/duration-fixture")
             rows = dialog.locator(".dl-playlist-item")
             expect(rows).to_have_count(len(entries), timeout=20_000)
             assert len(requests) > before
