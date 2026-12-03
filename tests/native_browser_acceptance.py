@@ -474,6 +474,101 @@ def check_preview_date_locale(page) -> None:
         page.unroute("**/user/api/media-preview", preview)
 
 
+def check_preview_limit_localization(page) -> None:
+    """Installed channel grid: localized option labels and unchanged limit values."""
+    import subprocess
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice", "core", "locale"]
+
+    def occ(*args):
+        return subprocess.run(command + list(args), capture_output=True, text=True,
+                              check=True, timeout=35).stdout.strip()
+
+    prior = occ("--default-value=__missing__")
+    entries = [{"index": n, "title": f"Preview item {n:02d}", "size_bytes": 1024}
+               for n in range(1, 31)]
+    pattern = "**/user/api/media-preview"
+    offsets = []
+
+    def fixture(route):
+        assert route.request.method == "POST"
+        body = route.request.post_data_json
+        offset, limit = body["offset"], body["max_entries"]
+        assert offset in (0, 24) and limit == 24
+        offsets.append(offset)
+        page_entries = entries[offset:offset + limit]
+        more = offset + len(page_entries) < len(entries)
+        route.fulfill(json={"kind": "playlist", "entries": page_entries,
+                            "offset": offset, "has_more": more,
+                            "next_offset": offset + len(page_entries) if more else None})
+
+    page.route(pattern, fixture)
+    try:
+        for locale, labels in (("en_US", ["25", "50", "100"]),
+                               ("ar_EG", ["٢٥", "٥٠", "١٠٠"])):
+            occ(locale)
+            assert occ() == locale
+            response = page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=en",
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
+            trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+            expect(trigger).to_be_visible(timeout=25_000)
+            trigger.click()
+            page.locator("#downloader-header-popover .dl-popover-add").click()
+            dialog = page.locator("dialog.dl-link-dialog")
+            before = len(offsets)
+            dialog.get_by_role("textbox", name="Source link").fill(
+                "https://example.org/channel/visibility-fixture")
+            grid = dialog.locator(".dl-gallery-grid")
+            expect(grid).to_be_visible(timeout=20_000)
+            advanced = dialog.locator("details.dl-options")
+            advanced.locator("summary").click()
+            # The native select is nested in a label alongside its option text.
+            # Scope to the single existing filter fieldset select, then assert its label.
+            limit = advanced.locator("fieldset.dl-advanced-filters select")
+            expect(limit).to_have_count(1)
+            expect(limit).to_be_visible()
+            expect(limit.locator("xpath=..")).to_contain_text("Maximum visible items")
+            expect(limit.locator("option")).to_have_text(["All available", *labels])
+            assert limit.locator("option").evaluate_all("(nodes) => nodes.map(n => n.value)") == [
+                "all", "25", "50", "100"]
+            # Drive the existing infinite-scroll sentinel, respecting the Core page size.
+            sentinel = grid.locator(".dl-load-sentinel")
+            if sentinel.count():
+                sentinel.scroll_into_view_if_needed()
+            rows = grid.locator(".dl-grid-item")
+            expect(rows).to_have_count(30, timeout=20_000)
+            assert offsets[before:] == [0, 24]
+            rows.nth(29).locator("input[type=checkbox]").check()
+            limit.select_option("25")
+            expect(rows).to_have_count(25)
+            expect(limit).to_have_value("25")
+            capture(page, f"preview-limit-{locale}.png")
+            limit.select_option("50")
+            expect(rows).to_have_count(30)
+            expect(rows.nth(29).locator("input[type=checkbox]")).to_be_checked()
+            limit.select_option("100")
+            expect(rows).to_have_count(30)
+            limit.select_option("all")
+            expect(rows).to_have_count(30)
+            expect(rows.nth(29).locator("input[type=checkbox]")).to_be_checked()
+            page.keyboard.press("Escape")
+            print("Real preview visibility limit localization:", locale, labels,
+                  "stable option values, pagination, selection preservation PASS", flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute(pattern, fixture)
+        if prior == "__missing__":
+            occ("--delete")
+        else:
+            occ(prior)
+        assert occ("--default-value=__missing__") == prior
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    print("Real Chromium: preview visibility limit labels and locale restoration PASS", flush=True)
+
+
 def check_gallery_identity_selector(page) -> None:
     """Real native selection UI; deterministic preview and submission fixture."""
     import json
@@ -1533,6 +1628,8 @@ def main() -> None:
             trace.phase = 'raw-manifest'
             check_raw_manifest_controls(page)
             check_preview_date_locale(page)
+            trace.phase = "preview-limit-localization"
+            check_preview_limit_localization(page)
             trace.phase = "gallery"
             check_gallery_identity_selector(page)
             trace.phase = "torrent"
