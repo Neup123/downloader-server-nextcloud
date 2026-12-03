@@ -635,3 +635,30 @@ test('direct manifest detection requires the live Core capability and exact payl
   assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,container:'webm'}));
   assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,subtitles:true}));
 });
+
+test('torrent name, path tie-breaks and size ties use Nextcloud regional collation without changing identities',()=>{
+  const prior=globalThis.OC;
+  const files=torrentRows({files:[
+    {index:1,path:'Z/z.mp3',name:'z.mp3',size_bytes:20},
+    {index:2,path:'Ä/ä.mp3',name:'ä.mp3',size_bytes:20},
+    {index:3,path:'A/a.mp3',name:'a.mp3',size_bytes:20},
+    {index:4,path:'Z/same.txt',name:'same.txt',size_bytes:10},
+    {index:5,path:'Ä/same.txt',name:'same.txt',size_bytes:10},
+  ]});
+  const before=JSON.stringify(files);
+  try{
+    for(const [locale,letters,ties] of [
+      ['de_DE',[3,2,1],[5,4]],['sv_SE',[3,1,2],[4,5]],
+      ['not_a_locale_!',[3,2,1],[5,4]],['zz_ZZ',[3,2,1],[5,4]],
+    ]){
+      globalThis.OC={getLocale:()=>locale};
+      assert.deepEqual(torrentMatches(files,'mp3').map(f=>f.index),letters);
+      assert.deepEqual(torrentMatches(files,'mp3','name',{},'desc').map(f=>f.index),[...letters].reverse());
+      assert.deepEqual(torrentMatches(files,'same').map(f=>f.index),ties);
+      assert.deepEqual(torrentMatches(files,'','size').map(f=>f.index),[...ties,...letters]);
+      assert.deepEqual(torrentMatches(files,'','size',{},'desc').map(f=>f.index),[...ties,...letters].reverse());
+    }
+    assert.equal(JSON.stringify(files),before);
+    assert.equal(torrentSelectedBytes(files,new Set([2,4])),30);
+  }finally{if(prior===undefined)delete globalThis.OC;else globalThis.OC=prior;}
+});
