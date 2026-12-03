@@ -364,6 +364,14 @@ class RawManifestGatewayTests(TestCase):
                 await attach_owner_cookie(ctx,payload)
                 core.assert_awaited_once_with("GET", "engines/n-m3u8dl-re/options")
             self.assertNotIn("cookies_file", payload["overrides"])
+            for response in (None, {"capabilities": None}, {"capabilities": "origin-scoped-cookies-v1"}):
+                with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value=response)) as core:
+                    await attach_owner_cookie(ctx,payload)
+                    self.assertEqual(core.await_count, 1)
+                    self.assertNotIn("cookies_file", payload["overrides"])
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=HTTPException(status_code=503))):
+                await attach_owner_cookie(ctx,payload)
+                self.assertNotIn("cookies_file", payload["overrides"])
             from nextcloud_exapp.user import scoped_cookie_filename
             own = scoped_cookie_filename("alice", "example.org.txt")
             other = scoped_cookie_filename("bob", "example.org.txt")
