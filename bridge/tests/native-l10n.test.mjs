@@ -269,3 +269,14 @@ test('Native settings HTTP failure fallback uses the shared catalog and preserve
     assert.notEqual(catalog.translations[key],key);
   }
 });
+
+
+test('Library bulk action results use shared regional formatting and survive list reloads',()=>{
+  const load=library.slice(library.indexOf('async function load(reset=false)'),library.indexOf('const selectedJob='));
+  assert.ok(load.includes("loadFeedback.textContent=t('downloader_bridge', 'Loading downloads…')"));
+  assert.ok(load.includes("loadFeedback.textContent=''"));
+  assert.doesNotMatch(load,/\bfeedback\.textContent/);
+  assert.match(library,/count:localizedNumber\(result\.hidden\)/);
+  assert.match(library,/count:localizedNumber\(result\.retried\)/);
+  assert.ok(library.includes("message.setAttribute('role','status')"));
+});
