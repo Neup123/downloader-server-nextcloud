@@ -360,9 +360,19 @@ class RawManifestGatewayTests(TestCase):
             self.assertEqual(payload["owner_id"],"alice")
             self.assertEqual(payload["engine"],"n-m3u8dl-re")
             self.assertEqual(payload["overrides"],req["overrides"])
-            with patch("nextcloud_exapp.main.core_json",new=AsyncMock()) as core:
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value={"fields": []})) as core:
                 await attach_owner_cookie(ctx,payload)
-                core.assert_not_awaited()
+                core.assert_awaited_once_with("GET", "engines/n-m3u8dl-re/options")
+            self.assertNotIn("cookies_file", payload["overrides"])
+            from nextcloud_exapp.user import scoped_cookie_filename
+            own = scoped_cookie_filename("alice", "example.org.txt")
+            other = scoped_cookie_filename("bob", "example.org.txt")
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=[
+                {"capabilities": ["origin-scoped-cookies-v1"]},
+                [{"filename": other}, {"filename": own}],
+            ])):
+                await attach_owner_cookie(ctx,payload)
+            self.assertEqual(payload["overrides"]["cookies_file"], own)
             for extra in (
                 {"quality":"--force","container":"mp4"},
                 {"quality":"best","container":"webm"},
