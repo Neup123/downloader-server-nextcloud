@@ -8,7 +8,7 @@ import { emit } from '@nextcloud/event-bus';
 import { suggestTalkSource } from './talk-links.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import { ownDeliveredFilePaths } from './files-live.mjs';
-import { downloadTitle, localizedNumber, localizedPercent, localizedDateTime, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, t } from './download-labels.mjs';
+import { downloadTitle, localizedNumber, localizedPercent, localizedDateTime, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
@@ -16,6 +16,7 @@ type Job = {
   id: string; url: string; status: string; owner_id?: string; engine?: string;
   progress?: {percent?: number; speed_bytes_per_second?: number}; error?: string | null;
   pause_capability?: {can_pause?:boolean;can_resume?:boolean;reason?:string|null};
+  can_stop?:boolean;stop_requested?:boolean;
   finished_at?:string;completed_at?:string;updated_at?:string;created_at?:string;
   output_files?: {filename: string; path?: string; verified?: boolean; skipped?: boolean; file_id?: string | number}[];
 };
@@ -450,7 +451,7 @@ function headerProgress(ownerId: string) {
     subtitle.dir='auto';
     subtitle.title=downloadStatusDetail(job);
     info.append(name,subtitle);
-    const pct=node('span',isTerminalJobState(job.status)?'':localizedPercent(safePercent),'dl-job-pct');
+    const pct=node('span',isTerminalJobState(job.status)||job.engine==='streamlink'?'':localizedPercent(safePercent),'dl-job-pct');
     if(isTerminalJobState(job.status)){
       pct.textContent=job.status==='completed'?'✓':'—';
     }
@@ -466,6 +467,15 @@ function headerProgress(ownerId: string) {
           .then(()=>{window.dispatchEvent(new Event('downloader:job-queued'));})
           .catch(error=>{notify(error instanceof Error?error.message:t('downloader_bridge', 'Download action failed'));})
           .finally(()=>{action.disabled=false;});
+      });
+    }else if(job.engine==='streamlink'){
+      action.textContent='■';action.title=recordingStopLabel();action.setAttribute('aria-label',action.title);
+      action.disabled=!recordingCanStop(job);
+      if(!action.disabled)action.addEventListener('click',()=>{
+        action.disabled=true;
+        void api('/jobs/'+encodeURIComponent(job.id)+'/stop','POST')
+          .then(()=>{window.dispatchEvent(new Event('downloader:jobs-updated'));void refresh();})
+          .catch(error=>{notify(error instanceof Error?error.message:t('downloader_bridge', 'Download action failed'));action.disabled=false;});
       });
     }else{
       const resume=job.status==='paused';
