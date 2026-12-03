@@ -430,6 +430,86 @@ def check_preview_date_locale(page) -> None:
         page.unroute("**/user/api/media-preview", preview)
 
 
+def check_preview_duration_localization(page) -> None:
+    """Installed preview UI, regional digits and unchanged provider entry order.
+
+    Synthetic metadata only: no external provider or download request.
+    """
+    import subprocess
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice", "core", "locale"]
+
+    def occ(*args):
+        return subprocess.run(command + list(args), capture_output=True, text=True,
+                              check=True, timeout=35).stdout.strip()
+
+    prior = occ("--default-value=__missing__")
+    entries = [
+        {"index": 7, "title": "Round up", "duration": 59.6},
+        {"index": 2, "title": "Pad seconds", "duration": 65},
+        {"index": 9, "title": "Zero duration", "duration": 0},
+        {"index": 1, "title": "Unknown duration", "duration": None},
+        {"index": 4, "title": "Invalid duration", "duration": -1},
+    ]
+    pattern = "**/user/api/media-preview"
+    requests = []
+
+    def fixture(route):
+        assert route.request.method == "POST"
+        requests.append(True)
+        route.fulfill(json={"kind": "playlist", "entries": entries})
+
+    page.route(pattern, fixture)
+    try:
+        cases = (
+            ("en_US", ["1:00", "1:05", "0:00"]),
+            ("de_DE", ["1:00", "1:05", "0:00"]),
+            ("ar_EG", ["١:٠٠", "١:٠٥", "٠:٠٠"]),
+        )
+        for locale, durations in cases:
+            occ(locale)
+            assert occ() == locale
+            response = page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=en",
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
+            trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+            expect(trigger).to_be_visible(timeout=25_000)
+            trigger.click()
+            page.locator("#downloader-header-popover .dl-popover-add").click()
+            dialog = page.locator("dialog.dl-link-dialog")
+            before = len(requests)
+            dialog.get_by_role("textbox", name="Source link").fill(
+                "https://example.org/channel/duration-fixture")
+            rows = dialog.locator(".dl-playlist-item")
+            expect(rows).to_have_count(len(entries), timeout=20_000)
+            assert len(requests) > before
+            for index, entry in enumerate(entries):
+                caption = rows.nth(index).locator(".dl-entry-caption")
+                expect(caption).to_contain_text(entry["title"])
+                metadata = caption.locator("small")
+                if index < len(durations):
+                    expect(metadata).to_have_count(1)
+                    expect(metadata).to_have_text(durations[index])
+                else:
+                    expect(metadata).to_have_count(0)
+            capture(page, f"preview-duration-{locale}.png")
+            page.keyboard.press("Escape")
+            print("Real preview duration localization:", locale, durations,
+                  "missing/invalid omitted; source order preserved PASS", flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute(pattern, fixture)
+        if prior == "__missing__":
+            occ("--delete")
+        else:
+            occ(prior)
+        assert occ("--default-value=__missing__") == prior
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    print("Real Chromium: preview duration regional digits, rounding, missing metadata and locale restoration PASS", flush=True)
+
+
 def check_gallery_identity_selector(page) -> None:
     """Real native selection UI; deterministic preview and submission fixture."""
     import json
@@ -1412,6 +1492,8 @@ def main() -> None:
             trace.phase = 'live-recording'
             check_live_recording_controls(page)
             check_preview_date_locale(page)
+            trace.phase = "preview-duration-localization"
+            check_preview_duration_localization(page)
             trace.phase = "gallery"
             check_gallery_identity_selector(page)
             trace.phase = "torrent"

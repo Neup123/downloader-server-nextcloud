@@ -614,3 +614,28 @@ test('only a positive recording offer changes the video submission contract', as
   assert.equal(recordingCanStop({...job,stop_requested:true}),false);
   assert.equal(recordingCanStop({...job,engine:'yt-dlp'}),false);
 });
+
+
+test('preview durations honor regional digits, rounding and missing metadata without reordering entries',()=>{
+  const rows=previewRows({entries:[
+    {index:7,title:'Round up',duration:59.6},
+    {index:2,title:'Pad seconds',duration:65},
+    {index:9,title:'Zero',duration:0},
+    {index:1,title:'Unknown',duration:null},
+    {index:4,title:'Invalid',duration:-1},
+    {index:6,title:'Invalid string',duration:'65'},
+  ]});
+  const prior=globalThis.OC;
+  try{
+    for(const [locale,expected] of [
+      ['en_US',['1:00','1:05','0:00','','','']],
+      ['de_DE',['1:00','1:05','0:00','','','']],
+      ['ar_EG',['١:٠٠','١:٠٥','٠:٠٠','','','']],
+      ['invalid_locale_!',['1:00','1:05','0:00','','','']],
+    ]){
+      globalThis.OC={getLocale:()=>locale};
+      assert.deepEqual(rows.map(previewMeta),expected);
+      assert.deepEqual(rows.map(row=>row.index),[7,2,9,1,4,6]);
+    }
+  }finally{if(prior===undefined)delete globalThis.OC;else globalThis.OC=prior;}
+});
