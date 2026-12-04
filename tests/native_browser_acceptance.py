@@ -892,7 +892,7 @@ def fixture_core_transition(action: str) -> None:
     )
 
 
-def verify_disposable_dav_fixture() -> None:
+def verify_disposable_dav_fixture() -> str:
     """Create, upload, and re-read bytes at the route selected by the UI."""
     import base64
     import hashlib
@@ -921,10 +921,21 @@ def verify_disposable_dav_fixture() -> None:
     assert len(actual) == 13264
     assert hashlib.sha256(actual).digest() == hashlib.sha256(data).digest()
     assert actual == data
+    # Obtain the real Nextcloud ID, not a guessed mock ID or filename selector.
+    from xml.etree import ElementTree
+    with urlopen(Request(
+        directory + "dummy.pdf", method="PROPFIND",
+        data=b'<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>',
+        headers={"Authorization": authorization, "Depth": "0", "Content-Type": "application/xml"},
+    ), timeout=25) as response:
+        assert response.status == 207
+        file_id = ElementTree.fromstring(response.read()).findtext(".//{http://owncloud.org/ns}fileid")
+    assert file_id and file_id.isdecimal() and len(file_id) <= 32
+    return file_id
 
 
 
-def check_real_native_job_journey(page) -> None:
+def check_real_native_job_journey(page) -> str:
     """One real UI POST -> signed ExApp -> mock Core state -> native progress.
 
     The fixture does not actually download remote media or perform a HEAD.
@@ -986,14 +997,95 @@ def check_real_native_job_journey(page) -> None:
 
         # Core cannot claim verification until the actual owner-scoped DAV
         # bytes are read back from the disposable Nextcloud server.
-        verify_disposable_dav_fixture()
+        file_id = verify_disposable_dav_fixture()
         fixture_core_transition("complete-after-dav-readback")
         expect(header).to_contain_text("Delivered", timeout=25_000)
         capture(page, "16-native-real-job-completed.png")
         print("Real Chromium: signed UI submit -> queued -> delivering -> verified DAV completion PASS", flush=True)
+        return file_id
     finally:
         if page.locator("dialog.dl-link-dialog").count():
             page.keyboard.press("Escape")
+
+
+def check_provenance_date_localization(page, file_id: str) -> None:
+    """Real Files details/sidebar UI; synthetic read-only provenance response."""
+    import subprocess
+    from urllib.parse import parse_qs, urlencode, urlsplit
+
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice", "core", "locale"]
+
+    def occ(*args):
+        return subprocess.run(command + list(args), capture_output=True, text=True,
+                              check=True, timeout=35).stdout.strip()
+
+    prior = occ("--default-value=__missing__")
+    pattern = "**/user/api/provenance?*"
+    instant = "2024-10-27T13:05:00.000Z"
+    record = {"file_id": file_id, "owner_id": "alice", "job_id": "ci-first-use-user-job",
+              "source_url": "https://example.test/dummy.pdf", "engine": "generic",
+              "filename": "dummy.pdf", "created_at": instant}
+    seen = []
+
+    def fixture(route):
+        assert route.request.method == "GET"
+        assert parse_qs(urlsplit(route.request.url).query) == {"file_id": [file_id]}
+        seen.append(record["created_at"])
+        route.fulfill(json=record)
+
+    page.route(pattern, fixture)
+    try:
+        cases = (("en_US", instant), ("de_DE", instant),
+                 ("de_DE", "2024-10-27T13:06:00.000Z"), ("de_DE", None))
+        rendered = []
+        for index, (locale, timestamp) in enumerate(cases):
+            occ(locale)
+            assert occ() == locale
+            record["created_at"] = timestamp
+            before = len(seen)
+            query = urlencode({"dir": "/Downloads/Direct files/ci-first-use-user-job",
+                               "forceLanguage": "en"})
+            response = page.goto(BASE + "/index.php/apps/files/?" + query,
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
+            # Nextcloud 35.0.2 FileEntry.vue / FileEntryActions.vue expose
+            # these stable row and action IDs. Use the actual Details action:
+            # direct opendetails navigation did not mount the sidebar in CI.
+            row = page.locator(f'[data-cy-files-list-row-fileid="{file_id}"]')
+            expect(row).to_be_visible(timeout=25_000)
+            expect(row).to_have_attribute("data-cy-files-list-row-name", "dummy.pdf")
+            row.locator("button.action-item__menutoggle").click()
+            action = page.locator('[data-cy-files-list-row-action="details"]')
+            expect(action).to_be_visible()
+            action.click()
+            sidebar = page.locator("#app-sidebar-vue")
+            expect(sidebar).to_be_visible(timeout=25_000)
+            tab = sidebar.locator("#tab-button-downloader_bridge-provenance")
+            expect(tab).to_be_visible(timeout=25_000)
+            expect(tab).to_have_accessible_name("Downloads")
+            tab.click()
+            panel = sidebar.locator("downloader_bridge-provenance-tab")
+            expect(panel.get_by_role("heading", name="Original download source")).to_be_visible(timeout=25_000)
+            expect(panel.locator("dd").first).to_have_text("dummy.pdf")
+            date = panel.locator("dt").filter(has_text="Downloaded on").locator("xpath=following-sibling::dd[1]")
+            expected = "Date unavailable" if timestamp is None else page.evaluate(
+                "([value, region]) => new Date(value).toLocaleString(region)", [timestamp, locale.replace("_", "-")])
+            expect(date).to_have_text(expected)
+            assert len(seen) > before and seen[-1] == timestamp
+            rendered.append(date.inner_text())
+            capture(page, f"provenance-date-{index}-{locale}.png")
+            print("Real Files provenance date:", locale, expected, "PASS", flush=True)
+        assert rendered[1] != rendered[2], "Same-day provenance time must remain visible"
+    finally:
+        page.unroute(pattern, fixture)
+        if prior == "__missing__":
+            occ("--delete")
+        else:
+            occ(prior)
+        assert occ("--default-value=__missing__") == prior
+    print("Real Chromium: native Files provenance sidebar date/time, invalid fallback and locale restoration PASS", flush=True)
 
 
 def configure_disposable_appearance(*, dark: bool, arabic: bool) -> None:
@@ -1734,7 +1826,9 @@ def main() -> None:
             trace.phase = "torrent-regional-collation"
             check_torrent_regional_order(page)
             trace.phase = "job-journey"
-            check_real_native_job_journey(page)
+            file_id = check_real_native_job_journey(page)
+            trace.phase = "provenance-date-localization"
+            check_provenance_date_localization(page, file_id)
             trace.phase = 'unified-search-localization'
             check_unified_search_localization(page)
             trace.phase = "synthetic-read-failure"
