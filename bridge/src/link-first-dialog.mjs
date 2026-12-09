@@ -1,5 +1,5 @@
 import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
-import {DOWNLOAD_QUEUED_MESSAGE, regionalCollator, t} from './download-labels.mjs';
+import {DOWNLOAD_QUEUED_MESSAGE, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
 const PAGE = 24;
 const MAX = 100;
@@ -149,21 +149,32 @@ export function appendPreviewPage(current, response, offset) {
     response.next_offset>offset && response.next_offset<=maxOffset ? response.next_offset : null;
   return {rows:[...current,...fresh],fresh,nextOffset};
 }
+/** Format preview dates using Nextcloud's regional locale, without changing source order. */
+export function localizedPreviewDate(value) {
+  let date;
+  if (typeof value === 'string' && /^\d{8}$/.test(value)) {
+    const year=Number(value.slice(0,4)), month=Number(value.slice(4,6)), day=Number(value.slice(6,8));
+    date=new Date(Date.UTC(year,month-1,day));
+    if (date.getUTCFullYear()!==year || date.getUTCMonth()!==month-1 || date.getUTCDate()!==day) return '';
+  } else if (typeof value === 'number' && Number.isFinite(value) && value>=0) {
+    date=new Date(value*1000);
+  } else {
+    return '';
+  }
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Intl.DateTimeFormat(regionalLocale(Intl.DateTimeFormat),{dateStyle:'medium',timeZone:'UTC'}).format(date);
+}
+
 export function previewMeta(row) {
   const meta=[];
-  if(row.upload_date){
-    const date=row.upload_date;
-    meta.push(date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6,8));
-  }else if(row.timestamp!==null){
-    const date=new Date(row.timestamp*1000);
-    if(Number.isFinite(date.getTime()))meta.push(date.toISOString().slice(0,10));
-  }
+  const date=localizedPreviewDate(row.upload_date) || localizedPreviewDate(row.timestamp);
+  if(date)meta.push(date);
   if(row.size_bytes!==null)meta.push(sizeLabel(row.size_bytes));
   else if(row.size_estimate_bytes!==null)meta.push('About '+sizeLabel(row.size_estimate_bytes));
   if(row.duration!==null){
     const seconds=Math.round(row.duration);
     const minutes=Math.floor(seconds/60);
-    meta.push(minutes+':'+String(seconds%60).padStart(2,'0'));
+    meta.push(localizedNumber(minutes,0,false)+':'+(seconds%60<10?localizedNumber(0,0,false):'')+localizedNumber(seconds%60,0,false));
   }
   return meta.join(' · ');
 }

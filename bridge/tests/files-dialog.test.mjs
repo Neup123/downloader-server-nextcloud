@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {SKIPPED_DETAIL} from '../src/download-labels.mjs';
 import {filesJobRequest, selectedMediaFormat, playlistIndices} from '../src/files-dialog-payload.mjs';
 import {classifyPreview, looksLikeDirectFile, chooseFiltered, previewRows, previewMeta,
-  appendPreviewPage, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
+  appendPreviewPage, localizedPreviewDate, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
   shouldDisableSubtitleLanguage} from '../src/link-first-dialog.mjs';
 
 const source=readFileSync(new URL('../src/bridge.ts',import.meta.url),'utf8');
@@ -178,6 +178,7 @@ test('Core thumbnail, duration, dates and Live metadata survive without invented
       timestamp:1730000000,upload_date:'20241027',is_live:true},
     {index:3,title:'HTTP image',thumbnail:'http://cdn.example/cover.png',timestamp:1700000000},
     {index:4,title:'Unsafe image',thumbnail:'javascript:alert(1)',duration:0},
+    {index:5,title:'Invalid upload date with timestamp fallback',upload_date:'20240230',timestamp:1730000000},
   ]});
   assert.equal(rows[0].thumbnail,null);
   assert.equal(rows[0].duration,null);
@@ -185,12 +186,27 @@ test('Core thumbnail, duration, dates and Live metadata survive without invented
   assert.equal(rows[0].is_live,null);
   assert.equal(previewMeta(rows[0]),'');
   assert.equal(rows[1].thumbnail,'https://cdn.example/real.jpg');
-  assert.equal(previewMeta(rows[1]),'2024-10-27 · 1:21');
+  const originalOC=globalThis.OC;
+  try {
+    globalThis.OC={getLocale:()=> 'en-US'};
+    assert.equal(localizedPreviewDate('20241027'),'Oct 27, 2024');
+    assert.equal(localizedPreviewDate(1730000000),'Oct 27, 2024');
+    assert.equal(previewMeta(rows[1]),'Oct 27, 2024 · 1:21');
+    globalThis.OC={getLocale:()=> 'de-DE'};
+    assert.equal(localizedPreviewDate('20241027'),'27.10.2024');
+    globalThis.OC={getLocale:()=> 'he-IL'};
+    assert.equal(localizedPreviewDate('20241027'),'27 באוק׳ 2024');
+    assert.equal(localizedPreviewDate('20240230'),'');
+    assert.equal(localizedPreviewDate('not-a-date'),'');
+  } finally {
+    if(originalOC===undefined)delete globalThis.OC;else globalThis.OC=originalOC;
+  }
   assert.equal(rows[1].is_live,true);
   assert.equal(rows[2].thumbnail,'http://cdn.example/cover.png');
-  assert.equal(previewMeta(rows[2]),'2023-11-14');
+  assert.equal(previewMeta(rows[2]),'Nov 14, 2023');
   assert.equal(rows[3].thumbnail,null);
-  assert.deepEqual(rows.map(r=>r.index),[1,2,3,4]);
+  assert.equal(previewMeta(rows[4]),'Oct 27, 2024');
+  assert.deepEqual(rows.map(r=>r.index),[1,2,3,4,5]);
   assert.match(dialog,/row\.is_live/);
   assert.match(dialog,/dl-entry-live-badge/);
   assert.match(dialog,/preview\?\.is_live===true/);
@@ -598,5 +614,29 @@ test('torrent name, path tie-breaks and size ties use Nextcloud regional collati
     }
     assert.equal(JSON.stringify(files),before);
     assert.equal(torrentSelectedBytes(files,new Set([2,4])),30);
+  }finally{if(prior===undefined)delete globalThis.OC;else globalThis.OC=prior;}
+});
+
+test('preview durations honor regional digits, rounding and missing metadata without reordering entries',()=>{
+  const rows=previewRows({entries:[
+    {index:7,title:'Round up',duration:59.6},
+    {index:2,title:'Pad seconds',duration:65},
+    {index:9,title:'Zero',duration:0},
+    {index:1,title:'Unknown',duration:null},
+    {index:4,title:'Invalid',duration:-1},
+    {index:6,title:'Invalid string',duration:'65'},
+  ]});
+  const prior=globalThis.OC;
+  try{
+    for(const [locale,expected] of [
+      ['en_US',['1:00','1:05','0:00','','','']],
+      ['de_DE',['1:00','1:05','0:00','','','']],
+      ['ar_EG',['١:٠٠','١:٠٥','٠:٠٠','','','']],
+      ['invalid_locale_!',['1:00','1:05','0:00','','','']],
+    ]){
+      globalThis.OC={getLocale:()=>locale};
+      assert.deepEqual(rows.map(previewMeta),expected);
+      assert.deepEqual(rows.map(row=>row.index),[7,2,9,1,4,6]);
+    }
   }finally{if(prior===undefined)delete globalThis.OC;else globalThis.OC=prior;}
 });

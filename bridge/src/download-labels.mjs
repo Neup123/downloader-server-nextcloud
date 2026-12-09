@@ -50,6 +50,14 @@ export function regionalCollator() {
   return new Intl.Collator(regionalLocale(Intl.Collator));
 }
 
+function numberFormatter(options) {
+  return new Intl.NumberFormat(regionalLocale(Intl.NumberFormat), options);
+}
+
+export function localizedNumber(value, digits = 0, group = true) {
+  return numberFormatter({minimumFractionDigits:digits, maximumFractionDigits:digits, useGrouping:group}).format(value);
+}
+
 /** Core JobCard-compatible byte display. */
 export function downloadAmount(input) {
   const n = Number(input);
