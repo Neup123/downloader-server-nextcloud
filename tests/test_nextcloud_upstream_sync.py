@@ -17,6 +17,13 @@ class UpstreamSyncWorkflowTests(unittest.TestCase):
         self.assertIn("EXPECTED_CORE_SHA: ${{ inputs.expected_core_sha }}", content)
         self.assertIn('if [[ "$core_sha" != "$EXPECTED_CORE_SHA" ]]', content)
 
+    def test_merge_resolver_changes_retry_sync_only_on_main_push(self):
+        content = WORKFLOW.read_text(encoding="utf-8")
+        push = content.split("\n  push:\n", 1)[1].split("\n  pull_request:\n", 1)[0]
+        self.assertIn("branches: [main]", push)
+        self.assertIn('- ".github/workflows/bootstrap-upstream.yml"', push)
+        self.assertIn('- "scripts/resolve_upstream_conflicts.py"', push)
+
     def test_core_tests_use_exact_upstream_worktree_and_downstream_own_workflows(self):
         content = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("git worktree add --detach /tmp/downloader-core-acceptance upstream/main", content)
