@@ -17,6 +17,8 @@ import subprocess
 # Revisit removing that legacy page after native admin browser acceptance.
 DOWNSTREAM = frozenset({
     "README.md",
+    # Core and Nextcloud use this path for different repository rules.
+    "docs/protected-main-rollout.md",
     "web/src/App.tsx",
     "scripts/cleanup_merged_branches.py",
     "tests/test_cleanup_equivalent_branches.py",
