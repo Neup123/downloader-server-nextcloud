@@ -33,7 +33,7 @@ class ResolverPolicyTests(unittest.TestCase):
             ".github/workflows/release-v0.3.1.yml",
             ".github/workflows/pinned-engine-updates.yml",
             "web/package.json", "web/package-lock.json", "web/vite.config.ts",
-            "README.md", "web/src/App.tsx",
+            "README.md", "web/src/App.tsx", "docs/protected-main-rollout.md",
         ]), {
             ".github/workflows/release-v0.3.1.yml": "theirs",
             ".github/workflows/pinned-engine-updates.yml": "theirs",
@@ -41,6 +41,7 @@ class ResolverPolicyTests(unittest.TestCase):
             "web/package-lock.json": "theirs",
             "web/vite.config.ts": "ours",
             "README.md": "ours",
+            "docs/protected-main-rollout.md": "ours",
             "web/src/App.tsx": "ours",
         })
 
@@ -53,6 +54,7 @@ class ResolverPolicyTests(unittest.TestCase):
             "scripts/cleanup_merged_branches.py.bak",
             "../README.md",
             "README.md/extra",
+            "docs/protected-main-rollout-copy.md",
             "tests/test_cleanup_equivalent_branches.py ",
         ):
             with self.subTest(path=path), self.assertRaises(ValueError):
