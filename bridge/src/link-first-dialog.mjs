@@ -1,5 +1,5 @@
 import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
-import {DOWNLOAD_QUEUED_MESSAGE, t} from './download-labels.mjs';
+import {DOWNLOAD_QUEUED_MESSAGE, regionalCollator, t} from './download-labels.mjs';
 
 const PAGE = 24;
 const MAX = 100;
@@ -195,14 +195,15 @@ export function torrentMatches(files, query='', order='name', criteria={}, direc
   const minBytes=Number.isFinite(criteria.minBytes) ? criteria.minBytes : 0;
   const maxBytes=Number.isFinite(criteria.maxBytes) ? criteria.maxBytes : Infinity;
   const sign=direction==='desc' ? -1 : 1;
+  const compare=regionalCollator().compare;
   return files.filter(item=>item.name.toLowerCase().includes(q)
     && (!(extensions instanceof Set) || extensions.has(torrentExtension(item)))
     && item.size_bytes>=minBytes && item.size_bytes<=maxBytes
     && (!pathTerm || item.path.split('/').slice(0,-1)
       .some(segment=>segment.toLowerCase().includes(pathTerm))))
     .sort((a,b)=>sign*(order==='size'
-      ? a.size_bytes-b.size_bytes || a.name.localeCompare(b.name) || a.path.localeCompare(b.path)
-      : a.name.localeCompare(b.name) || a.path.localeCompare(b.path)));
+      ? a.size_bytes-b.size_bytes || compare(a.name,b.name) || compare(a.path,b.path)
+      : compare(a.name,b.name) || compare(a.path,b.path)));
 }
 /** Selected bytes are computed against the full folder manifest, not the visible filter result. */
 export function torrentSelectedBytes(files, selected) {
@@ -553,8 +554,9 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     const picker=e('div','','dl-picker dl-torrent-picker');
     let view='tree', order='name', direction='asc';
     // The choices are computed afresh for each manifest, including extensionless files.
+    const compare=regionalCollator().compare;
     const availableExtensions=[...new Set(manifestFiles.map(torrentExtension))]
-      .sort((a,b)=>a.localeCompare(b));
+      .sort(compare);
     const extensions=new Set(availableExtensions);
     let minBytes=0, maxBytes=Infinity;
 
@@ -794,7 +796,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
           const delta=bytes(childA)-bytes(childB);
           if(delta)return direction==='desc'?-delta:delta;
         }
-        return (direction==='desc'?-1:1)*a.localeCompare(b);
+        return (direction==='desc'?-1:1)*compare(a,b);
       });
       for(const [name,child] of folders){
         const allRows=descendants(fullNode.folders.get(name));
