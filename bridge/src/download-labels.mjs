@@ -34,6 +34,22 @@ export function downloadTitle(job) {
   }
 }
 
+/** Use Nextcloud's regional locale, independently of its translation language. */
+export function regionalLocale(formatter) {
+  const host = globalThis.OC?.getLocale?.();
+  const locale = typeof host === 'string' ? host.replaceAll('_', '-') : 'en-US';
+  try {
+    return formatter.supportedLocalesOf(locale).length ? locale : 'en-US';
+  } catch {
+    return 'en-US';
+  }
+}
+
+/** Construct once per sort, not once per comparison of potentially large manifests. */
+export function regionalCollator() {
+  return new Intl.Collator(regionalLocale(Intl.Collator));
+}
+
 /** Core JobCard-compatible byte display. */
 export function downloadAmount(input) {
   const n = Number(input);
