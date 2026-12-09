@@ -339,9 +339,26 @@ def check_subtitle_layout(page) -> None:
     page.unroute("**/user/api/media-preview", preview)
 
 
-def check_live_recording_controls(page) -> None:
-    """Installed native dialog and Header, deterministic metadata/job response."""
+def check_live_recording_controls(page, language: str = "en") -> None:
+    """Installed native dialog, Library and Header with actual app translations.
+
+    Each invocation owns a fresh synthetic job; no real recording starts.
+    Hebrew app-catalog coverage uses forceLanguage, not stock-shell activation.
+    """
+    import json
     import re
+
+    assert language in ("en", "he")
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
+    def label(key):
+        if language == "en":
+            return key
+        translated = catalog[key]
+        assert translated != key, key
+        return translated
+
+    suffix = "" if language == "en" else "-he"
     source_url = "https://www.twitch.tv/synthetic_fixture"
     preview_data = {"kind":"video","title":"Synthetic live broadcast","is_live":True,
                     "live_status":"is_live","recording_engine":"streamlink","formats":[]}
@@ -375,43 +392,50 @@ def check_live_recording_controls(page) -> None:
     page.route(pattern,jobs)
     page.route(stop_pattern,stop)
     try:
-        page.goto(BASE+"/index.php/apps/files/",wait_until="domcontentloaded")
+        entry = "/index.php/apps/files/" if language == "en" else "/index.php/apps/downloader_bridge/library"
+        response = page.goto(BASE+entry+"?forceLanguage="+language,wait_until="domcontentloaded")
+        assert response and response.status == 200
         trigger=page.locator("#downloader-topbar-progress .dl-trigger")
         expect(trigger).to_be_visible(timeout=25_000)
         trigger.click()
         popover=page.locator("#downloader-header-popover")
         popover.locator(".dl-popover-add").click()
         dialog=page.locator("dialog.dl-link-dialog")
-        dialog.get_by_role("textbox",name="Source link").fill(source_url)
-        expect(dialog.locator(".dl-live-badge")).to_have_text("Live",timeout=20_000)
-        expect(dialog.get_by_text("Audio only",exact=True)).to_have_count(0)
-        expect(dialog.get_by_text("Advanced",exact=True)).to_have_count(0)
-        dialog.get_by_label("Quality").select_option("720")
-        expect(dialog.get_by_role("button",name="Download",exact=True)).to_be_enabled(timeout=20_000)
-        capture(page,"live-recording-dialog.png")
+        dialog.get_by_role("textbox",name=label("Source link")).fill(source_url)
+        expect(dialog.locator(".dl-live-badge")).to_have_text(label("Live"),timeout=20_000)
+        expect(dialog.get_by_text(label("Audio only"),exact=True)).to_have_count(0)
+        expect(dialog.get_by_text(label("Advanced"),exact=True)).to_have_count(0)
+        dialog.get_by_label(label("Quality")).select_option("720")
+        expect(dialog.get_by_role("button",name=label("Download"),exact=True)).to_be_enabled(timeout=20_000)
+        capture(page,f"live-recording-dialog{suffix}.png")
         with page.expect_response(lambda r:r.url.endswith("/user/api/jobs") and r.request.method=="POST"):
-            dialog.get_by_role("button",name="Download",exact=True).click()
+            dialog.get_by_role("button",name=label("Download"),exact=True).click()
         assert submissions[-1]["engine"]=="streamlink"
         assert submissions[-1]["overrides"]=={"quality":"720p"}
         page.keyboard.press("Escape")
-        page.goto(BASE+"/index.php/apps/downloader_bridge/library",wait_until="domcontentloaded")
+        response = page.goto(BASE+"/index.php/apps/downloader_bridge/library?forceLanguage="+language,
+                             wait_until="domcontentloaded")
+        assert response and response.status == 200
         row=page.locator('.library-row[data-job-id="fixture-live-recording"]')
-        expect(row.locator(".library-status")).to_have_text("Recording",timeout=25_000)
+        expect(row.locator(".library-status")).to_have_text(label("Recording"),timeout=25_000)
         row.locator("summary").click()
-        expect(row.get_by_role("button",name="Stop recording")).to_be_visible()
-        expect(row.get_by_role("button",name="Cancel download")).to_be_visible()
+        expect(row.get_by_role("button",name=label("Stop recording"))).to_be_visible()
+        expect(row.get_by_role("button",name=label("Cancel download"))).to_be_visible()
         row.locator("summary").click()
         trigger=page.locator("#downloader-topbar-progress .dl-trigger")
         expect(trigger).to_be_visible(timeout=25_000)
         trigger.click()
         active=page.locator('#downloader-header-popover .dl-job[data-job-id="fixture-live-recording"]')
-        expect(active.get_by_role("button",name="Stop recording")).to_be_enabled(timeout=20_000)
+        expect(active.get_by_role("button",name=label("Stop recording"))).to_be_enabled(timeout=20_000)
         with page.expect_response(lambda r:r.url.endswith("/fixture-live-recording/stop")):
-            active.get_by_role("button",name="Stop recording").click()
-        expect(active.locator(".dl-job-state")).to_have_text("Finalizing recording…",timeout=20_000)
-        expect(active.get_by_role("button",name="Stop recording")).to_be_disabled()
-        capture(page,"live-recording-finalizing.png")
+            active.get_by_role("button",name=label("Stop recording")).click()
+        expect(active.locator(".dl-job-state")).to_have_text(label("Finalizing recording…"),timeout=20_000)
+        expect(active.get_by_role("button",name=label("Stop recording"))).to_be_disabled()
+        capture(page,f"live-recording-finalizing{suffix}.png")
         print("Real Chromium: positive live offer, exact quality, distinct Stop/Cancel and finalization PASS",flush=True)
+        print("Real native recording localization:", language, label("Live"), label("Recording"),
+              label("Stop recording"), label("Cancel download"), label("Finalizing recording…"),
+              "PASS", flush=True)
     finally:
         if page.locator("dialog.dl-link-dialog").count():
             page.keyboard.press("Escape")
@@ -1462,8 +1486,12 @@ def check_progress_localization(page) -> None:
     Alice's regional preference using supported occ, then restore it exactly.
     No stock Hebrew shell configuration or simulated locale/DOM attributes.
     """
+    import json
     import re
     import subprocess
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] /
+                          "bridge/l10n/he.json").read_text(encoding="utf-8"))["translations"]
 
     pattern = re.compile(r"/user/api/(?:library|jobs)\?")
     manifest_pattern = "**/user/api/torrent-manifest"
@@ -1473,13 +1501,27 @@ def check_progress_localization(page) -> None:
         "progress": {"percent": 62.2, "speed_bytes_per_second": 3145728},
     }
 
+    recording = {"id": "fixture-dashboard-recording", "url": "https://example.test/recording",
+                 "status": "downloading", "engine": "streamlink", "can_stop": True,
+                 "stop_requested": False, "output_files": [], "progress": {}}
+    show_recording = False
+    stop_calls = []
+    stop_pattern = "**/user/api/jobs/fixture-dashboard-recording/stop"
+
+    def stop_recording(route):
+        assert route.request.method == "POST"
+        assert show_recording and recording["can_stop"] and not recording["stop_requested"]
+        stop_calls.append(True)
+        recording.update(can_stop=False, stop_requested=True)
+        route.fulfill(json=recording)
+
     def fixture(route):
         if route.request.method != "GET":
             route.continue_()
         elif "/user/api/library?" in route.request.url:
             route.fulfill(json={"jobs": [job], "next_offset": None})
         else:
-            route.fulfill(json=[job])
+            route.fulfill(json=[recording if show_recording else job])
 
     def manifest(route):
         route.fulfill(json={"files": [{"index": 1, "path": "Album/progress.mp3",
@@ -1498,6 +1540,7 @@ def check_progress_localization(page) -> None:
     prior_layout = layout("--default-value=__missing__").stdout.strip()
     page.route(pattern, fixture)
     page.route(manifest_pattern, manifest)
+    page.route(stop_pattern, stop_recording)
     try:
         cases = (
             ("en", "en_US", "Downloading 62% · 3.0 MB/s", "Downloading · 3.0 MB/s", "62%", "1.5 MiB"),
@@ -1579,7 +1622,45 @@ def check_progress_localization(page) -> None:
             details.locator(".job-modal-actions button").click()
             expect(details).to_have_count(0)
             print("Real native numeric rendering:", language, observed, full, size, "PASS", flush=True)
+            # Recording uses the same mounted Dashboard, but a separate
+            # synthetic job and Stop response. No provider or backend write.
+            if (language, locale) in (("en", "en_US"), ("he", "en_US")):
+                def label(key):
+                    return catalog[key] if language == "he" else key
+
+                recording.update(can_stop=True, stop_requested=False)
+                show_recording = True
+                before_stops = len(stop_calls)
+                recording_row = widget.locator('.job-row[data-job-id="fixture-dashboard-recording"]')
+                state = recording_row.locator(".job-card-state")
+                expect(state).to_have_text(label("Recording"), timeout=15_000)
+                expect(state).to_have_attribute("title", label("Recording"))
+                expect(recording_row.locator("progress")).not_to_have_attribute("value", re.compile(".*"))
+                stop = recording_row.get_by_role("button", name=label("Stop recording"), exact=True)
+                expect(stop).to_be_enabled()
+                recording_row.locator(".job-menu summary").click()
+                expect(recording_row.get_by_role("button", name=label("Cancel download"), exact=True)).to_be_visible()
+                recording_row.locator(".job-menu summary").click()
+                capture(page, f"dashboard-recording-{language}.png")
+                with page.expect_response(lambda r: r.url.endswith("/fixture-dashboard-recording/stop")
+                                          and r.request.method == "POST") as result:
+                    stop.click()
+                assert result.value.status == 200 and len(stop_calls) == before_stops + 1
+                expect(state).to_have_text(label("Finalizing recording…"), timeout=20_000)
+                expect(state).to_have_attribute("title", label("Finalizing recording…"))
+                expect(recording_row.get_by_role("button", name=label("Stop recording"), exact=True)).to_have_count(0)
+                recording_row.locator(".job-card-title").click()
+                expect(details.locator("p").first).to_have_text(label("Finalizing recording…"))
+                capture(page, f"dashboard-recording-finalizing-{language}.png")
+                details.locator(".job-modal-actions button").click()
+                expect(details).to_have_count(0)
+                print("Real Dashboard recording localization:", language, label("Recording"),
+                      label("Stop recording"), label("Cancel download"),
+                      label("Finalizing recording…"), "PASS", flush=True)
+                show_recording = False
+        assert len(stop_calls) == 2
     finally:
+        page.unroute(stop_pattern, stop_recording)
         page.unroute(pattern, fixture)
         page.unroute(manifest_pattern, manifest)
         if prior == "__missing__":
@@ -1847,6 +1928,8 @@ def main() -> None:
             check_live_recording_controls(page)
             trace.phase = 'raw-manifest'
             check_raw_manifest_controls(page)
+            trace.phase = "live-recording-hebrew-catalog"
+            check_live_recording_controls(page, language="he")
             check_preview_date_locale(page)
             trace.phase = "preview-limit-localization"
             check_preview_limit_localization(page)
