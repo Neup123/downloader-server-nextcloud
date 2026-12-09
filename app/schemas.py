@@ -17,6 +17,29 @@ class MediaPreviewIn(BaseModel):
     url: str = Field(min_length=8, max_length=4096)
     max_entries: int = Field(default=50, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=100_000)
+    engine: Literal["yt-dlp", "gallery-dl"] = "yt-dlp"
+
+    @model_validator(mode="after")
+    def validate_gallery_window(self):
+        from app.gallery_selection import MAX_GALLERY_OFFSET
+        if self.engine == "gallery-dl" and self.offset > MAX_GALLERY_OFFSET:
+            raise ValueError(f"Gallery offset must be at most {MAX_GALLERY_OFFSET}")
+        return self
+
+
+
+class DirectMetadataIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=8, max_length=4096)
+
+
+class DirectMetadataOut(BaseModel):
+    """Values are null when the server did not supply trusted HEAD headers."""
+    model_config = ConfigDict(extra="forbid")
+    filename: str | None
+    mime: str | None
+    size: int | None = Field(ge=0, le=9_007_199_254_740_991)
+
 
 
 class TorrentManifestIn(BaseModel):
@@ -51,6 +74,7 @@ class PreviewEntryOut(PreviewMetadataOut):
     index: int = Field(ge=1)
     id: str
     title: str
+    selection_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     # Optional extensions accepted before upstream flat-playlist metadata is
     # available. Do not invent bytes when the extractor omits these fields.
     size_bytes: int | None = Field(default=None, ge=0)
@@ -224,6 +248,8 @@ class JobOut(BaseModel):
     log_text: str
     error: str | None
     cancel_requested: bool
+    stop_requested: bool = False
+    can_stop: bool = False
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None
@@ -234,12 +260,22 @@ class JobBatchOut(BaseModel):
     jobs: list[JobOut]
 
 
+class EnginePolicyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+
+
+class EnginePolicyOut(EnginePolicyIn):
+    engine: EngineName
+
+
 class EngineStatusOut(BaseModel):
     name: EngineName
     label: str
     role: str
     priority: str
     available: bool
+    enabled: bool = True
     installed: bool
     version: str | None
     defaults: dict[str, Any]
@@ -332,6 +368,16 @@ class DeliverySettingsIn(BaseModel):
         if self.mode == "webdav" and (not self.webdav_url or not self.username):
             raise ValueError("webdav_url and username are required for WebDAV delivery")
         return self
+
+
+class ProvidedCookieOut(BaseModel):
+    hostname: str
+    stored: bool
+
+
+class ProvidedCookieDeletedOut(BaseModel):
+    hostname: str
+    deleted: bool
 
 
 class CookieUploadIn(BaseModel):

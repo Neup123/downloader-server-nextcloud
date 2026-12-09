@@ -29,17 +29,24 @@ from app.adapters.aria2 import Aria2Rpc
 from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
-from app.cookies import encrypt_cookie
+from app.cookies import (
+    store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
+)
 from app.version import product_version
 from app.discovery import PreviewError, inspect_ytdlp
+from app.gallery_preview import inspect_gallery_dl
+from app.direct_metadata import inspect_direct_head
 from app.options_catalog import get_catalog
 from app.engine_registry import ENGINE_SETTING_KEYS
+from app.engine_gate import disabled_engines, engine_permitted, set_engine_enabled
 from app.db import DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, utcnow
 from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
 from app.delivery import DeliveryError, serialize_delivery, set_delivery_settings, encrypt_job_delivery, verify_delivery_destination
-from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut
+from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut, DirectMetadataIn, DirectMetadataOut
 from app.security import SourceResolutionError, UnsafeUrlError, preflight_source_dns, validate_target_url, supported_url_schemes
 from app.worker import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, JobWorker
+from app.schemas import EnginePolicyIn, EnginePolicyOut, ProvidedCookieOut, ProvidedCookieDeletedOut
+from app.recording import can_request_stop, request_recording_stop
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,6 +98,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 status_code=422,
                 content={"detail": jsonable_encoder(exc.errors()), "reason_code": "malformed_link"},
             )
+        if request.url.path.startswith("/api/v1/provided-cookies/"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid cookie export or hostname"})
         return await request_validation_exception_handler(request, exc)
 
     def db_session():
@@ -134,10 +143,15 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     @app.post("/api/v1/preview", response_model=MediaPreviewOut, response_model_exclude_unset=True, tags=["jobs"])
     async def preview_media(payload: MediaPreviewIn, _: bool = Depends(authenticate)):
         try:
-            url = validate_target_url(payload.url, "yt-dlp", config.allow_private_targets)
-            if not config.allow_private_targets:
+            # Explicit extractor choice only; keep existing yt-dlp callers
+            # unchanged. The gallery path is strictly public even on trusted
+            # test installs that permit private targets for other engines.
+            allow_private = config.allow_private_targets and payload.engine == "yt-dlp"
+            url = validate_target_url(payload.url, payload.engine, allow_private)
+            if not allow_private:
                 await asyncio.to_thread(preflight_source_dns, url)
-            return await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
+            inspect = inspect_gallery_dl if payload.engine == "gallery-dl" else inspect_ytdlp
+            return await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
         except SourceResolutionError as exc:
             detail, code = str(exc), "could_not_check"
         except (UnsafeUrlError, ValueError) as exc:
@@ -146,6 +160,16 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             detail, code = str(exc), exc.reason_code
         # Same HTTP 422 and exact detail string as before; only the code is new.
         return JSONResponse(status_code=422, content={"detail": detail, "reason_code": code})
+
+
+    @app.post("/api/v1/direct-metadata", response_model=DirectMetadataOut, tags=["jobs"])
+    async def direct_metadata(payload: DirectMetadataIn, _: bool = Depends(authenticate)):
+        """One bounded, pinned-DNS HTTP HEAD; no body, cookies or redirects."""
+        try:
+            return await inspect_direct_head(payload.url, config.allow_private_targets)
+        except (UnsafeUrlError, SourceResolutionError, ValueError, RuntimeError, TimeoutError, OSError) as exc:
+            # Do not expose the URL, target response or upstream diagnostics.
+            raise HTTPException(status_code=422, detail="Could not verify direct-file metadata") from exc
 
 
     @app.post("/api/v1/torrent/manifest", response_model=TorrentManifestOut, tags=["jobs"])
@@ -179,10 +203,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/api/v1/engines", response_model=list[EngineStatusOut], tags=["engines"])
-    def list_engines(_: bool = Depends(authenticate)):
+    def list_engines(_: bool = Depends(authenticate), session: Session = Depends(db_session)):
         result = []
+        disabled = disabled_engines(session)
         for item in ENGINE_DESCRIPTIONS:
-            binary = {"yt-dlp": "yt-dlp", "aria2c": "aria2c", "gallery-dl": "gallery-dl", "generic": "curl", "you-get": "you-get", "svtplay-dl": "svtplay-dl", "get-sauce": "get-sauce"}[item["name"]]
+            binary = {"yt-dlp": "yt-dlp", "aria2c": "aria2c", "gallery-dl": "gallery-dl", "generic": "curl", "you-get": "you-get", "svtplay-dl": "svtplay-dl", "get-sauce": "get-sauce", "streamlink": "streamlink"}[item["name"]]
             executable = shutil.which(binary)
             version = None
             if executable:
@@ -214,11 +239,25 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             result.append({
                 **item, "installed": executable is not None,
                 "available": executable is not None and version not in (None, "unknown"),
+                "enabled": item["name"] not in disabled,
                 "version": version,
                 "defaults": ENGINE_DEFAULTS[item["name"]],
                 "url_schemes": supported_url_schemes(item["name"]),
             })
+            result[-1]["available"] = bool(result[-1]["available"] and result[-1]["enabled"])
         return result
+
+    @app.get("/api/v1/engines/{engine_name}/policy", response_model=EnginePolicyOut, tags=["engines"])
+    def get_engine_policy(engine_name: str, _: bool = Depends(authenticate),
+                          session: Session = Depends(db_session)):
+        _require_engine(engine_name)
+        return {"engine": engine_name, "enabled": engine_permitted(session, engine_name)}
+
+    @app.put("/api/v1/engines/{engine_name}/policy", response_model=EnginePolicyOut, tags=["engines"])
+    def update_engine_policy(engine_name: str, payload: EnginePolicyIn,
+                             _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+        _require_engine(engine_name)
+        return {"engine": engine_name, "enabled": set_engine_enabled(session, engine_name, payload.enabled)}
 
     @app.get("/api/v1/engines/{engine_name}/options", response_model=EngineOptionsOut, response_model_exclude_unset=True, tags=["engines"])
     def engine_option_catalog(engine_name: str, _: bool = Depends(authenticate)):
@@ -270,34 +309,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         if len(content) > 1_000_000 or "\x00" in decoded:
             raise HTTPException(status_code=413, detail="Cookie file is too large or contains invalid bytes")
         try:
-            encrypted = encrypt_cookie(content, config.encryption_key)
+            store_cookie_file(config.data_dir / "cookies", filename, content, config.encryption_key)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        cookie_dir = config.data_dir / "cookies"
-        cookie_dir.mkdir(parents=True, exist_ok=True)
-        if cookie_dir.is_symlink():
-            raise HTTPException(status_code=422, detail="Cookie directory must not be a symlink")
-        target = cookie_dir / filename
-        temporary: Path | None = None
-        try:
-            # NamedTemporaryFile is created 0600; replace the destination
-            # atomically so partial writes and pre-existing symlinks cannot
-            # redirect or expose credentials outside the cookie directory.
-            with tempfile.NamedTemporaryFile(
-                mode="wb", dir=cookie_dir, prefix=".downloader-cookie-",
-                suffix=".part", delete=False,
-            ) as stream:
-                temporary = Path(stream.name)
-                os.chmod(stream.name, 0o600)
-                stream.write(encrypted)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, target)
         except OSError as exc:
             raise HTTPException(status_code=500, detail="Cookie file could not be stored securely") from exc
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
         return {"filename": filename, "size_bytes": len(content), "stored": True}
 
     @app.delete("/api/v1/cookies/{filename}", response_model=CookieDeletedOut, tags=["engines"])
@@ -309,6 +325,57 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             raise HTTPException(status_code=404, detail="Cookie file not found")
         target.unlink()
         return {"deleted": True, "filename": filename}
+
+    @app.get("/api/v1/provided-cookies", response_model=list[ProvidedCookieOut], tags=["engines"])
+    def list_provided_cookies(_: bool = Depends(authenticate)):
+        directory = provided_cookie_dir(config.data_dir)
+        if directory.is_symlink():
+            raise HTTPException(status_code=422, detail="Provided cookie directory must not be a symlink")
+        if not directory.exists():
+            return []
+        rows = []
+        for path in sorted(directory.glob("*.txt")):
+            if path.is_file() and not path.is_symlink():
+                try:
+                    host = provided_hostname(path.stem)
+                except ValueError:
+                    continue
+                if path.name == host + ".txt":
+                    rows.append({"hostname": host, "stored": True})
+        return rows
+
+    @app.put("/api/v1/provided-cookies/{hostname}", response_model=ProvidedCookieOut, tags=["engines"])
+    def provide_site_cookie(hostname: str, payload: CookieUploadIn, _: bool = Depends(authenticate)):
+        try:
+            host = provided_hostname(hostname)
+            content = base64.b64decode(payload.content_base64, validate=True)
+            validate_provided_cookie_export(content, host)
+            store_cookie_file(provided_cookie_dir(config.data_dir), host + ".txt", content, config.encryption_key)
+        except (ValueError, binascii.Error) as exc:
+            raise HTTPException(status_code=422, detail="Invalid cookie export, hostname or encryption configuration") from exc
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="Provided cookie could not be stored securely") from exc
+        return {"hostname": host, "stored": True}
+
+    @app.delete("/api/v1/provided-cookies/{hostname}", response_model=ProvidedCookieDeletedOut, tags=["engines"])
+    def revoke_site_cookie(hostname: str, _: bool = Depends(authenticate)):
+        try:
+            host = provided_hostname(hostname)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid hostname") from exc
+        directory = provided_cookie_dir(config.data_dir)
+        if directory.is_symlink():
+            raise HTTPException(status_code=422, detail="Provided cookie directory must not be a symlink")
+        target = directory / (host + ".txt")
+        if not target.is_file() or target.is_symlink():
+            raise HTTPException(status_code=404, detail="Provided cookie not found")
+        try:
+            target.unlink()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Provided cookie not found") from exc
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="Provided cookie could not be revoked") from exc
+        return {"hostname": host, "deleted": True}
 
     @app.get("/api/v1/presets", tags=["settings"])
     def list_presets(_: bool = Depends(authenticate), session: Session = Depends(db_session)):
@@ -669,6 +736,15 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         session.refresh(job)
         return job_to_dict(job)
 
+    @app.post("/api/v1/jobs/{job_id}/stop", response_model=JobOut, tags=["jobs"])
+    def stop_recording(job_id: str, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+        if session.get(Job, job_id) is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        job = request_recording_stop(session, job_id)
+        if job is None:
+            raise HTTPException(status_code=409, detail="Only active standalone Streamlink recordings can be stopped")
+        return job_to_dict(job)
+
     @app.post("/api/v1/jobs/{job_id}/pause", response_model=JobOut, tags=["jobs"])
     async def pause_job(job_id: str, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
         job = session.get(Job, job_id)
@@ -870,6 +946,11 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
                     raise ValueError("playlist_items must be comma-separated indices or index ranges")
                 result[key] = value
         return result
+    if engine == "streamlink":
+        from app.adapters.streamlink import QUALITY
+        if "quality" in values and (not isinstance(values["quality"], str) or not QUALITY.fullmatch(values["quality"])):
+            raise ValueError("Invalid Streamlink quality")
+        return dict(values)
     if engine == "get-sauce":
         from app.adapters.get_sauce import effective_settings
         validated = effective_settings(ENGINE_DEFAULTS["get-sauce"], values)
@@ -929,13 +1010,15 @@ def validate_engine_settings(engine: str, values: dict, partial: bool = False) -
                 result[key] = value
         return result
     if engine == "aria2c":
-        from app.adapters.aria2 import ARIA2_OPTION_ALLOWLIST
+        from app.adapters.aria2 import ARIA2_OPTION_ALLOWLIST, validate_select_file
         options = values.get("options", {})
         if not isinstance(options, dict):
             raise ValueError("aria2c options must be an object")
         for key, value in options.items():
             if key not in ARIA2_OPTION_ALLOWLIST:
                 raise ValueError(f"aria2c option is not allowed: {key}")
+            if key == "select-file":
+                validate_select_file(value)
             if len(str(value)) > 1024:
                 raise ValueError(f"aria2c option value is too long: {key}")
         return {"options": {str(k): str(v) for k, v in options.items()}} if "options" in values else {}
@@ -1035,6 +1118,10 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
             raise HTTPException(status_code=404, detail="Selected preset was not found")
 
     engine = _resolve_job_engine(payload.url, payload.engine, session, preset)
+    if not engine_permitted(session, engine):
+        raise HTTPException(status_code=422, detail="Selected engine is disabled")
+    if engine == "streamlink" and (payload.owner_id is not None or payload.engine != "streamlink"):
+        raise HTTPException(status_code=422, detail="Streamlink currently requires explicit standalone recording submission")
     if preset is not None and preset.engine != engine:
         raise HTTPException(
             status_code=422,
@@ -1044,8 +1131,37 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
     try:
         url = validate_target_url(payload.url, engine, config.allow_private_targets)
         preset_settings = validate_engine_settings(engine, preset.settings, partial=True) if preset else {}
-        job_overrides = validate_engine_settings(engine, payload.overrides, partial=True)
+        raw_overrides = dict(payload.overrides)
+        # Selection belongs only to this job, never an engine default or preset.
+        has_gallery_items = engine == "gallery-dl" and "gallery_items" in raw_overrides
+        gallery_items = raw_overrides.pop("gallery_items") if has_gallery_items else None
+        has_gallery_ids = engine == "gallery-dl" and "gallery_item_ids" in raw_overrides
+        gallery_ids = raw_overrides.pop("gallery_item_ids") if has_gallery_ids else None
+        if has_gallery_items and has_gallery_ids:
+            raise ValueError("Choose gallery indexes or file identities, not both")
+        job_overrides = validate_engine_settings(engine, raw_overrides, partial=True)
         overrides = _merge_settings(preset_settings, job_overrides)
+        if has_gallery_items:
+            from app.adapters.gallery_dl import _effective_settings
+            from app.gallery_selection import validate_gallery_selection_settings
+            overrides["gallery_items"] = gallery_items
+            saved = session.get(EngineSetting, "gallery-dl")
+            effective = _effective_settings(
+                {**ENGINE_DEFAULTS["gallery-dl"], **(saved.settings if saved else {})},
+                overrides,
+            )
+            selection = validate_gallery_selection_settings(effective)
+            assert selection is not None
+            overrides["gallery_items"] = selection[0]
+        if has_gallery_ids:
+            from app.adapters.gallery_dl import _effective_settings
+            from app.gallery_selection import validate_gallery_identity_settings
+            overrides["gallery_item_ids"] = gallery_ids
+            saved = session.get(EngineSetting, "gallery-dl")
+            effective = _effective_settings(
+                {**ENGINE_DEFAULTS["gallery-dl"], **(saved.settings if saved else {})}, overrides,
+            )
+            overrides["gallery_item_ids"] = validate_gallery_identity_settings(effective)
         if engine == "yt-dlp":
             allow_playlist = overrides.get("allow_playlist")
             if allow_playlist is None:
@@ -1117,6 +1233,8 @@ def job_to_dict(job: Job) -> dict:
         "log_text": job.log_text,
         "error": job.error,
         "cancel_requested": job.cancel_requested,
+        "stop_requested": job.stop_requested,
+        "can_stop": can_request_stop(job),
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "finished_at": job.finished_at,
