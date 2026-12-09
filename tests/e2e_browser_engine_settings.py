@@ -8,10 +8,11 @@ from __future__ import annotations
 import os
 import sys
 import time
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 BASE_URL = os.getenv("DOWNLOADER_UI_URL", "http://127.0.0.1:8080")
 API_TOKEN = os.environ["APP_API_TOKEN"]
@@ -22,6 +23,17 @@ YTDLP_GLOBAL = "best[height<=360]/best"
 YTDLP_OVERRIDE = "best[height<=240]/best"
 ARIA_GLOBAL = "3"
 ARIA_OVERRIDE = "2"
+
+
+def capture_ui_evidence(page, name: str) -> None:
+    """Only disposable test data; mask every editable text value defensively."""
+    root = Path("standalone-ui-evidence")
+    root.mkdir(exist_ok=True)
+    page.screenshot(
+        path=str(root / name), full_page=True, animations="disabled",
+        mask=[page.locator("input:not([type=checkbox]):not([type=radio]):visible, textarea:visible, [contenteditable=true]:visible")],
+        mask_color="#767676",
+    )
 
 
 def fetch_settings(client: httpx.Client, name: str) -> dict:
@@ -327,6 +339,12 @@ def run_browser_acceptance() -> None:
             page.get_by_role("navigation", name="Main navigation").get_by_role(
                 "button", name="Download", exact=True
             ).click()
+            capture_ui_evidence(page, "01-download-desktop.png")
+            page.get_by_role("navigation", name="Main navigation").get_by_role(
+                "button", name="Library", exact=True
+            ).click()
+            page.get_by_text("Delivered ✓ Verified", exact=True).first.wait_for(timeout=20000)
+            capture_ui_evidence(page, "02-library-desktop.png")
             # Phase #106: exercise the real built UI at narrow mobile width.
             # A document that silently scrolls sideways cannot be used at 360px.
             page.set_viewport_size({"width": 360, "height": 780})
@@ -370,6 +388,7 @@ def run_browser_acceptance() -> None:
                 "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
             ), "Library overflows at 360px after delivered file"
             page.get_by_text("Delivered ✓ Verified", exact=True).first.wait_for(timeout=20000)
+            capture_ui_evidence(page, "03-library-mobile.png")
             page.set_viewport_size({"width": 1440, "height": 1000})
             print("Real Chromium: 360px Download/Library/Administration + keyboard submission/WebDAV PASS", flush=True)
 
@@ -412,7 +431,9 @@ def run_browser_acceptance() -> None:
             page.set_viewport_size({"width": 390, "height": 844})
             rule_toolbar = page.locator('.rule-card[data-rule-id="' + second_id + '"] .rule-actions')
             icons = rule_toolbar.locator('button.rule-icon')
-            assert icons.count() == 4
+            # The PUT response can arrive before React commits the updated rule list.
+            # Keep the exact four-control assertion, but wait for the render.
+            expect(icons).to_have_count(4, timeout=10000)
             for index in range(icons.count()):
                 button = icons.nth(index)
                 dimensions = button.bounding_box()
@@ -595,6 +616,57 @@ def run_browser_acceptance() -> None:
             page.get_by_role("navigation", name="Download engines").wait_for(timeout=30000)
             assert page.url.endswith("#administration"), page.url
             print("Real Chromium: legacy route redirects PASS", flush=True)
+
+            # Submit through the existing explicit opt-in standalone API. The
+            # real browser then stops the actual worker, not a mocked job.
+            policy = api.put("/engines/streamlink/policy", json={"enabled": True})
+            policy.raise_for_status()
+            job_id = None
+            try:
+                source = SOURCE_URL.rsplit("/", 1)[0] + "/recording.m3u8"
+                queued = api.post("/jobs", json={"engine": "streamlink", "url": source})
+                assert queued.status_code == 202, queued.text
+                job_id = queued.json()["id"]
+                for _ in range(45):
+                    job = api.get(f"/jobs/{job_id}").json()
+                    if job.get("can_stop") and (job.get("progress") or {}).get("downloaded_bytes", 0) > 0:
+                        break
+                    assert job["status"] not in {"completed", "failed", "cancelled"}, job
+                    time.sleep(1)
+                else:
+                    raise AssertionError("Live fixture did not yield recordable bytes")
+                page.get_by_role("navigation", name="Main navigation").get_by_role(
+                    "button", name="Download", exact=True
+                ).click()
+                card = page.locator("article.job-card").filter(has_text="streamlink")
+                stop = card.get_by_role("button", name="Stop recording", exact=True)
+                expect(stop).to_be_visible(timeout=20_000)
+                capture_ui_evidence(page, "streamlink-stop-recording.png")
+                with page.expect_response(lambda response:
+                    response.url.endswith(f"/jobs/{job_id}/stop")
+                    and response.request.method == "POST", timeout=30_000) as stopped:
+                    stop.click()
+                assert stopped.value.status == 200, stopped.value.text()
+                assert stopped.value.json()["stop_requested"]
+                expect(stop).to_have_count(0, timeout=20_000)
+                for _ in range(60):
+                    job = api.get(f"/jobs/{job_id}").json()
+                    if job["status"] == "completed":
+                        break
+                    assert job["status"] not in {"failed", "cancelled"}, job
+                    time.sleep(1)
+                else:
+                    raise AssertionError("Stopped recording did not complete")
+                assert job["output_files"] and all(item["verified"] for item in job["output_files"])
+                verify_webdav_bytes(job)
+                expect(card.get_by_text("Delivered ✓ Verified", exact=True)).to_be_visible(timeout=20_000)
+                print("Real Chromium: graceful Stop on actual HLS recording and WebDAV delivery PASS", flush=True)
+            finally:
+                if job_id:
+                    job = api.get(f"/jobs/{job_id}").json()
+                    if job["status"] not in {"completed", "failed", "cancelled"}:
+                        api.post(f"/jobs/{job_id}/cancel")
+                api.put("/engines/streamlink/policy", json={"enabled": False}).raise_for_status()
 
             print("BROWSER ENGINE SETTINGS ACCEPTANCE: PASS", flush=True)
         except Exception:

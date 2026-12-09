@@ -13,15 +13,18 @@ import yaml
 
 from app.schemas import (
     CookieUploadIn, DeliverySettingsIn, EngineRuleInput, EngineRuleOrderInput,
-    EngineSettingsIn, JobBatchCreate, JobCreate, MediaPreviewIn, TorrentManifestIn, PresetInput,
+    EngineSettingsIn, EnginePolicyIn, JobBatchCreate, JobCreate, MediaPreviewIn, TorrentManifestIn, DirectMetadataIn, PresetInput,
 )
 
 
 OPERATIONS = {
     ("post", "/preview"): MediaPreviewIn,
+    ("post", "/direct-metadata"): DirectMetadataIn,
     ("post", "/torrent/manifest"): TorrentManifestIn,
     ("put", "/engines/{engine_name}/settings"): EngineSettingsIn,
+    ("put", "/engines/{engine_name}/policy"): EnginePolicyIn,
     ("put", "/cookies/{filename}"): CookieUploadIn,
+    ("put", "/provided-cookies/{hostname}"): CookieUploadIn,
     ("post", "/presets"): PresetInput,
     ("put", "/presets/{preset_id}"): PresetInput,
     ("post", "/engine-rules"): EngineRuleInput,

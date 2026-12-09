@@ -16,6 +16,7 @@ from app.adapters.you_get import run_you_get
 from app.adapters.svtplay import run_svtplay
 from app.adapters.get_sauce import run_get_sauce
 from app.adapters.yt_dlp import run_ytdlp
+from app.adapters.streamlink import run_streamlink
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
 from app.db import EngineSetting, Job, append_log, get_queued_jobs, utcnow
@@ -23,6 +24,8 @@ from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE
 from app.delivery import deliver_files
 from app.redaction import _redact
 from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS
+from app.engine_gate import disabled_engines, engine_permitted
+from app.cookies import provided_cookie_for_url
 from app.user_failures import user_failure_message
 from app.security import preflight_source_dns
 
@@ -193,7 +196,8 @@ class JobWorker:
                     # otherwise 100 queued items of a busy engine can hide a
                     # runnable job of another engine.
                     with self.session_factory() as session:
-                        queued = get_queued_jobs(session, max(100, slots), saturated_engines)
+                        queued = get_queued_jobs(session, max(100, slots),
+                                                 saturated_engines | disabled_engines(session))
                     for job in self._select_queued_jobs(queued, slots):
                         job_id = job.id
                         task = asyncio.create_task(self._execute(job_id), name=f"download-{job_id}")
@@ -224,6 +228,10 @@ class JobWorker:
             job = session.get(Job, job_id)
             if not job or job.status != "queued":
                 return
+            # Recheck after scheduler selection in case the admin changed the
+            # policy between SQL selection and worker admission.
+            if not engine_permitted(session, job.engine):
+                return
             transition_job(job, JobStatus.STARTING)
             # Preserve previously verified delivery records on crash recovery.
             # The explicit retry API clears these records itself; if the
@@ -231,6 +239,7 @@ class JobWorker:
             job.updated_at = utcnow()
             append_log(job, f"Job started with engine {job.engine}")
             url, engine, overrides = job.url, job.engine, dict(job.overrides or {})
+            owner_id = job.owner_id
             engine_row = session.get(EngineSetting, engine)
             global_settings = {**ENGINE_DEFAULTS.get(engine, {}), **(engine_row.settings if engine_row else {})}
             session.commit()
@@ -261,6 +270,11 @@ class JobWorker:
             with self.session_factory() as session:
                 current = session.get(Job, job_id)
                 return not current or current.cancel_requested
+
+        async def is_stopped() -> bool:
+            with self.session_factory() as session:
+                current = session.get(Job, job_id)
+                return bool(current and current.stop_requested and not current.cancel_requested)
 
         async def on_delivered(item: dict[str, Any]) -> None:
             # Keep verified partial results if cancellation interrupts a
@@ -305,11 +319,27 @@ class JobWorker:
                 shutil.rmtree(workdir)
                 workdir.mkdir(parents=True, exist_ok=True)
                 await on_log("Discarded unverified output left by an interrupted download")
+            if engine == "streamlink" and not existing_files and await is_stopped():
+                # A crash/shutdown after accepted Stop must not start recording
+                # again. Only the normal verified manifest can be recovered.
+                raise RuntimeError("Recording was interrupted before finalization")
             if not existing_files and not self.settings.allow_private_targets and engine != "generic":
                 # Check every A/AAAA answer before the engine starts. This is
                 # defense in depth, not DNS pinning: an egress firewall is
                 # still required for redirects and engine-discovered URLs.
                 await asyncio.to_thread(preflight_source_dns, url)
+            # The owner gateway has already chosen an explicit or matching
+            # personal cookie. Only if none was selected, resolve the current
+            # provisioned exact-host fallback at execution time. Never persist
+            # or return the administrator's filename in the job.
+            cookie_dir = self.settings.data_dir / "cookies"
+            if (not existing_files and owner_id is not None
+                    and engine in {"yt-dlp", "gallery-dl", "you-get"}
+                    and not overrides.get("cookies_file") and "gallery_items" not in overrides and "gallery_item_ids" not in overrides):
+                provided = provided_cookie_for_url(self.settings.data_dir, url)
+                if provided is not None:
+                    cookie_dir = provided.parent
+                    overrides["cookies_file"] = provided.name
             # Deadline covers the engine invocation, not verified delivery or
             # checksum readback; an expired engine fails with a distinct error.
             async with asyncio.timeout(self.settings.job_timeout_seconds) as deadline:
@@ -321,7 +351,7 @@ class JobWorker:
                     files = await run_ytdlp(
                         executable="yt-dlp", url=url, workdir=workdir,
                         global_settings=global_settings, overrides=overrides,
-                        cookie_dir=self.settings.data_dir / "cookies",
+                        cookie_dir=cookie_dir,
                         encryption_key=self.settings.encryption_key,
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
@@ -329,7 +359,7 @@ class JobWorker:
                     files = await run_gallery_dl(
                         executable="gallery-dl", url=url, workdir=workdir,
                         global_settings=global_settings, overrides=overrides,
-                        cookie_dir=self.settings.data_dir / "cookies",
+                        cookie_dir=cookie_dir,
                         encryption_key=self.settings.encryption_key,
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
@@ -344,7 +374,7 @@ class JobWorker:
                     files = await run_you_get(
                         executable="you-get", url=url, workdir=workdir,
                         global_settings=global_settings, overrides=overrides,
-                        cookie_dir=self.settings.data_dir / "cookies",
+                        cookie_dir=cookie_dir,
                         encryption_key=self.settings.encryption_key,
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
@@ -359,6 +389,13 @@ class JobWorker:
                         executable="svtplay-dl", url=url, workdir=workdir,
                         global_settings=global_settings, overrides=overrides,
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                    )
+                elif engine == "streamlink":
+                    files = await run_streamlink(
+                        executable="streamlink", url=url, workdir=workdir,
+                        quality=overrides.get("quality", global_settings["quality"]),
+                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                        is_stopped=is_stopped,
                     )
                 elif engine == "aria2c":
                     files = await self.get_aria2().download(

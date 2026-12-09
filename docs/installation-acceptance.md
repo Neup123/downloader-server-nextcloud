@@ -63,3 +63,52 @@ Pinned candidate PRs, GHCR image builds and disposable CI can demonstrate develo
 ## 6. Nextcloud integration is separate
 
 The Core UI and queue stay in this repository. The optional Nextcloud plugin has its own native Files, Dashboard, Library and settings surfaces under [downloader-server-nextcloud](https://github.com/Neup123/downloader-server-nextcloud). Its privileged AppAPI/ExApp gateway calls the Core API server-side and owns per-user entitlement and encrypted WebDAV identity. Never embed the standalone Core UI in that plugin, or add a Core token field to a regular Nextcloud user's UI.
+
+## Selected gallery API acceptance
+
+No new storage or credentials are required for gallery index selection.
+Run `python -m pytest tests/test_gallery_selection.py tests/test_gallery_preview.py -q`.
+Verify job-only one-based ranges, rejection of conflicting extractor settings,
+and a partial-output failure with no verified completion manifest. The offline
+adapter fixture is not a live gallery identity or production egress test.
+
+### Explicit gallery preview API
+
+The existing authenticated preview route supports the new explicit
+gallery-dl engine selector with no new service or credentials. Verify
+unauthenticated access, private source rejection, bounded offset, default
+yt-dlp compatibility and sanitized metadata with
+`python -m pytest tests/test_gallery_preview.py tests/test_discovery.py -q`.
+This does not replace the host egress policy or verify a remote gallery's
+stable identity, nested chapter handling or native signed gateway.
+
+### Engine failure categories
+
+No migration or new configuration is required. Run
+`python -m pytest tests/test_engine_failure_categories.py -q` to verify fixed
+public wording, typed CLI failure, missing executable, empty output, native
+curl/aria2 codes and separation from technical diagnostics. These tests
+exercise deterministic inputs, not actual remote authentication or every
+possible upstream diagnostic. Existing end-to-end delivery gates still apply.
+
+### Engine admission policy migration
+
+Normal startup creates the additive `engine_policies` table. No existing
+job, setting or preset row is changed. A missing policy row preserves
+the prior enabled behavior. The single authenticated PUT writer persists
+and refreshes the policy. Verify existing queue retention, invalid payload
+rejection, admission recheck and cancel with
+`python -m pytest tests/test_engine_admission_policy.py tests/test_openapi_request_schemas.py -q`.
+The current slice does not verify new-engine requirements, service modes,
+credential storage or target live downloads.
+
+### Streamlink explicit recording API
+
+Startup adds `jobs.stop_requested BOOLEAN NOT NULL DEFAULT FALSE` to existing
+databases. The canonical registry defaults Streamlink to disabled; no
+existing engine is disabled or automatically rerouted. Run
+`python -m pytest tests/test_streamlink_recording_job.py -q` and the existing
+container HLS acceptance. The isolated local test checks actual CLI
+recording, graceful Stop, decoded media, verified local delivery and recovery;
+it does not establish real Twitch/YouTube, user credentials or native
+Nextcloud acceptance. No new production deployment is required for CI.
