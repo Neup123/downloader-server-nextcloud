@@ -107,11 +107,12 @@ def check_cookie_failure_remedy(page) -> None:
         row.locator('.library-title').click()
         dialog = page.locator('dialog.downloader-library-modal')
         link = dialog.get_by_role('link', name='Site cookies')
-        expect(link).to_have_attribute('href', re.compile(r'/settings/user/downloader#downloader-site-cookies$'))
+        expect(link).to_have_attribute('href', re.compile(r'/settings/user/downloader\?cookie_site=example\.test#downloader-site-cookies$'))
         link.click()
         vault = page.locator('#downloader-settings-app #downloader-site-cookies')
         expect(vault).to_be_visible(timeout=30_000)
         assert page.locator('details.downloader-advanced').evaluate('(node) => node.open')
+        expect(vault.get_by_placeholder('example.com')).to_have_value('example.test')
         print('Real Chromium: typed cookie failure links to open vault PASS', flush=True)
     finally:
         page.unroute(pattern, fixture)
