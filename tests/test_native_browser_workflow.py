@@ -22,7 +22,7 @@ def test_browser_harness_compiles_and_is_real_playwright():
                  "check_torrent_selector(page)", "check_mobile_rtl_and_theme(page)"):
         assert step in code
     assert "page.keyboard.press(\"Escape\")" in code
-    assert "getComputedStyle(el).color" in code
+    assert "getComputedStyle(element).color" in code
     assert "page.screenshot" in code
     assert "02-personal-settings.png" in code
     assert "08-subtitles-unavailable-desktop.png" in code
@@ -70,7 +70,7 @@ def test_browser_gate_runs_before_disabling_exapp_and_artifacts_are_retained():
         "Exercise real native Nextcloud UI in Chromium")
     assert source.index("Exercise real native Nextcloud UI in Chromium") < source.index(
         "Verify ExApp can be disabled and unregistered cleanly")
-    assert "cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge-install/downloader_bridge/" in source
+    assert "cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bridge-install/downloader_bridge/" in source
     assert "php occ app:disable firstrunwizard" in source
     assert "python3 tests/native_browser_acceptance.py" in source
     assert "google-chrome --version" in source
