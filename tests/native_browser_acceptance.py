@@ -91,6 +91,7 @@ def check_library(page) -> None:
 
 def check_cookie_failure_remedy(page) -> None:
     """Synthetic typed failure renders a link to the real signed settings page."""
+    import re
     job = {"id": "fixture-cookie-remedy", "url": "https://example.test/video.m3u8",
            "status": "failed", "engine": "n-m3u8dl-re", "output_files": [],
            "failure_reason": "cookie_auth_required", "error": "Check your cookie settings."}
