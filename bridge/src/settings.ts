@@ -129,6 +129,7 @@ function start() {
   let saving=false;
   let timer:number|undefined;
   let needsReconciliation=false;
+  let cookieAnchorVisited=false;
 
   async function save(){
     window.clearTimeout(timer);
@@ -520,6 +521,13 @@ function start() {
     renderCookieVault(advanced,api);
     advanced.append(explanation,label(settingLabel('engine_settings'),json),saveJson);
     root.append(advanced);
+    if (window.location.hash === '#downloader-site-cookies') {
+      advanced.open = true;
+      if (!cookieAnchorVisited) {
+        cookieAnchorVisited = true;
+        window.requestAnimationFrame(() => advanced.querySelector('#downloader-site-cookies')?.scrollIntoView({block:'start'}));
+      }
+    }
   }
   async function reload(){
     try{

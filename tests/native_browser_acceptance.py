@@ -89,6 +89,33 @@ def check_library(page) -> None:
     assert page.evaluate("document.activeElement !== document.body")
 
 
+def check_cookie_failure_remedy(page) -> None:
+    """Synthetic typed failure renders a link to the real signed settings page."""
+    job = {"id": "fixture-cookie-remedy", "url": "https://example.test/video.m3u8",
+           "status": "failed", "engine": "n-m3u8dl-re", "output_files": [],
+           "failure_reason": "cookie_auth_required", "error": "Check your cookie settings."}
+    pattern = re.compile(r"/user/api/library\?")
+    def fixture(route):
+        assert route.request.method == "GET"
+        route.fulfill(json={"jobs": [job], "next_offset": None})
+    page.route(pattern, fixture)
+    try:
+        page.goto(BASE + "/index.php/apps/downloader_bridge/library", wait_until="domcontentloaded")
+        row = page.locator('#downloader-library-app .library-row[data-job-id="fixture-cookie-remedy"]')
+        expect(row).to_be_visible(timeout=25_000)
+        row.locator('.library-title').click()
+        dialog = page.locator('dialog.downloader-library-modal')
+        link = dialog.get_by_role('link', name='Site cookies')
+        expect(link).to_have_attribute('href', re.compile(r'/settings/user/downloader#downloader-site-cookies$'))
+        link.click()
+        vault = page.locator('#downloader-settings-app #downloader-site-cookies')
+        expect(vault).to_be_visible(timeout=30_000)
+        assert page.locator('details.downloader-advanced').evaluate('(node) => node.open')
+        print('Real Chromium: typed cookie failure links to open vault PASS', flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+
+
 def check_settings(page) -> None:
     page.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     root = page.locator("#downloader-settings-app")
@@ -1716,6 +1743,8 @@ def main() -> None:
             check_library(page)
             trace.phase = "settings"
             check_settings(page)
+            trace.phase = "cookie-failure-remedy"
+            check_cookie_failure_remedy(page)
             trace.phase = "header-dialog"
             check_header_and_dialog(page)
             trace.phase = "subtitles"
