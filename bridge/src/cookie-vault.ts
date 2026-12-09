@@ -24,7 +24,7 @@ function safeSite(value:string):string|null{
     return input;
   }catch{return null;}
 }
-export function renderCookieVault(host:HTMLElement,api:Api):void{
+export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null):void{
   const area=node('section');area.className='downloader-vault';
   area.id='downloader-site-cookies';area.append(node('h3',t('downloader_bridge', 'Site cookies')));
   const help=node('p',t('downloader_bridge', 'To connect a website: log in to that website in your browser, install '));
@@ -54,6 +54,8 @@ export function renderCookieVault(host:HTMLElement,api:Api):void{
   function wrap(text:string,input:HTMLElement){const el=node('label',text);el.append(input);return el;}
   let records:CookieRecord[]=[];
   let selected:string|null=null;
+  let pendingSite=targetSite ? safeSite(targetSite) : null;
+  if(pendingSite)site.value=pendingSite;
   let working=false;
   const rowButtons=new Map<string,HTMLButtonElement>();
   function syncSelection(){
@@ -89,10 +91,15 @@ export function renderCookieVault(host:HTMLElement,api:Api):void{
     syncSelection();
   }
   function selectEntry(filename:string|null){
+    pendingSite=null;
     selected=filename;
     site.value=filename?filename.slice(0,-4):'';
     paste.value='';upload.value='';syncSelection();
   }
+  // A slow listing must not overwrite anything the user has already typed.
+  site.addEventListener('input',()=>{pendingSite=null;});
+  paste.addEventListener('input',()=>{pendingSite=null;});
+  upload.addEventListener('change',()=>{pendingSite=null;});
   async function refresh():Promise<boolean>{
     try{
       const incoming=(await api<CookieRecord[]>('/cookies'))
@@ -102,6 +109,15 @@ export function renderCookieVault(host:HTMLElement,api:Api):void{
         ...incoming.filter(entry=>!known.has(entry.filename))];
       if(selected&&!records.some(entry=>entry.filename===selected)){
         selected=null;site.value='';paste.value='';upload.value='';
+      }
+      if(pendingSite){
+        const matches=records.filter(entry=>{
+          const domain=safeSite(entry.filename.slice(0,-4));
+          return domain!==null && (pendingSite===domain || pendingSite!.endsWith('.'+domain));
+        }).sort((a,b)=>b.filename.length-a.filename.length);
+        if(matches.length)selectEntry(matches[0].filename);
+        else site.value=pendingSite;
+        pendingSite=null;
       }
       draw();return true;
     }catch{feedback.textContent=t('downloader_bridge', 'Could not load saved site cookie status.');return false;}

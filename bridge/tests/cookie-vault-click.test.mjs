@@ -68,7 +68,8 @@ function renderWithDom(document){
     ['function iconButton(name:string,label:string):HTMLButtonElement','function iconButton(name,label)'],
     ['function utf8Base64(content:Uint8Array):string','function utf8Base64(content)'],
     ['function safeSite(value:string):string|null','function safeSite(value)'],
-    ['export function renderCookieVault(host:HTMLElement,api:Api):void','function renderCookieVault(host,api)'],
+    ['export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null):void','function renderCookieVault(host,api,targetSite=null)'],
+    ["pendingSite!.endsWith", "pendingSite.endsWith"],
     ['function wrap(text:string,input:HTMLElement)','function wrap(text,input)'],
     ['let records:CookieRecord[]=[]','let records=[]'],
     ['let selected:string|null=null','let selected=null'],
@@ -89,7 +90,7 @@ function renderWithDom(document){
     document,TextEncoder,TextDecoder,Uint8Array,btoa,t,
   });
 }
-function mount(initial=[]){
+function mount(initial=[],targetSite=null,beforeGet=null){
   const document={activeElement:null};
   document.createElement=tag=>new ElementStub(tag,document);
   document.createTextNode=text=>{const el=new ElementStub('#text',document);el.textContent=text;return el;};
@@ -98,7 +99,10 @@ function mount(initial=[]){
   const saved=initial.map(name=>typeof name==='string'?({filename:name+'.txt',size_bytes:65}):({...name}));
   const api=async(path,method='GET',payload)=>{
     calls.push({path,method,payload});
-    if(path==='/cookies'&&method==='GET')return saved.map(entry=>({...entry}));
+    if(path==='/cookies'&&method==='GET'){
+      if(beforeGet)await beforeGet;
+      return saved.map(entry=>({...entry}));
+    }
     const match=/^\/cookies\/(.+\.txt)$/.exec(path);
     if(!match)throw Error(`Unexpected API call: ${method} ${path}`);
     const filename=decodeURIComponent(match[1]);
@@ -116,7 +120,7 @@ function mount(initial=[]){
     }
     throw Error(`Unexpected API call: ${method} ${path}`);
   };
-  renderWithDom(document)(host,api);
+  renderWithDom(document)(host,api,targetSite);
   const find=predicate=>descendants(host).find(predicate);
   const button=name=>find(el=>el.tagName==='BUTTON'&&el.getAttribute('aria-label')===name);
   const row=name=>button('Select site cookies for '+name);
@@ -131,6 +135,34 @@ function mount(initial=[]){
 }
 const content='# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tFALSE\t2147483647\tsid\tvalue\n';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('remedy selects the most specific saved domain or prefills a new site',async()=>{
+  const existing=mount(['example.com','sub.example.com','other.com'],'cdn.sub.example.com');
+  await tick();
+  assert.equal(existing.site.value,'sub.example.com');
+  assert.equal(existing.row('sub.example.com').getAttribute('aria-selected'),'true');
+  const missing=mount(['example.com'],'notexample.com');
+  await tick();
+  assert.equal(missing.site.value,'notexample.com');
+  assert.equal(missing.row('example.com').getAttribute('aria-selected'),'false');
+  const invalid=mount([], 'example.com?token=secret');
+  await tick();
+  assert.equal(invalid.site.value,'');
+});
+
+test('a slow cookie listing does not overwrite user edits',async()=>{
+  let complete;
+  const pending=new Promise(resolve=>{complete=resolve;});
+  const view=mount(['example.com'],'www.example.com',pending);
+  view.site.value='different.example';
+  view.site.dispatchEvent(new EventStub('input'));
+  view.paste.value='user is typing';
+  view.paste.dispatchEvent(new EventStub('input'));
+  complete();await tick();
+  assert.equal(view.site.value,'different.example');
+  assert.equal(view.paste.value,'user is typing');
+  assert.equal(view.row('example.com').getAttribute('aria-selected'),'false');
+});
 
 test('DOM stub distinguishes button, submit click, and requestSubmit',()=>{
   const document={activeElement:null};

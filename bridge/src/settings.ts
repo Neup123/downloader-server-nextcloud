@@ -518,7 +518,9 @@ function start() {
       }
     });
     advanced.append(toggle);
-    renderCookieVault(advanced,api);
+    const targetSite = window.location.hash === '#downloader-site-cookies'
+      ? new URLSearchParams(window.location.search).get('cookie_site') : null;
+    renderCookieVault(advanced,api,targetSite);
     advanced.append(explanation,label(settingLabel('engine_settings'),json),saveJson);
     root.append(advanced);
     if (window.location.hash === '#downloader-site-cookies') {
