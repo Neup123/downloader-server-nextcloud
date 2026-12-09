@@ -193,11 +193,10 @@ jobs:
         if: steps.merge.outputs.changed == 'true' || steps.merge.outputs.reverify == 'true'
         run: docker build --tag downloader-server:nextcloud-upstream-acceptance .
 
-      - name: Open tested upstream candidate PR without pushing main
+      - name: Publish tested upstream candidate branch without pushing main
+        id: candidate
         if: steps.merge.outputs.changed == 'true'
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git restore --source=HEAD --staged --worktree README.md .github/workflows
@@ -224,6 +223,34 @@ jobs:
             git push origin "HEAD:refs/heads/$branch"
           fi
           test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$candidate"
+          python3 - "$core_sha" "$candidate" "$previous_main" "$branch" <<'PY'
+          import json, sys
+          from pathlib import Path
+          core, candidate, base, branch = sys.argv[1:]
+          Path("core-sync-candidate.json").write_text(json.dumps({
+              "record_type": "tested-candidate-not-accepted-main",
+              "source_commit": core, "candidate_commit": candidate,
+              "downstream_base": base, "candidate_branch": branch, "pull_request": None,
+              "accepted_main": False, "production_nextcloud_target_verified": False,
+          }, sort_keys=True, indent=2) + "\n")
+          PY
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "sha=$candidate" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Open tested upstream candidate PR
+        if: steps.candidate.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_BRANCH: ${{ steps.candidate.outputs.branch }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+          CANDIDATE_CORE_SHA: ${{ steps.candidate.outputs.core_sha }}
+        run: |
+          set -euo pipefail
+          branch="$CANDIDATE_BRANCH"
+          candidate="$CANDIDATE_SHA"
+          core_sha="$CANDIDATE_CORE_SHA"
           number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --state open --json number --jq '.[0].number // empty')"
           if [[ -z "$number" ]]; then
             gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
@@ -233,20 +260,17 @@ jobs:
           fi
           [[ "$number" =~ ^[0-9]+$ ]]
           test "$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" = "$candidate"
-          python3 - "$core_sha" "$candidate" "$previous_main" "$number" <<'PY'
+          python3 - "$number" <<'PY'
           import json, sys
           from pathlib import Path
-          core, candidate, base, number = sys.argv[1:]
-          Path("core-sync-candidate.json").write_text(json.dumps({
-              "record_type": "tested-candidate-not-accepted-main",
-              "source_commit": core, "candidate_commit": candidate,
-              "downstream_base": base, "pull_request": int(number),
-              "accepted_main": False, "production_nextcloud_target_verified": False,
-          }, sort_keys=True, indent=2) + "\n")
+          path = Path("core-sync-candidate.json")
+          record = json.loads(path.read_text())
+          record["pull_request"] = int(sys.argv[1])
+          path.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
           PY
 
       - name: Upload tested candidate evidence (not main acceptance)
-        if: steps.merge.outputs.changed == 'true'
+        if: always() && steps.candidate.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: core-sync-candidate-${{ github.run_id }}

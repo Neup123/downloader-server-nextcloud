@@ -132,6 +132,16 @@ class UpstreamSyncWorkflowTests(unittest.TestCase):
         self.assertIn("Use a merge commit, not squash or rebase", content)
         self.assertIn("if: steps.merge.outputs.reverify == 'true'", content)
 
+    def test_pushed_candidate_evidence_survives_pr_creation_failure(self):
+        content = WORKFLOW.read_text(encoding="utf-8")
+        publish, remainder = content.split("- name: Publish tested upstream candidate branch", 1)[1].split(
+            "- name: Open tested upstream candidate PR", 1)
+        open_pr, upload = remainder.split("- name: Upload tested candidate evidence", 1)
+        self.assertIn('"candidate_branch": branch, "pull_request": None', publish)
+        self.assertLess(publish.index("git push origin"), publish.index('Path("core-sync-candidate.json").write_text'))
+        self.assertLess(open_pr.index('headRefOid'), open_pr.index('record["pull_request"] = int(sys.argv[1])'))
+        self.assertIn("if: always() && steps.candidate.outcome == 'success'", upload.split("- name:", 1)[0])
+
     def test_required_pr_checks_are_not_path_filtered(self):
         for name in (
             "nextcloud-preflight.yml", "live-nextcloud-preflight.yml",
