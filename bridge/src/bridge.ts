@@ -8,7 +8,7 @@ import { emit } from '@nextcloud/event-bus';
 import { suggestTalkSource } from './talk-links.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import { ownDeliveredFilePaths } from './files-live.mjs';
-import { downloadTitle, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, t } from './download-labels.mjs';
+import { downloadTitle, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, localizedDateTime, t } from './download-labels.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
@@ -571,7 +571,7 @@ function registerProvenanceSidebar() {
   const tagName = 'downloader_bridge-provenance-tab';
   registerSidebarTab({
     id: 'downloader_bridge-provenance',
-    displayName: 'Downloads',
+    displayName: t('downloader_bridge', 'Downloads'),
     iconSvgInline: ICON,
     order: 70,
     tagName,
@@ -588,31 +588,30 @@ function registerProvenanceSidebar() {
         }
         private async renderRecord() {
           const call = ++this.version;
-          this.replaceChildren(node('p', 'Checking download source…', 'dl-muted'));
+          this.replaceChildren(node('p', t('downloader_bridge', 'Checking download source…'), 'dl-muted'));
           const id = String(this._node?.id ?? '');
           if (!/^\d{1,32}$/.test(id)) {
-            this.replaceChildren(node('p', 'No Downloader source is associated with this file.', 'dl-muted'));
+            this.replaceChildren(node('p', t('downloader_bridge', 'No Downloader source is associated with this file.'), 'dl-muted'));
             return;
           }
           try {
             const record = await api<Provenance>('/provenance?file_id=' + encodeURIComponent(id));
             if (this.version !== call) return;
-            const heading = node('h3', 'Original download source');
+            const heading = node('h3', t('downloader_bridge', 'Original download source'));
             const url = node('a', record.source_url, 'dl-provenance-source');
             url.href = record.source_url;
             url.target = '_blank'; url.rel = 'noopener noreferrer';
             const info = node('dl', '', 'dl-provenance-details');
-            const when = new Date(record.created_at);
             const entries: Array<[string, string]> = [
-              ['Filename', record.filename || 'Unknown'],
-              ['Downloaded by', record.owner_id || 'Unknown'],
-              ['Downloaded on', Number.isFinite(when.getTime()) ? when.toLocaleString() : 'Date unavailable'],
-              ['Engine', record.engine || 'Unknown'],
+              [t('downloader_bridge', 'Filename'), record.filename || t('downloader_bridge', 'Unknown')],
+              [t('downloader_bridge', 'Downloaded by'), record.owner_id || t('downloader_bridge', 'Unknown')],
+              [t('downloader_bridge', 'Downloaded on'), localizedDateTime(record.created_at) || t('downloader_bridge', 'Date unavailable')],
+              [t('downloader_bridge', 'Engine'), record.engine || t('downloader_bridge', 'Unknown')],
             ];
             for (const [key, value] of entries) {
               info.append(node('dt', key), node('dd', value));
             }
-            const redownload = node('button', 'Re-download from source', 'dl-primary');
+            const redownload = node('button', t('downloader_bridge', 'Re-download from source'), 'dl-primary');
             redownload.type = 'button';
             let redownloadId: string | null = null;
             redownload.addEventListener('click', async () => {
@@ -620,7 +619,7 @@ function registerProvenanceSidebar() {
               try {
                 if (!redownloadId) {
                   if (typeof globalThis.crypto?.randomUUID !== 'function')
-                    throw new Error('Use a secure browser to queue a re-download.');
+                    throw new Error(t('downloader_bridge', 'Use a secure browser to queue a re-download.'));
                   redownloadId = globalThis.crypto.randomUUID();
                 }
                 const created = await api<{id?:string}>('/provenance/' +
@@ -629,7 +628,7 @@ function registerProvenanceSidebar() {
                 announceQueued(created);
                 redownloadId = null; // A new click after confirmed acceptance is a new action.
               } catch (error) {
-                notify(error instanceof Error ? error.message : 'Could not re-download source');
+                notify(error instanceof Error ? error.message : t('downloader_bridge', 'Could not re-download source'));
               } finally {
                 redownload.disabled = false;
               }
@@ -638,8 +637,8 @@ function registerProvenanceSidebar() {
           } catch (error) {
             if (this.version !== call) return;
             const message = error instanceof Error && /404|not found/i.test(error.message)
-              ? 'No Downloader source is associated with this file.'
-              : 'Unable to check download source. Open Downloads to retry.';
+              ? t('downloader_bridge', 'No Downloader source is associated with this file.')
+              : t('downloader_bridge', 'Unable to check download source. Open Downloads to retry.');
             this.replaceChildren(node('p', message, 'dl-muted'));
           }
         }
