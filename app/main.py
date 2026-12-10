@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.aria2 import Aria2Rpc
+from app.adapters.streamlink import live_page_provider, recording_offer
 from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
@@ -141,7 +142,12 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         return {"status": "ready", "service": "downloader-server"}
 
     @app.post("/api/v1/preview", response_model=MediaPreviewOut, response_model_exclude_unset=True, tags=["jobs"])
-    async def preview_media(payload: MediaPreviewIn, _: bool = Depends(authenticate)):
+    async def preview_media(payload: MediaPreviewIn, _: bool = Depends(authenticate),
+                            session: Session = Depends(db_session)):
+        # Administrative admission is not a missing user credential. Reject
+        # before DNS or extractor work; do not emit a requirement hint.
+        if not engine_permitted(session, payload.engine):
+            raise HTTPException(status_code=409, detail="Selected engine is disabled")
         try:
             # Explicit extractor choice only; keep existing yt-dlp callers
             # unchanged. The gallery path is strictly public even on trusted
@@ -151,7 +157,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             if not allow_private:
                 await asyncio.to_thread(preflight_source_dns, url)
             inspect = inspect_gallery_dl if payload.engine == "gallery-dl" else inspect_ytdlp
-            return await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            result = await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            if (payload.engine == "yt-dlp" and payload.offset == 0
+                    and engine_permitted(session, "streamlink") and recording_offer(url, result)):
+                result["recording_engine"] = "streamlink"
+            return result
         except SourceResolutionError as exc:
             detail, code = str(exc), "could_not_check"
         except (UnsafeUrlError, ValueError) as exc:
@@ -173,8 +183,11 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
 
 
     @app.post("/api/v1/torrent/manifest", response_model=TorrentManifestOut, tags=["jobs"])
-    async def torrent_manifest(payload: TorrentManifestIn, _: bool = Depends(authenticate)):
+    async def torrent_manifest(payload: TorrentManifestIn, _: bool = Depends(authenticate),
+                               session: Session = Depends(db_session)):
         """Inspect magnet metadata or uploaded .torrent bytes without a download job."""
+        if not engine_permitted(session, "aria2c"):
+            raise HTTPException(status_code=409, detail="Selected engine is disabled")
         try:
             url = None
             torrent_base64 = None
@@ -742,7 +755,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             raise HTTPException(status_code=404, detail="Job not found")
         job = request_recording_stop(session, job_id)
         if job is None:
-            raise HTTPException(status_code=409, detail="Only active standalone Streamlink recordings can be stopped")
+            raise HTTPException(status_code=409, detail="Only active Streamlink recordings can be stopped")
         return job_to_dict(job)
 
     @app.post("/api/v1/jobs/{job_id}/pause", response_model=JobOut, tags=["jobs"])
@@ -1120,8 +1133,11 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
     engine = _resolve_job_engine(payload.url, payload.engine, session, preset)
     if not engine_permitted(session, engine):
         raise HTTPException(status_code=422, detail="Selected engine is disabled")
-    if engine == "streamlink" and (payload.owner_id is not None or payload.engine != "streamlink"):
-        raise HTTPException(status_code=422, detail="Streamlink currently requires explicit standalone recording submission")
+    if engine == "streamlink":
+        if payload.engine != "streamlink":
+            raise HTTPException(status_code=422, detail="Streamlink requires an explicit recording submission")
+        if payload.owner_id is not None and not live_page_provider(payload.url):
+            raise HTTPException(status_code=422, detail="This recording source is not available for per-user downloads")
     if preset is not None and preset.engine != engine:
         raise HTTPException(
             status_code=422,
