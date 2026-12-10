@@ -4,7 +4,7 @@ name: Sync verified core upstream into Nextcloud main
 # This update triggers an accepted upstream import (Core #102/#106/#131).
 # Shared history is already established. Merge with normal ancestry and preserve
 # the downstream README, while keeping all core-owned source files upstream-led.
-# This workflow revision triggers the next verified core import.
+# This revision retriggers verified import of Core 31c289bf (#274).
 # The isolated upstream worktree tests ALL core modules; the merged tree
 # executes the exact reviewed Nextcloud-owned module manifest.
 on:
