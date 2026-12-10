@@ -579,7 +579,7 @@ async def attach_owner_cookie(context: UserContext, payload: dict) -> None:
     per-download cookies take priority over the automatic host match.
     """
     engine = payload.get("engine")
-    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto", "streamlink", "n-m3u8dl-re"}:
+    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto", "n-m3u8dl-re"}:
         return
     overrides = payload.setdefault("overrides", {})
     if overrides.get("cookies_file") or "gallery_item_ids" in overrides:
