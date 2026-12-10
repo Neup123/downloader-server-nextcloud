@@ -95,6 +95,18 @@ test('Native Files actions, Talk and header use the existing locale catalog',()=
   assert.match(header,/\{count: running\.length\}/);
 });
 
+test('Native Files provenance sidebar copy is extracted and present in the locale catalog',()=>{
+  const provenance=bridge.slice(bridge.indexOf('type Provenance ='));
+  const keys=[...provenance.matchAll(/t\('downloader_bridge', '([^']+)'/g)].map(match=>match[1]);
+  for(const key of keys)assert.equal(typeof catalog.translations[key],'string','Missing provenance translation: '+key);
+  for(const key of ['Downloads','Checking download source…','No Downloader source is associated with this file.',
+    'Original download source','Filename','Unknown','Downloaded by','Downloaded on','Date unavailable','Engine',
+    'Re-download from source','Use a secure browser to queue a re-download.',
+    'Could not re-download source','Unable to check download source. Open Downloads to retry.']){
+    assert.ok(keys.includes(key),key);
+  }
+});
+
 
 test('Cookie vault row labels and status follow the native inline direction',()=>{
   const settings=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
