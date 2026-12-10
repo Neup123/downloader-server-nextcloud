@@ -125,6 +125,7 @@ function start() {
   let saving=false;
   let timer:number|undefined;
   let needsReconciliation=false;
+  let cookieAnchorVisited=false;
 
   async function save(){
     window.clearTimeout(timer);
@@ -513,9 +514,18 @@ function start() {
       }
     });
     advanced.append(toggle);
-    renderCookieVault(advanced,api);
+    const targetSite = window.location.hash === '#downloader-site-cookies'
+      ? new URLSearchParams(window.location.search).get('cookie_site') : null;
+    renderCookieVault(advanced,api,targetSite);
     advanced.append(explanation,label(t('downloader_bridge', 'Engine settings JSON'),json),saveJson);
     root.append(advanced);
+    if (window.location.hash === '#downloader-site-cookies') {
+      advanced.open = true;
+      if (!cookieAnchorVisited) {
+        cookieAnchorVisited = true;
+        window.requestAnimationFrame(() => advanced.querySelector('#downloader-site-cookies')?.scrollIntoView({block:'start'}));
+      }
+    }
   }
   async function reload(){
     try{

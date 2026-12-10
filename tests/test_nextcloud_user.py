@@ -390,6 +390,30 @@ class UserUnitTests(TestCase):
             with self.assertRaises(HTTPException):
                 scoped_cookie_filename("alice", value)
 
+    def test_cookie_status_metadata_is_owner_scoped_and_allowlisted(self):
+        from nextcloud_exapp.main import user_cookies
+        alice_name = scoped_cookie_filename("alice", "site.txt")
+        bob_name = scoped_cookie_filename("bob", "site.txt")
+        async def mock_core(*args, **kwargs):
+            return [
+                {"filename": alice_name, "size_bytes": 100, "authentication_status": "expired_or_invalid",
+                 "content_base64": "synthetic-private", "fingerprint": "internal"},
+                {"filename": bob_name, "size_bytes": 101, "authentication_status": "valid"},
+                {"filename": scoped_cookie_filename("alice", "old.txt"), "size_bytes": 102},
+                {"filename": scoped_cookie_filename("alice", "unknown.txt"), "size_bytes": 103,
+                 "authentication_status": "unknown"},
+                {"filename": "administrator.txt", "size_bytes": 99},
+            ]
+        with patch("nextcloud_exapp.main.core_json", side_effect=mock_core):
+            alice = asyncio.run(user_cookies(UserContext("alice", FakeNc("alice"))))
+            bob = asyncio.run(user_cookies(UserContext("bob", FakeNc("bob"))))
+        self.assertEqual(alice, [
+            {"filename": "site.txt", "size_bytes": 100, "authentication_status": "expired_or_invalid"},
+            {"filename": "old.txt", "size_bytes": 102},
+            {"filename": "unknown.txt", "size_bytes": 103},
+        ])
+        self.assertEqual(bob, [{"filename": "site.txt", "size_bytes": 101}])
+
     def test_failed_delivery_has_direct_remedy(self):
         for error, snippet in (
             ("Nextcloud storage quota exceeded", "Free space"),

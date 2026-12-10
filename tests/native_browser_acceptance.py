@@ -89,6 +89,35 @@ def check_library(page) -> None:
     assert page.evaluate("document.activeElement !== document.body")
 
 
+def check_cookie_failure_remedy(page) -> None:
+    """Synthetic typed failure renders a link to the real signed settings page."""
+    import re
+    job = {"id": "fixture-cookie-remedy", "url": "https://example.test/video.m3u8",
+           "status": "failed", "engine": "n-m3u8dl-re", "output_files": [],
+           "failure_reason": "cookie_auth_required", "error": "Check your cookie settings."}
+    pattern = re.compile(r"/user/api/library\?")
+    def fixture(route):
+        assert route.request.method == "GET"
+        route.fulfill(json={"jobs": [job], "next_offset": None})
+    page.route(pattern, fixture)
+    try:
+        page.goto(BASE + "/index.php/apps/downloader_bridge/library", wait_until="domcontentloaded")
+        row = page.locator('#downloader-library-app .library-row[data-job-id="fixture-cookie-remedy"]')
+        expect(row).to_be_visible(timeout=25_000)
+        row.locator('.library-title').click()
+        dialog = page.locator('dialog.downloader-library-modal')
+        link = dialog.get_by_role('link', name='Site cookies')
+        expect(link).to_have_attribute('href', re.compile(r'/settings/user/downloader\?cookie_site=example\.test#downloader-site-cookies$'))
+        link.click()
+        vault = page.locator('#downloader-settings-app #downloader-site-cookies')
+        expect(vault).to_be_visible(timeout=30_000)
+        assert page.locator('details.downloader-advanced').evaluate('(node) => node.open')
+        expect(vault.get_by_placeholder('example.com')).to_have_value('example.test')
+        print('Real Chromium: typed cookie failure links to open vault PASS', flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+
+
 def check_settings(page) -> None:
     page.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     root = page.locator("#downloader-settings-app")
@@ -394,6 +423,55 @@ def check_live_recording_controls(page) -> None:
         for route_pattern, handler in [("**/user/api/media-preview", preview),
                 ("**/user/api/jobs", submit), (pattern, jobs), (stop_pattern, stop)]:
             page.unroute(route_pattern, handler)
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+
+
+def check_raw_manifest_controls(page) -> None:
+    """Installed native dialog, Core capability and submission fixtures only."""
+    submissions = []
+    source_url = "https://example.org/fixture.mpd"
+    inventory = [{"name": "n-m3u8dl-re", "installed": True,
+                  "enabled": True, "available": True}]
+
+    def engines(route):
+        route.fulfill(json=inventory)
+
+    def submit(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=422, json={"detail": "Synthetic submission captured"})
+
+    page.route("**/user/api/engines", engines)
+    page.route("**/user/api/jobs", submit)
+    try:
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_be_visible(timeout=25_000)
+        trigger.click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        dialog.get_by_role("textbox", name="Source link").fill(source_url)
+        expect(dialog.get_by_role("heading", name="Stream manifest")).to_be_visible(timeout=20_000)
+        expect(dialog.get_by_text("Audio only", exact=True)).to_have_count(0)
+        expect(dialog.get_by_text("Advanced", exact=True)).to_have_count(0)
+        dialog.get_by_label("Quality").select_option("720")
+        dialog.get_by_label("Format", exact=True).select_option("mkv")
+        download = dialog.get_by_role("button", name="Download", exact=True)
+        expect(download).to_be_enabled(timeout=20_000)
+        capture(page, "raw-manifest-dialog.png")
+        with page.expect_response(lambda response: response.url.endswith("/user/api/jobs")
+                                  and response.request.method == "POST"):
+            download.click()
+        assert submissions[-1]["engine"] == "n-m3u8dl-re"
+        assert submissions[-1]["overrides"] == {"quality": "720p", "container": "mkv"}
+        print("Real Chromium: manifest capability, exact quality and container payload PASS", flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute("**/user/api/engines", engines)
+        page.unroute("**/user/api/jobs", submit)
         page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
 
 
@@ -1190,9 +1268,11 @@ def main() -> None:
             login(page)
             check_library(page)
             check_settings(page)
+            check_cookie_failure_remedy(page)
             check_header_and_dialog(page)
             check_subtitle_layout(page)
             check_live_recording_controls(page)
+            check_raw_manifest_controls(page)
             check_preview_metadata_localization(page)
             check_gallery_identity_selector(page)
             check_torrent_selector(page)

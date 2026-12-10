@@ -344,3 +344,53 @@ class LiveRecordingGatewayTests(TestCase):
                 self.assertTrue(result["stop_requested"])
                 self.assertEqual(core.await_args_list[-1].args,("POST",f"jobs/{job_id}/stop"))
         asyncio.run(run())
+
+
+class RawManifestGatewayTests(TestCase):
+    def test_signed_manifest_submission_is_exact_and_never_uses_saved_engine_flags(self):
+        req={"url":"https://example.org/fixture.mpd", "engine":"n-m3u8dl-re",
+             "content_type":"video","folder":"Downloads",
+             "overrides":{"quality":"720p","container":"mp4"}}
+        ctx=context()
+        async def run():
+            payload=await job_submission(ctx,req)
+            self.assertEqual(payload["owner_id"],"alice")
+            self.assertEqual(payload["engine"],"n-m3u8dl-re")
+            self.assertEqual(payload["overrides"],req["overrides"])
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value={"fields": []})) as core:
+                await attach_owner_cookie(ctx,payload)
+                core.assert_awaited_once_with("GET", "engines/n-m3u8dl-re/options")
+            self.assertNotIn("cookies_file", payload["overrides"])
+            for response in (None, {"capabilities": None}, {"capabilities": "origin-scoped-cookies-v1"}):
+                with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value=response)) as core:
+                    await attach_owner_cookie(ctx,payload)
+                    self.assertEqual(core.await_count, 1)
+                    self.assertNotIn("cookies_file", payload["overrides"])
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=HTTPException(status_code=503))):
+                with self.assertRaises(HTTPException) as error:
+                    await attach_owner_cookie(ctx,payload)
+                self.assertEqual(error.exception.status_code, 503)
+                self.assertNotIn("cookies_file", payload["overrides"])
+            from nextcloud_exapp.user import scoped_cookie_filename
+            own = scoped_cookie_filename("alice", "example.org.txt")
+            other = scoped_cookie_filename("bob", "example.org.txt")
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=[
+                {"capabilities": ["origin-scoped-cookies-v1"]},
+                [{"filename": other}, {"filename": own}],
+            ])):
+                await attach_owner_cookie(ctx,payload)
+            self.assertEqual(payload["overrides"]["cookies_file"], own)
+            for extra in (
+                {"quality":"--force","container":"mp4"},
+                {"quality":"best","container":"webm"},
+                {"quality":"best","container":"mp4","cookies_file":"bob.txt"},
+                {"quality":"best","container":"mp4","key":"synthetic"},
+                {"quality":"best","container":"mp4","headers":{}},
+                {"quality":"best"},
+            ):
+                with self.assertRaises(HTTPException) as error:
+                    await job_submission(ctx,{**req,"overrides":extra})
+                self.assertEqual(error.exception.status_code,422)
+            with self.assertRaises(HTTPException):
+                await job_submission(ctx,{**req,"audio_only":True,"quality":"best"})
+        asyncio.run(run())

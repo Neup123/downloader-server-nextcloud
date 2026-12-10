@@ -579,11 +579,23 @@ async def attach_owner_cookie(context: UserContext, payload: dict) -> None:
     per-download cookies take priority over the automatic host match.
     """
     engine = payload.get("engine")
-    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto"}:
+    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto", "streamlink", "n-m3u8dl-re"}:
         return
     overrides = payload.setdefault("overrides", {})
     if overrides.get("cookies_file") or "gallery_item_ids" in overrides:
         return
+    if engine == "n-m3u8dl-re":
+        # Older Core versions reject cookie overrides. Only send one when the
+        # running server explicitly advertises its scoped transport contract.
+        try:
+            options = await core_json("GET", "engines/n-m3u8dl-re/options")
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return
+            raise
+        capabilities = options.get("capabilities") if isinstance(options, dict) else None
+        if not isinstance(capabilities, list) or "origin-scoped-cookies-v1" not in capabilities:
+            return
     source = payload.get("url")
     if not isinstance(source, str):
         return
@@ -681,11 +693,21 @@ async def user_job_action(job_id: str, action: str, request: Request,
 @APP.get("/user/api/cookies")
 async def user_cookies(context: UserContext = Depends(require_user)):
     files = await core_json("GET", "cookies")
-    return [
-        {**cookie, "filename": visible}
-        for cookie in files if isinstance(cookie, dict)
-        if (visible := unscoped_cookie_filename(context.user_id, str(cookie.get("filename", "")))) is not None
-    ]
+    rows = []
+    for cookie in files:
+        if not isinstance(cookie, dict):
+            continue
+        visible = unscoped_cookie_filename(context.user_id, str(cookie.get("filename", "")))
+        size = cookie.get("size_bytes")
+        if visible is None or type(size) is not int or size < 0:
+            continue
+        row = {"filename": visible, "size_bytes": size}
+        # Older Core versions omit evidence; unknown status is never "valid".
+        # Do not proxy arbitrary Core fields into a regular user's vault.
+        if cookie.get("authentication_status") == "expired_or_invalid":
+            row["authentication_status"] = "expired_or_invalid"
+        rows.append(row)
+    return rows
 
 
 @APP.put("/user/api/cookies/{filename}")
