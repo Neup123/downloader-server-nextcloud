@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,deliveredFilesQuery} from '../src/download-labels.mjs';
+import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,deliveredFilesQuery,localizedDateTime} from '../src/download-labels.mjs';
 
 test('safe titles and statuses use human file labels rather than job IDs or URL tokens', () => {
   const raw = {id:'123',status:'downloading',url:'https://example.org/media/video.mp4?token=secret'};
@@ -69,4 +69,24 @@ test('durable skipped state is terminal and never claims delivered output', () =
   assert.equal(deliveredFilesQuery(job),null);
   assert.doesNotMatch(downloadStatus(job),/checking delivery/i);
   assert.equal(downloadStatus({...job,status:'completed',output_files:[{verified:true}]}),'Delivered ✓ Verified');
+});
+
+test('provenance timestamps follow the Nextcloud regional locale with invalid-date fallback',()=>{
+  const previous=globalThis.OC;
+  try {
+    const instant='2024-10-27T13:05:00.000Z';
+    globalThis.OC={getLocale:()=> 'en_US'};
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('en-US'));
+    globalThis.OC={getLocale:()=> 'de_DE'};
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('de-DE'));
+    assert.notEqual(localizedDateTime(instant),localizedDateTime('2024-10-27T13:06:00.000Z'));
+    globalThis.OC={getLocale:()=> 'he_IL'};
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('he-IL'));
+    globalThis.OC={getLocale:()=> 'invalid_locale_!'};
+    assert.equal(localizedDateTime(instant),new Date(instant).toLocaleString('en-US'));
+    for (const invalid of ['not-a-date',null,undefined,'']) assert.equal(localizedDateTime(invalid),'');
+  } finally {
+    if(previous===undefined)delete globalThis.OC;
+    else globalThis.OC=previous;
+  }
 });
