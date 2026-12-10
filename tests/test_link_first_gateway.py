@@ -300,3 +300,46 @@ class LinkFirstGatewayTests(TestCase):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class LiveRecordingGatewayTests(TestCase):
+    def test_owner_recording_rejects_cookies_and_unrelated_options(self):
+        req = {"url":"https://www.twitch.tv/fixture", "engine":"streamlink",
+               "content_type":"video", "folder":"Downloads", "overrides":{"quality":"720p"}}
+        ctx=context()
+        async def run():
+            payload=await job_submission(ctx,req)
+            self.assertEqual(payload["owner_id"],"alice")
+            self.assertEqual(payload["engine"],"streamlink")
+            self.assertEqual(payload["overrides"],{"quality":"720p"})
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock()) as core:
+                await attach_owner_cookie(ctx,payload)
+            core.assert_not_awaited()
+            self.assertEqual(payload["overrides"],{"quality":"720p"})
+            for extra in ({"quality":"--force"},{"quality":"720p","format":"bad"},
+                          {"quality":"720p","cookies_file":"bob.txt"},{"quality":"720p","extra_args":[]}):
+                with self.assertRaises(HTTPException) as error:
+                    await job_submission(ctx,{**req,"overrides":extra})
+                self.assertEqual(error.exception.status_code,422)
+        asyncio.run(run())
+
+    def test_stop_checks_current_owner_before_forwarding(self):
+        from nextcloud_exapp.main import user_job_action
+        async def run():
+            request=Request({"type":"http","headers":[]})
+            for owner,engine,capable,code in [
+                ("bob","streamlink",True,404),("alice","yt-dlp",True,409),
+                ("alice","streamlink",False,409),
+            ]:
+                job={"id":"job-1","owner_id":owner,"engine":engine,"can_stop":capable}
+                with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value=job)) as core:
+                    with self.assertRaises(HTTPException) as error:
+                        await user_job_action("job-1","stop",request,context())
+                    self.assertEqual(error.exception.status_code,code)
+                    self.assertEqual(core.await_count,1)
+            job={"id":"job-1","owner_id":"alice","engine":"streamlink","can_stop":True}
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=[job,{**job,"can_stop":False,"stop_requested":True}])) as core:
+                result=await user_job_action("job-1","stop",request,context())
+                self.assertTrue(result["stop_requested"])
+                self.assertEqual(core.await_args_list[-1].args,("POST","jobs/job-1/stop"))
+        asyncio.run(run())

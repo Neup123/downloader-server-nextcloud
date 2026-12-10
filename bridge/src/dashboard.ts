@@ -1,11 +1,11 @@
 /** Native Nextcloud Dashboard widget; fetches only current signed-in user's jobs. */
-import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, downloadAmount } from './download-labels.mjs';
+import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, downloadAmount, recordingCanStop, recordingStopLabel } from './download-labels.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 type Oc = {generateUrl: (path: string) => string; requestToken?: string};
 type Job = {
   id: string; url: string; status: string; created_at: string;
-  owner_id?: string; engine?: string;
+  owner_id?: string; engine?: string; can_stop?:boolean; stop_requested?:boolean;
   progress?: {percent?: number; downloaded_bytes?: number; speed_bytes_per_second?: number};
   error?: string | null; log_text?: string;
   output_files?: {filename:string;size_bytes?:number;path?:string;verified?:boolean;file_id?:string|number}[];
@@ -150,10 +150,11 @@ function renderDashboard(element: HTMLElement) {
   element.replaceChildren(area);
   let active = true;
   let refreshing = false;
-  async function runAction(job: Job, action: 'cancel'|'retry'|'redeliver') {
+  async function runAction(job: Job, action: 'cancel'|'retry'|'redeliver'|'stop') {
     try {
       await api('/jobs/' + encodeURIComponent(job.id) + '/' + action, 'POST');
-      feedback.textContent = action === 'cancel' ? 'Download cancelled.' : 'Download queued.';
+      feedback.textContent = action === 'stop' ? 'Finalizing recording…'
+        : action === 'cancel' ? 'Download cancelled.' : 'Download queued.';
       await refresh();
     } catch (error) {
       feedback.textContent = error instanceof Error ? error.message : 'Could not update this download.';
@@ -228,17 +229,17 @@ function renderDashboard(element: HTMLElement) {
     if (!isTerminalJobState(job.status)) {
       const progress = elem('progress'); progress.className = 'mini-progress';
       progress.max = 100;
-      progress.value = Math.max(0, Math.min(100, Number(job.progress?.percent || 0)));
+      if (job.engine !== 'streamlink') progress.value = Math.max(0, Math.min(100, Number(job.progress?.percent || 0)));
       progress.setAttribute('aria-label', 'Progress for ' + downloadTitle(job));
       info.append(progress);
     }
     const actions = elem('div'); actions.className = 'job-actions';
     const operation = ['completed','skipped'].includes(job.status) ? 'redeliver'
-      : isTerminalJobState(job.status) ? 'retry' : 'cancel';
-    const rerun = elem('button', operation === 'redeliver' ? '↻' : operation === 'retry' ? '⟳' : '×');
+      : isTerminalJobState(job.status) ? 'retry' : recordingCanStop(job) ? 'stop' : 'cancel';
+    const rerun = elem('button', operation === 'redeliver' ? '↻' : operation === 'retry' ? '⟳' : operation === 'stop' ? '■' : '×');
     rerun.type = 'button';
     rerun.title = operation === 'redeliver' ? 'Deliver again'
-      : operation === 'retry' ? 'Try again' : 'Cancel download';
+      : operation === 'retry' ? 'Try again' : operation === 'stop' ? recordingStopLabel() : 'Cancel download';
     rerun.setAttribute('aria-label', rerun.title);
     rerun.addEventListener('click', () => {void runAction(job, operation);});
     actions.append(rerun);
@@ -256,6 +257,7 @@ function renderDashboard(element: HTMLElement) {
     if (query) item('Open in Files', () => {
       window.location.href = host.OC!.generateUrl('/apps/files/files') + query;
     });
+    if (operation === 'stop') item('Cancel download', () => {void runAction(job, 'cancel');});
     item('View details', () => showDetails(job));
     item('Copy source link', () => {void copySource(job);});
     item('Remove from history', () => {void (async () => {

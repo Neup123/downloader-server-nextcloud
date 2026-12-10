@@ -85,7 +85,7 @@ export function downloadAmount(input) {
 export function downloadSymbol(job) {
   if (job.engine === 'gallery-dl' || job.engine === 'get-sauce') return '▧';
   if (/\.(mp3|ogg|wav|flac)(?:$|\?)/i.test(job.url)) return '♫';
-  if (/\.(mp4|mkv|webm)(?:$|\?)/i.test(job.url) || job.engine === 'yt-dlp') return '▶';
+  if (/\.(mp4|mkv|webm)(?:$|\?)/i.test(job.url) || job.engine === 'yt-dlp' || job.engine === 'streamlink') return '▶';
   return '↓';
 }
 
@@ -94,6 +94,14 @@ export const SKIPPED_DETAIL = 'Download skipped: a file already exists in Nextcl
 /** @param {Job} job */
 export function downloadStatusDetail(job) {
   return job.status === 'skipped' ? SKIPPED_DETAIL : downloadStatus(job);
+}
+
+export function recordingCanStop(job) {
+  return job.engine === 'streamlink' && job.can_stop === true && job.stop_requested !== true;
+}
+
+export function recordingStopLabel() {
+  return t('downloader_bridge', 'Stop recording');
 }
 
 /** @param {Job} job */
@@ -111,6 +119,8 @@ export function downloadStatus(job) {
   });
   if (job.status === 'cancelled') return t('downloader_bridge', 'Cancelled');
   if (job.status === 'paused') return t('downloader_bridge', 'Paused');
+  if (job.status === 'downloading' && job.engine === 'streamlink') return job.stop_requested === true
+    ? t('downloader_bridge', 'Finalizing recording…') : t('downloader_bridge', 'Recording');
   if (job.status === 'downloading') return t('downloader_bridge', 'Downloading') +
     (percent === null ? '' : ' ' + percent.toFixed(0) + '%') +
     (Number(job.progress?.speed_bytes_per_second) > 0
@@ -123,6 +133,7 @@ export function downloadStatus(job) {
 /** Bubble has a dedicated percentage beside the pause button. */
 export function downloadBubbleStatus(job) {
   if (job.status !== 'downloading') return downloadStatus(job);
+  if (job.engine === 'streamlink') return downloadStatus(job);
   const speed = Number(job.progress?.speed_bytes_per_second);
   return t('downloader_bridge', 'Downloading') + (Number.isFinite(speed) && speed > 0
     ? ' · ' + downloadAmount(speed) + '/s' : '');

@@ -25,7 +25,7 @@ test('Nextcloud Hebrew JavaScript and PHP catalog forms are identical',()=>{
 });
 
 test('Library labels resolve through the same Nextcloud domain and catalog',()=>{
-  assert.match(library,/downloadSymbol, t \} from '\.\/download-labels\.mjs'/);
+  assert.match(library,/downloadSymbol, .* t \} from '\.\/download-labels\.mjs'/);
   const matches=[...library.matchAll(/t\('downloader_bridge', '([^']+)'/g)];
   assert.ok(matches.length>=35,'A full Library screen must not fall back to unlocalized raw labels');
   for(const match of matches){
@@ -46,6 +46,8 @@ test('shared status labels use native user-language translation when provided',(
     assert.equal(downloadStatus(source),'ממתין בתור');
     assert.equal(downloadStatus({...source,status:'failed',error:'No connection'}),'ההורדה נכשלה — No connection');
     assert.equal(downloadStatus({...source,status:'downloading'}),'בהורדה');
+    assert.equal(downloadStatus({...source,status:'downloading',engine:'streamlink'}),'בהקלטה');
+    assert.equal(downloadStatus({...source,status:'downloading',engine:'streamlink',stop_requested:true}),'ההקלטה נשמרת…');
     assert.equal(downloadBubbleStatus({...source,status:'paused'}),'מושהה');
     assert.equal(downloadTitle({id:'a',status:'queued',url:'not-a-url'}),'הורדה');
   } finally {
