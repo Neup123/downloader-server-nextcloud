@@ -58,6 +58,18 @@ export function localizedNumber(value, digits = 0, group = true) {
   return numberFormatter({minimumFractionDigits:digits, maximumFractionDigits:digits, useGrouping:group}).format(value);
 }
 
+/**
+ * Format timestamps using Nextcloud's regional locale, not the browser's
+ * default locale (which can differ from the user's Nextcloud preference).
+ * Invalid or missing timestamps return an empty string for caller fallback.
+ */
+export function localizedDateTime(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleString(regionalLocale(Intl.DateTimeFormat));
+}
+
 /** Core JobCard-compatible byte display. */
 export function downloadAmount(input) {
   const n = Number(input);
