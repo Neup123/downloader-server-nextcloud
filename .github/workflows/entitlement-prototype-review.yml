@@ -1,0 +1,36 @@
+name: Entitlement prototype visual review
+
+on:
+  pull_request:
+    branches: [integration]
+    paths:
+      - "prototypes/nextcloud-admin-entitlements.html"
+      - "tests/admin_entitlement_visual_review.py"
+      - "tests/test_nextcloud_admin_entitlement_prototype.py"
+      - ".github/workflows/entitlement-prototype-review.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Static mock boundary
+        run: python3 -m unittest discover -s tests -p test_nextcloud_admin_entitlement_prototype.py
+      - name: Install existing browser test dependency
+        run: |
+          python3 -m pip install --disable-pip-version-check playwright==1.57.0
+          google-chrome --version
+      - name: Actual CDN-styled browser review
+        run: python3 tests/admin_entitlement_visual_review.py
+      - name: Retain visual review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entitlement-prototype-visual-evidence
+          path: prototype-visual-evidence/
+          if-no-files-found: warn
