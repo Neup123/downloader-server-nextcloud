@@ -299,7 +299,20 @@
     "Downloader is not enabled for this account.": "Downloader אינו מופעל עבור חשבון זה.",
     "Downloader personal settings": "הגדרות אישיות של Downloader",
     "Loading your own download preferences…": "טוען את העדפות ההורדה שלך…",
-    "Select up to {limit} distinct files.": "בחרו עד {limit} קבצים שונים."
+    "Select up to {limit} distinct files.": "בחרו עד {limit} קבצים שונים.",
+    "Checking download source…": "בודק את מקור ההורדה…",
+    "No Downloader source is associated with this file.": "לא משויך מקור של Downloader לקובץ זה.",
+    "Original download source": "מקור ההורדה המקורי",
+    "Filename": "שם הקובץ",
+    "Unknown": "לא ידוע",
+    "Downloaded by": "הורד על ידי",
+    "Downloaded on": "תאריך הורדה",
+    "Date unavailable": "תאריך לא זמין",
+    "Engine": "מנוע",
+    "Re-download from source": "הורדה חוזרת מהמקור",
+    "Use a secure browser to queue a re-download.": "השתמשו בחיבור דפדפן מאובטח כדי להוסיף הורדה חוזרת לתור.",
+    "Could not re-download source": "לא ניתן להוריד שוב מהמקור",
+    "Unable to check download source. Open Downloads to retry.": "לא ניתן לבדוק את מקור ההורדה. פתחו את ההורדות ונסו שוב."
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }
