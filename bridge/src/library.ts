@@ -3,10 +3,12 @@ import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuer
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
+import {appendCookieRemedy} from './cookie-remedy.mjs';
 
 type Job = {
   id:string;url:string;status:string;owner_id?:string;engine?:string;
   can_stop?:boolean;stop_requested?:boolean;progress?:{percent?:number};error?:string|null;log_text?:string;
+  failure_reason?:string|null;
   output_files?:Array<{filename:string;path?:string;verified?:boolean;file_id?:string|number}>;
 };
 type Page = {jobs: Job[]; next_offset: number|null};
@@ -120,6 +122,7 @@ function main() {
     const source=el('p','Source: '+job.url);source.style.overflowWrap='anywhere';
     dlg.append(heading,el('p',downloadStatusDetail(job)),source);
     if (job.error) dlg.append(el('p',job.error));
+    appendCookieRemedy(dlg,job,path=>oc()!.generateUrl(path));
     for (const file of job.output_files||[]) {
       dlg.append(el('p',file.filename+(file.verified?' · Verified':file.skipped?' · Skipped':' · Awaiting verification')));
     }

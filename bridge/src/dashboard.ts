@@ -2,12 +2,14 @@
 import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, downloadAmount, recordingCanStop, recordingStopLabel } from './download-labels.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
+import {appendCookieRemedy} from './cookie-remedy.mjs';
 type Oc = {generateUrl: (path: string) => string; requestToken?: string};
 type Job = {
   id: string; url: string; status: string; created_at: string;
   owner_id?: string; engine?: string; can_stop?:boolean; stop_requested?:boolean;
   progress?: {percent?: number; downloaded_bytes?: number; speed_bytes_per_second?: number};
   error?: string | null; log_text?: string;
+  failure_reason?: string | null;
   output_files?: {filename:string;size_bytes?:number;path?:string;verified?:boolean;file_id?:string|number}[];
 };
 type Dashboard = {register: (id: string, render: (el: HTMLElement) => void) => void};
@@ -177,6 +179,7 @@ function renderDashboard(element: HTMLElement) {
     source.style.overflowWrap = 'anywhere';
     dialog.append(heading, status, source);
     if (job.error) dialog.append(elem('p', job.error));
+    appendCookieRemedy(dialog,job,path=>host.OC!.generateUrl(path));
     if (job.output_files?.length) {
       dialog.append(elem('h3', 'Delivered files'));
       for (const file of job.output_files) {

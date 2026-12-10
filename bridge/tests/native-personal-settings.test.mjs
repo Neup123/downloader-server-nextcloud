@@ -104,7 +104,7 @@ test('folder reset, per-type overrides and inherited routes retain their saving 
 });
 
 test('site cookie vault is mounted in Advanced settings with owner-scoped API and no secret rehydration',()=>{
-  assert.match(js,/renderCookieVault\(advanced,api\)/);
+  assert.match(js,/renderCookieVault\(advanced,api,targetSite\)/);
   assert.match(vault,/Site cookies/);
   assert.match(vault,/Get cookies\.txt LOCALLY/);
   assert.match(vault,/cclelndahbckbenkjhflpdbgdldlbecc/);
