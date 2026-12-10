@@ -1,12 +1,12 @@
 /** Native Nextcloud Library view; API always uses signed AppAPI identity. */
-import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, t } from './download-labels.mjs';
+import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
 type Job = {
   id:string;url:string;status:string;owner_id?:string;engine?:string;
-  progress?:{percent?:number};error?:string|null;log_text?:string;
+  can_stop?:boolean;stop_requested?:boolean;progress?:{percent?:number};error?:string|null;log_text?:string;
   output_files?:Array<{filename:string;path?:string;verified?:boolean;file_id?:string|number}>;
 };
 type Page = {jobs: Job[]; next_offset: number|null};
@@ -152,7 +152,7 @@ function main() {
     dlg.addEventListener('close',()=>dlg.remove(),{once:true});
     dlg.showModal();
   }
-  async function runAction(job:Job,operation:'retry'|'redeliver'|'cancel') {
+  async function runAction(job:Job,operation:'retry'|'redeliver'|'cancel'|'stop') {
     try {
       await api('/jobs/'+encodeURIComponent(job.id)+'/'+operation,'POST');
       feedback.textContent=t('downloader_bridge', 'Download updated.');
@@ -178,7 +178,7 @@ function main() {
     info.append(title,status);
     if (!isTerminalJobState(job.status)){
       const bar=el('progress');bar.className='library-progress';bar.max=100;
-      bar.value=Math.max(0,Math.min(100,Number(job.progress?.percent||0)));
+      if(job.engine!=='streamlink')bar.value=Math.max(0,Math.min(100,Number(job.progress?.percent||0)));
       bar.setAttribute('aria-label',t('downloader_bridge', 'Download progress'));
       info.append(bar);
     }
@@ -197,6 +197,7 @@ function main() {
     if(query)control(t('downloader_bridge', 'Open in Files'),()=>{
       window.location.href=oc()!.generateUrl('/apps/files/files')+query;
     });
+    if(recordingCanStop(job))control(recordingStopLabel(),()=>{void runAction(job,'stop');});
     const op=['completed','skipped'].includes(job.status)?'redeliver':(isTerminalJobState(job.status)?'retry':'cancel');
     control(op==='redeliver'?t('downloader_bridge', 'Deliver again'):op==='retry'?t('downloader_bridge', 'Try again'):t('downloader_bridge', 'Cancel download'),
       ()=>{void runAction(job,op);});

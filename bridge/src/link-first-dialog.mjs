@@ -17,6 +17,11 @@ export function looksLikeDirectFile(url) {
     return ['http:', 'https:'].includes(parsed.protocol) && DIRECT.test(parsed.pathname);
   } catch { return false; }
 }
+export function recordingPreview(preview) {
+  return preview?.kind==='video' && preview.recording_engine==='streamlink'
+    && preview.is_live!==false && (preview.live_status==null||preview.live_status==='is_live')
+    && (preview.is_live===true||preview.live_status==='is_live');
+}
 export function classifyPreview(url, preview) {
   const input = url.trim();
   if (/^magnet:\?/i.test(input) || (() => {
@@ -35,6 +40,7 @@ export function classifyPreview(url, preview) {
     return 'playlist';
   }
   if (preview.kind === 'video') {
+    if(recordingPreview(preview))return 'video';
     const formats = Array.isArray(preview.formats) ? preview.formats : [];
     // A missing or blank codec field is unknown, never proof of video/audio.
     // Check every format: modern split streams have separate video-only formats.
@@ -368,7 +374,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     download.disabled=!available() || !validIdentity || (['playlist','channel','gallery','manga','torrent'].includes(kind) && selected.size===0);
     buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource!=='magnet');
   }
-  function mediaControls(settingsValue, soundOnly=false, checkbox=true) {
+  function mediaControls(settingsValue, soundOnly=false, checkbox=true, recording=false) {
     const media=e('div','','dl-media-row');
     if (checkbox) {
       audioOnly=e('input'); audioOnly.type='checkbox'; audioOnly.checked=false;
@@ -379,7 +385,9 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     quality=qualityPicker;
     const update=()=>{
       const audio=soundOnly || Boolean(audioOnly?.checked);
-      const options=audio
+      const options=recording
+        ? [['best',t('downloader_bridge', 'Best quality')],['1080','1080p'],['720','720p'],['480','480p']]
+        : audio
         ? [['best',t('downloader_bridge', 'Best quality')],['192',t('downloader_bridge', 'Up to 192 kbps')],['128',t('downloader_bridge', 'Up to 128 kbps')],['small',t('downloader_bridge', 'Smallest audio')]]
         : [['best',t('downloader_bridge', 'Best quality')],['1080',t('downloader_bridge', 'Up to 1080p')],['720',t('downloader_bridge', 'Up to 720p')],['480',t('downloader_bridge', 'Up to 480p')]];
       qualityPicker.replaceChildren(...options.map(([value,label])=>{
@@ -936,6 +944,10 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       advanced=e('details','','dl-options');
       advanced.append(e('summary',t('downloader_bridge', 'Advanced')));
       details.append(advanced);
+    }else if(kind==='video' && recordingPreview(preview)){
+      // Live recording supports only its original stream and exact quality.
+      // Do not display subtitle, audio conversion or container promises.
+      details.append(mediaControls(prefs,false,false,true));
     }else if(kind==='audio'){
       const media=mediaControls(prefs,true,false);
       advanced=advancedVideo([],true);
@@ -1023,6 +1035,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     try{
       body=filesJobRequest(target,folder,quality?.value||'best',audio,{
         kind,container:container?.value||'original',
+        ...(kind==='video'&&recordingPreview(preview)?{recordingEngine:'streamlink'}:{}),
         subtitles:Boolean(subtitles?.checked),subtitleLanguage:subtitleLanguage?.value||
           (navigator.language||'en').split('-')[0].toLowerCase(),
         selectedIndices:[...selected],cbz:cbz?.checked,
