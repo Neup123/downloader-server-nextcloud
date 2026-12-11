@@ -84,6 +84,8 @@ test('verified Bilibili playlist maps only bounded selected parts to BBDown',()=
     {kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1]}));
   assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[10000]}));
   assert.throws(()=>filesJobRequest(url,null,'1080',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1]}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1],submissionId:'bad'}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1],manifestEngine:'n-m3u8dl-re'}));
 });
 
 test('nine content types are never inferred from fabricated metadata',()=>{
