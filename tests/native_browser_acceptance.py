@@ -475,6 +475,61 @@ def check_raw_manifest_controls(page) -> None:
         page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
 
 
+def check_bbdown_playlist_picker(page) -> None:
+    """Real native dialog with a verified Core-preview and submission fixture."""
+    submissions = []
+    source_url = "https://www.bilibili.com/video/BV1UT4y1Q7GV/"
+
+    def preview(route):
+        route.fulfill(json={"extractor": "BiliBili", "kind": "playlist", "title": "Fixture",
+                            "bbdown_engine": "bbdown", "offset": 0,
+                            "entries": [{"index": 1, "title": "Part 1"},
+                                        {"index": 2, "title": "Part 2"}],
+                            "has_more": False, "next_offset": None})
+
+    def engines(route):
+        route.fulfill(json=[{"name": "bbdown", "installed": True,
+                            "enabled": True, "available": True}])
+
+    def submit(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=422, json={"detail": "Synthetic submission captured"})
+
+    page.route("**/user/api/media-preview", preview)
+    page.route("**/user/api/engines", engines)
+    page.route("**/user/api/jobs", submit)
+    try:
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_be_visible(timeout=25_000)
+        trigger.click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        dialog.get_by_role("textbox", name="Source link").fill(source_url)
+        rows = dialog.locator(".dl-playlist-item")
+        expect(rows).to_have_count(2, timeout=20_000)
+        rows.nth(0).locator("input[type=checkbox]").uncheck()
+        expect(dialog.get_by_text("Audio only", exact=True)).to_have_count(0)
+        download = dialog.get_by_role("button", name="Download", exact=True)
+        expect(download).to_be_enabled(timeout=20_000)
+        with page.expect_response(lambda response: response.url.endswith("/user/api/jobs")
+                                  and response.request.method == "POST"):
+            download.click()
+        assert submissions[-1]["engine"] == "bbdown"
+        assert submissions[-1]["overrides"] == {"quality": "best", "pages": "2"}
+        print("Real Chromium: verified Bilibili playlist maps part 2 to BBDown PASS", flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute("**/user/api/media-preview", preview)
+        page.unroute("**/user/api/engines", engines)
+        page.unroute("**/user/api/jobs", submit)
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+
+
 def check_preview_metadata_localization(page) -> None:
     """Installed preview UI with localized dates, durations and unchanged entry order.
 
@@ -1273,6 +1328,7 @@ def main() -> None:
             check_subtitle_layout(page)
             check_live_recording_controls(page)
             check_raw_manifest_controls(page)
+            check_bbdown_playlist_picker(page)
             check_preview_metadata_localization(page)
             check_gallery_identity_selector(page)
             check_torrent_selector(page)

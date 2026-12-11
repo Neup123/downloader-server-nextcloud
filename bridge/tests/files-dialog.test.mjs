@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {SKIPPED_DETAIL, recordingCanStop, downloadStatus, downloadBubbleStatus} from '../src/download-labels.mjs';
 import {filesJobRequest, selectedMediaFormat, playlistIndices} from '../src/files-dialog-payload.mjs';
-import {classifyPreview, looksLikeDirectFile, recordingPreview, chooseFiltered, previewRows, previewMeta,
+import {classifyPreview, looksLikeDirectFile, recordingPreview, bbdownPlaylistPreview, bbdownAvailable, chooseFiltered, previewRows, previewMeta,
   appendPreviewPage, localizedPreviewDate, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
   shouldDisableSubtitleLanguage} from '../src/link-first-dialog.mjs';
 
@@ -67,6 +67,25 @@ test('playlist all-selected maps to one yt-dlp job and bounded item indices',()=
   assert.match(dialog,/for\(const row of choices\)selected\.add\(row\.index\)/);
   assert.equal(playlistIndices(Array.from({length:115},(_,i)=>i+1)),'1-115');
   assert.match(dialog,/playlistAutoSelect/);
+});
+
+test('verified Bilibili playlist maps only bounded selected parts to BBDown',()=>{
+  const url='https://www.bilibili.com/video/BV1UT4y1Q7GV/';
+  const preview={kind:'playlist',extractor:'BiliBili',bbdown_engine:'bbdown',entries:[{index:1},{index:2}]};
+  assert.equal(bbdownPlaylistPreview(preview),true);
+  assert.equal(bbdownPlaylistPreview({...preview,bbdown_engine:null}),false);
+  assert.equal(bbdownPlaylistPreview({...preview,entries:[{index:10000}]}),false);
+  assert.equal(bbdownAvailable([{name:'bbdown',installed:true,enabled:true,available:true}]),true);
+  assert.equal(bbdownAvailable([{name:'bbdown',installed:true,enabled:false,available:true}]),false);
+  assert.deepEqual(filesJobRequest(url,'Movies','best',false,{
+    kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[2,1],
+  }),{url,engine:'bbdown',content_type:'video',folder:'Movies',overrides:{quality:'best',pages:'1,2'}});
+  assert.throws(()=>filesJobRequest('https://bilibili.com.evil.example/video/BV1UT4y1Q7GV/',null,'best',false,
+    {kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1]}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[10000]}));
+  assert.throws(()=>filesJobRequest(url,null,'1080',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1]}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1],submissionId:'bad'}));
+  assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'playlist',bbdownEngine:'bbdown',selectedIndices:[1],manifestEngine:'n-m3u8dl-re'}));
 });
 
 test('nine content types are never inferred from fabricated metadata',()=>{
