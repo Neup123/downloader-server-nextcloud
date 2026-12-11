@@ -346,6 +346,36 @@ class LiveRecordingGatewayTests(TestCase):
         asyncio.run(run())
 
 
+class BbdownGatewayTests(TestCase):
+    def test_signed_bilibili_selection_is_bounded_and_owner_scoped(self):
+        req={"url":"https://www.bilibili.com/video/BV1UT4y1Q7GV/", "engine":"bbdown",
+             "content_type":"video", "folder":"Downloads",
+             "overrides":{"quality":"best", "pages":"1,3-5"}}
+        ctx=context()
+        async def run():
+            payload=await job_submission(ctx,req)
+            self.assertEqual(payload["owner_id"],"alice")
+            self.assertEqual(payload["overrides"],req["overrides"])
+            from nextcloud_exapp.user import scoped_cookie_filename
+            own=scoped_cookie_filename("alice", "bilibili.com.txt")
+            other=scoped_cookie_filename("bob", "bilibili.com.txt")
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value=[
+                {"filename":other},{"filename":own},
+            ])):
+                await attach_owner_cookie(ctx,payload)
+            self.assertEqual(payload["overrides"]["cookies_file"],own)
+            for bad in (
+                {"quality":"1080p","pages":"1"},
+                {"quality":"best","pages":"1;--debug"},
+                {"quality":"best","pages":"10000"},
+                {"quality":"best","pages":"1","cookies_file":"bob.txt"},
+                {"quality":"best","pages":""},
+            ):
+                with self.assertRaises(HTTPException):
+                    await job_submission(ctx,{**req,"overrides":bad})
+        asyncio.run(run())
+
+
 class RawManifestGatewayTests(TestCase):
     def test_signed_manifest_submission_is_exact_and_never_uses_saved_engine_flags(self):
         req={"url":"https://example.org/fixture.mpd", "engine":"n-m3u8dl-re",

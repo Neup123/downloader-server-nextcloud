@@ -78,6 +78,25 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
     if(folder!==null)result.folder=folder;
     return result;
   }
+  if(options.bbdownEngine==='bbdown'){
+    let parsed;
+    try { parsed=new URL(url); } catch { throw new Error('Invalid Bilibili link.'); }
+    const host=parsed.hostname.toLowerCase().replace(/\.$/,'');
+    if(kind!=='playlist'||audioOnly||quality!=='best'||options.subtitles===true||
+       (options.container && options.container!=='original')||
+       !['http:','https:'].includes(parsed.protocol)||parsed.username||parsed.password||
+       !(host==='bilibili.com'||host.endsWith('.bilibili.com'))||
+       !/^\/video\/BV[A-Za-z0-9]+\/?$/.test(parsed.pathname))
+      throw new Error('Invalid Bilibili playlist selection.');
+    const indices=options.selectedIndices;
+    if(!Array.isArray(indices)||indices.some(index=>!Number.isInteger(index)||index<1||index>9999))
+      throw new Error('Invalid Bilibili part selection.');
+    const pages=playlistIndices(indices);
+    if(pages.length>512)throw new Error('Select fewer separate items.');
+    const result={url,engine:'bbdown',content_type:'video',overrides:{quality:'best',pages}};
+    if(folder!==null)result.folder=folder;
+    return result;
+  }
   const media = !['auto','direct','torrent'].includes(kind);
   const container = options.container || 'original';
   const recording = options.recordingEngine === 'streamlink';

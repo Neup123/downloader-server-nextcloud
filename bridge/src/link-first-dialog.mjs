@@ -29,6 +29,15 @@ export function rawManifestAvailable(inventory) {
   return Array.isArray(inventory)&&inventory.some(row=>row?.name==='n-m3u8dl-re'
     &&row.installed===true&&row.enabled===true&&row.available===true);
 }
+export function bbdownPlaylistPreview(preview) {
+  return preview?.kind==='playlist' && preview.extractor==='BiliBili' &&
+    preview.bbdown_engine==='bbdown' && Array.isArray(preview.entries) && preview.entries.length>0 &&
+    preview.entries.every(row=>Number.isInteger(row?.index)&&row.index>=1&&row.index<=9999);
+}
+export function bbdownAvailable(inventory) {
+  return Array.isArray(inventory)&&inventory.some(row=>row?.name==='bbdown' &&
+    row.installed===true&&row.enabled===true&&row.available===true);
+}
 function manifestPreview(preview) {
   return preview?.kind==='video'&&preview.manifest_engine==='n-m3u8dl-re';
 }
@@ -521,7 +530,8 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       const result=await api('/media-preview','POST',{url:urlAtStart,max_entries:PAGE,offset:next,
         ...(gallery?{engine:'gallery-dl'}:{})});
       if(token!==generation || urlAtStart!==currentUrl || closed)return;
-      if(result.offset!==next || (gallery&&!galleryPreviewIsSelectable(result,true)))
+      if(result.offset!==next || (gallery&&!galleryPreviewIsSelectable(result,true)) ||
+         (bbdownPlaylistPreview(preview)&&!bbdownPlaylistPreview(result)))
         throw new Error('Preview page did not match requested extractor or offset');
       const page=appendPreviewPage(choices,result,next);
       choices=page.rows;
@@ -972,6 +982,9 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       // Live recording supports only its original stream and exact quality.
       // Do not display subtitle, audio conversion or container promises.
       details.append(mediaControls(prefs,false,false,true));
+    }else if(kind==='playlist' && bbdownPlaylistPreview(preview)){
+      // Only automatic quality is exposed until owner-specific membership
+      // requirements can be determined without guessing from the URL.
     }else if(kind==='audio'){
       const media=mediaControls(prefs,true,false);
       advanced=advancedVideo([],true);
@@ -1034,6 +1047,16 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     try{
       original=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0});
       if(token!==generation||closed)return;
+      if(bbdownPlaylistPreview(original)){
+        try {
+          const inventory=await api('/engines');
+          if(token!==generation||closed)return;
+          if(!bbdownAvailable(inventory))original={...original,bbdown_engine:null};
+        }catch{
+          if(token!==generation||closed)return;
+          original={...original,bbdown_engine:null};
+        }
+      }
       detected=classifyPreview(value,original);
     }catch(error){
       if(token!==generation||closed)return;
@@ -1075,6 +1098,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         kind,container:container?.value||'original',
         ...(kind==='video'&&recordingPreview(preview)?{recordingEngine:'streamlink'}:{}),
         ...(kind==='video'&&manifestPreview(preview)?{manifestEngine:'n-m3u8dl-re'}:{}),
+        ...(kind==='playlist'&&bbdownPlaylistPreview(preview)?{bbdownEngine:'bbdown'}:{}),
         subtitles:Boolean(subtitles?.checked),subtitleLanguage:subtitleLanguage?.value||
           (navigator.language||'en').split('-')[0].toLowerCase(),
         selectedIndices:[...selected],cbz:cbz?.checked,
