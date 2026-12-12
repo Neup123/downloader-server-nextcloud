@@ -14,8 +14,8 @@ test('dialog direction follows RTL document language or body without misclassify
   assert.equal(dialogDirection('hebrew','ltr'),'ltr');
 });
 
-test('torrent view indicator and closed chevron follow real LTR and RTL geometry',t=>{
-  const browser=['google-chrome','chromium','chromium-browser'].find(name=>{
+test('torrent view indicator and closed chevron follow real LTR and RTL geometry',async t=>{
+  const browser=[process.env.CHROME_BIN,'google-chrome','chromium','chromium-browser'].filter(Boolean).find(name=>{
     const r=spawnSync(name,['--version'],{encoding:'utf8'});
     return !r.error&&r.status===0;
   });
@@ -42,6 +42,16 @@ test('torrent view indicator and closed chevron follow real LTR and RTL geometry
       return {dir:row.dir,view:row.querySelector('.dl-segmented-toggle').dataset.view,
         delta:Math.abs((slider.left+slider.width/2)-(selected.left+selected.width/2)),b:chevron.b};
     });document.body.dataset.result=encodeURIComponent(JSON.stringify(rows));</script>`;
+  let rows;
+  if(process.env.PLAYWRIGHT_CORE_PATH){
+    const {chromium}=await import(process.env.PLAYWRIGHT_CORE_PATH);
+    const instance=await chromium.launch({executablePath:browser,headless:true,
+      args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--single-process','--no-zygote']});
+    try {
+      const page=await instance.newPage();await page.setContent(html);
+      rows=JSON.parse(decodeURIComponent(await page.locator('body').getAttribute('data-result')));
+    } finally {await instance.close();}
+  } else {
   const dir=mkdtempSync(join(tmpdir(),'torrent-rtl-'));
   try {
     const path=join(dir,'fixture.html');writeFileSync(path,html);
@@ -49,10 +59,12 @@ test('torrent view indicator and closed chevron follow real LTR and RTL geometry
       '--disable-background-networking','--dump-dom','file://'+path],{encoding:'utf8',timeout:20000,maxBuffer:2*1024*1024});
     assert.equal(r.status,0,r.stderr||String(r.error));
     const match=r.stdout.match(/data-result="([^"]+)"/);assert.ok(match,'No browser geometry result');
-    const rows=JSON.parse(decodeURIComponent(match[1]));assert.equal(rows.length,4);
-    for(const row of rows){
-      assert.ok(row.delta<2,JSON.stringify(row));
-      assert.ok(row.dir==='rtl'?row.b>0.7:row.b< -0.7,JSON.stringify(row));
-    }
+    rows=JSON.parse(decodeURIComponent(match[1]));
   } finally {rmSync(dir,{recursive:true,force:true});}
+  }
+  assert.equal(rows.length,4);
+  for(const row of rows){
+    assert.ok(row.delta<2,JSON.stringify(row));
+    assert.ok(row.dir==='rtl'?row.b>0.7:row.b< -0.7,JSON.stringify(row));
+  }
 });
