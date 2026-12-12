@@ -34,7 +34,7 @@ test('Files-ready completion is a separate verified terminal notification', () =
   assert.match(bridge, /&& isTerminalJobState\(job\.status\)/);
   assert.match(bridge, /job\.status==='completed'/);
   assert.match(bridge, /Download complete\. Open it in Nextcloud Files\./);
-  assert.match(bridge, /SKIPPED_DETAIL/);
+  assert.match(bridge, /downloadStatusDetail\(\{\.\.\.job,status:'skipped'\}\)/);
   assert.match(SKIPPED_DETAIL, /Download skipped: a file already exists in Nextcloud Files/);
   assert.doesNotMatch(DOWNLOAD_QUEUED_MESSAGE, /saved|completed|delivered|added to Files/i);
 });
