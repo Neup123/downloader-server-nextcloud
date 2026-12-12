@@ -78,9 +78,8 @@ test('all literal native bridge translations have matching Hebrew catalog entrie
     }
   }
   assert.ok(jsCalls>=250,'Native JS extraction unexpectedly empty/incomplete');
-  // Main currently owns three literal PHP translations in the personal
-  // settings template. Keep the lower bound tied to the promoted surface;
-  // additional Activity/Search translations can raise it when they land.
-  assert.ok(phpCalls>=3,'Native PHP extraction unexpectedly empty/incomplete');
+  // Main owns the personal-settings template and localized unified-search
+  // provider. Keep the lower bound tied to the promoted PHP surface.
+  assert.ok(phpCalls>=18,'Native PHP extraction unexpectedly empty/incomplete');
   console.log('Native catalog extraction: '+sourceFiles.length+' JS/TS and '+phpFiles.length+' PHP files; '+jsCalls+' JS and '+phpCalls+' PHP literal calls; '+seen.size+' unique referenced keys PASS');
 });

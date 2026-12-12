@@ -5,6 +5,7 @@ namespace OCA\DownloaderBridge\Search;
 
 use OCP\Config\IUserConfig;
 use OCP\IAppConfig;
+use OCP\IL10N;
 use OCP\IGroupManager;
 use OCP\IUser;
 use OCP\IURLGenerator;
@@ -26,6 +27,7 @@ final class DownloadsProvider implements IProvider {
         private IAppConfig $appConfig,
         private IGroupManager $groupManager,
         private IURLGenerator $urlGenerator,
+        private IL10N $l10n,
     ) {
     }
 
@@ -34,7 +36,7 @@ final class DownloadsProvider implements IProvider {
     }
 
     public function getName(): string {
-        return 'Downloads';
+        return $this->l10n->t('Downloads');
     }
 
     public function getOrder(string $route, array $routeParameters): ?int {
@@ -44,7 +46,7 @@ final class DownloadsProvider implements IProvider {
     public function search(IUser $user, ISearchQuery $query): SearchResult {
         $uid = $user->getUID();
         if (!$this->entitled($uid)) {
-            return SearchResult::complete('Downloads', []);
+            return SearchResult::complete($this->getName(), []);
         }
         // The AppAPI preferences_ex interface writes lazy user config under
         // the ExApp ID using Nextcloud's standard IUserConfig storage.
@@ -53,11 +55,11 @@ final class DownloadsProvider implements IProvider {
         );
         $items = json_decode($json, true);
         if (!is_array($items)) {
-            return SearchResult::complete('Downloads', []);
+            return SearchResult::complete($this->getName(), []);
         }
         $term = trim($query->getTerm());
         if ($term === '') {
-            return SearchResult::complete('Downloads', []);
+            return SearchResult::complete($this->getName(), []);
         }
         $limit = max(1, min(50, $query->getLimit()));
         $results = [];
@@ -65,16 +67,17 @@ final class DownloadsProvider implements IProvider {
             if (!is_array($item) || !is_string($item['id'] ?? null)) {
                 continue;
             }
-            $title = (string)($item['title'] ?? 'Download');
+            $title = (string)($item['title'] ?? $this->l10n->t('Download'));
             $status = (string)($item['status'] ?? '');
             $engine = (string)($item['engine'] ?? '');
             $filenames = array_filter($item['files'] ?? [], 'is_string');
-            $haystack = implode(' ', [$title, $status, $engine, ...$filenames]);
+            $statusLabel = $this->statusLabel($status);
+            $haystack = implode(' ', [$title, $status, $statusLabel, $engine, ...$filenames]);
             if (mb_stripos($haystack, $term) === false) {
                 continue;
             }
             $filename = count($filenames) > 0 ? implode(', ', array_slice($filenames, 0, 2)) : $title;
-            $subline = trim($status . ' · ' . $engine . ' · ' . $filename);
+            $subline = trim($statusLabel . ' · ' . $engine . ' · ' . $filename);
             $route = '/apps/downloader_bridge/library?job='
                 . rawurlencode($item['id']);
             $url = $this->urlGenerator->getAbsoluteURL($route);
@@ -85,7 +88,26 @@ final class DownloadsProvider implements IProvider {
                 break;
             }
         }
-        return SearchResult::complete('Downloads', $results);
+        return SearchResult::complete($this->getName(), $results);
+    }
+
+    /** Metadata-only labels: completion here does not certify verified delivery. */
+    private function statusLabel(string $status): string {
+        return match ($status) {
+            'cancelled' => $this->l10n->t('Cancelled'),
+            'completed' => $this->l10n->t('Completed'),
+            'delivering' => $this->l10n->t('Delivering to your destination'),
+            'downloading' => $this->l10n->t('Downloading'),
+            'extracting' => $this->l10n->t('Extracting'),
+            'failed' => $this->l10n->t('Download failed'),
+            'paused' => $this->l10n->t('Paused'),
+            'post-processing' => $this->l10n->t('Post-processing'),
+            'queued' => $this->l10n->t('Queued'),
+            'skipped' => $this->l10n->t('Skipped'),
+            'starting' => $this->l10n->t('Starting'),
+            '' => $this->l10n->t('Pending'),
+            default => $this->l10n->t('Unknown status: %s', [$status]),
+        };
     }
 
     private function entitled(string $uid): bool {
