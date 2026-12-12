@@ -109,6 +109,10 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
   // div passed into the real renderDashboard() implementation.
   function setup() {
     window.OC = {generateUrl: path => path};
+    window.t = (app, key, replacements = {}) => {
+      if (app !== 'downloader_bridge') throw new Error('Unexpected translation domain');
+      return ('עברית:' + key).replace(/\{(\w+)\}/g, (_, name) => replacements[name] ?? '{' + name + '}');
+    };
     window.OCA = {Dashboard: {register(id, render) { window.mountDashboard = render; }}};
     window.fetch = async () => ({
       ok: true,
@@ -128,6 +132,8 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
         const area = document.querySelector('.downloader-dashboard-content');
         const input = area.querySelector('input');
         const button = area.querySelector('button[type="submit"]');
+        const history = area.querySelector('a');
+        const label = area.querySelector('label');
         const list = area.querySelector('.job-list');
         const panelRect = panel.getBoundingClientRect();
         const inputRect = input.getBoundingClientRect();
@@ -144,6 +150,11 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
           areaHeight: area.getBoundingClientRect().height,
           inputHeight: inputRect.height,
           buttonHeight: buttonRect.height,
+          direction: getComputedStyle(area).direction,
+          historyText: history.textContent,
+          labelText: label.firstChild.textContent,
+          submitText: button.textContent,
+          inputLabel: input.getAttribute('aria-label'),
           inputClickable: target === input,
           inputInside: inputRect.top >= panelRect.top && inputRect.bottom <= panelRect.bottom,
           buttonInside: buttonRect.top >= panelRect.top && buttonRect.bottom <= panelRect.bottom,
@@ -157,7 +168,7 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
   }
 
   const html = [
-    '<!doctype html><html><head><meta charset="utf-8">',
+    '<!doctype html><html dir="rtl"><head><meta charset="utf-8">',
     '<style>body{margin:0;padding:16px}',
     '.panel{width:400px;height:528px;box-sizing:border-box;display:block;background:white}',
     '.panel--heading{height:88px;flex:0 0 88px}',
@@ -192,6 +203,11 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
       assert.equal(layout[key], true, key + ' failed: ' + JSON.stringify(layout));
     }
     assert.equal(layout.overflowY, 'auto');
+    assert.equal(layout.direction, 'rtl');
+    assert.equal(layout.historyText, 'עברית:Open history');
+    assert.equal(layout.labelText, 'עברית:Quick download link');
+    assert.equal(layout.submitText, 'עברית:Review download');
+    assert.equal(layout.inputLabel, 'עברית:Link to download into my Files');
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
