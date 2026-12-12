@@ -5,6 +5,14 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import vm from 'node:vm';
+import {dialogDirection} from '../src/link-first-dialog.mjs';
+
+test('dialog direction follows RTL document language or body without misclassifying LTR languages',()=>{
+  for(const language of ['he','he-IL','ar_EG','fa','ur-PK','IW'])assert.equal(dialogDirection(language,'ltr'),'rtl',language);
+  for(const language of ['en','de-DE','es',''])assert.equal(dialogDirection(language,'ltr'),'ltr',language);
+  assert.equal(dialogDirection('en','rtl'),'rtl');
+  assert.equal(dialogDirection('hebrew','ltr'),'ltr');
+});
 
 test('torrent view indicator and closed chevron follow real LTR and RTL geometry',t=>{
   const browser=['google-chrome','chromium','chromium-browser'].find(name=>{
