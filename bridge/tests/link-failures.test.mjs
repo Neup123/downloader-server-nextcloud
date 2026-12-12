@@ -33,12 +33,14 @@ function fakeDocument() {
       remove() {},
     };
   }
-  return {createElement, body: createElement('body')};
+  return {createElement, body: createElement('body'), documentElement:{lang:'en'}};
 }
 
 async function detectedDialog(link, preview) {
   const previous=globalThis.document;
+  const previousStyle=globalThis.getComputedStyle;
   globalThis.document=fakeDocument();
+  globalThis.getComputedStyle=()=>({direction:'ltr'});
   try {
     const dialog=showLinkDialog({
       folder: null, suggested: link,
@@ -54,6 +56,8 @@ async function detectedDialog(link, preview) {
     return {status, details, buttons};
   } finally {
     globalThis.document=previous;
+    if(previousStyle===undefined)delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle=previousStyle;
   }
 }
 
