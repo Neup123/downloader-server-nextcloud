@@ -1,5 +1,5 @@
 import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
-import {DOWNLOAD_QUEUED_MESSAGE, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
+import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
 const PAGE = 24;
 const MAX = 100;
@@ -200,7 +200,7 @@ export function previewMeta(row) {
   const date=localizedPreviewDate(row.upload_date) || localizedPreviewDate(row.timestamp);
   if(date)meta.push(date);
   if(row.size_bytes!==null)meta.push(sizeLabel(row.size_bytes));
-  else if(row.size_estimate_bytes!==null)meta.push('About '+sizeLabel(row.size_estimate_bytes));
+  else if(row.size_estimate_bytes!==null)meta.push(t('downloader_bridge', 'About {size}', {size:sizeLabel(row.size_estimate_bytes)}));
   if(row.duration!==null){
     const seconds=Math.round(row.duration);
     const minutes=Math.floor(seconds/60);
@@ -286,13 +286,6 @@ function pick(choices, value) {
 export function shouldDisableSubtitleLanguage(checked, audioOnly, languagesAvailable) {
   return !checked || audioOnly || !languagesAvailable;
 }
-function sizeLabel(value) {
-  if (!Number.isSafeInteger(value) || value < 0) return 'Size not available';
-  if (value < 1024) return value + ' B';
-  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KiB';
-  return (value / (1024 * 1024)).toFixed(1) + ' MiB';
-}
-
 /** Honest count and byte summary for selectable non-torrent media entries. */
 export function previewSelectionSummary(rows, selected) {
   let count=0, withSize=0, approximate=0, missing=0, bytes=0;
@@ -306,10 +299,19 @@ export function previewSelectionSummary(rows, selected) {
     bytes+=amount;withSize++;
     if(estimate)approximate++;
   }
-  const parts=[count+' of '+rows.length+' selected'];
-  if(!count)return parts[0]+' · 0 B selected';
-  if(withSize)parts.push((approximate?'About ':'')+sizeLabel(bytes)+' for '+withSize+' sized item'+(withSize===1?'':'s'));
-  if(missing)parts.push('size unknown for '+missing+' item'+(missing===1?'':'s'));
+  const parts=[t('downloader_bridge', '{selected} of {total} selected', {
+    selected:localizedNumber(count),total:localizedNumber(rows.length),
+  })];
+  if(!count)return parts[0]+' · '+t('downloader_bridge', '{size} selected', {size:sizeLabel(0)});
+  if(withSize){
+    const values={size:sizeLabel(bytes),count:localizedNumber(withSize)};
+    parts.push(approximate
+      ? (withSize===1?t('downloader_bridge', 'About {size} for {count} sized item', values):t('downloader_bridge', 'About {size} for {count} sized items', values))
+      : (withSize===1?t('downloader_bridge', '{size} for {count} sized item', values):t('downloader_bridge', '{size} for {count} sized items', values)));
+  }
+  if(missing)parts.push(missing===1
+    ? t('downloader_bridge', 'size unknown for {count} item', {count:localizedNumber(missing)})
+    : t('downloader_bridge', 'size unknown for {count} items', {count:localizedNumber(missing)}));
   return parts.join(' · ');
 }
 
@@ -393,7 +395,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     if(count && kind!=='torrent'){
       count.textContent=previewSelectionSummary(choices,selected);
-      if(!validIdentity)count.textContent+=' · '+t('downloader_bridge', 'Select up to {limit} distinct files.', {limit:MAX_GALLERY_SELECTION});
+      if(!validIdentity)count.textContent+=' · '+t('downloader_bridge', 'Select up to {limit} distinct files.', {limit:localizedNumber(MAX_GALLERY_SELECTION)});
     }
     download.disabled=!available() || !validIdentity || (['playlist','channel','gallery','manga','torrent'].includes(kind) && selected.size===0);
     buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource!=='magnet');
@@ -787,7 +789,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         sizeOutput.textContent=sizeLabel(torrentSelectedBytes(totalRows,selected));
       }
       count.textContent=t('downloader_bridge', '{selected} of {total} files selected · {size} total', {
-        selected:selected.size,total:manifestFiles.length,size:sizeLabel(torrentSelectedBytes(manifestFiles,selected)),
+        selected:localizedNumber(selected.size),total:localizedNumber(manifestFiles.length),size:sizeLabel(torrentSelectedBytes(manifestFiles,selected)),
       });
     }
     function applyScope(rows,checked){

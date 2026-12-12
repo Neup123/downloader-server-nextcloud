@@ -58,6 +58,10 @@ export function localizedNumber(value, digits = 0, group = true) {
   return numberFormatter({minimumFractionDigits:digits, maximumFractionDigits:digits, useGrouping:group}).format(value);
 }
 
+export function localizedPercent(value) {
+  return numberFormatter({style:'percent', maximumFractionDigits:0}).format(Math.max(0, Math.min(100, value))/100);
+}
+
 /**
  * Format timestamps using Nextcloud's regional locale, not the browser's
  * default locale (which can differ from the user's Nextcloud preference).
@@ -70,15 +74,39 @@ export function localizedDateTime(value) {
   return date.toLocaleString(regionalLocale(Intl.DateTimeFormat));
 }
 
+/**
+ * Both existing surfaces use binary scaling; keep their historical units and
+ * precision policies explicit. Picker KiB/MiB are IEC symbols, not SI KB/MB.
+ * Translate complete unit labels and never change byte values or filter inputs.
+ */
+function byteAmount(value, picker) {
+  if (value < 1024) return t('downloader_bridge', '{size} B', {size:localizedNumber(value)});
+  if (picker) {
+    return value < 1024 ** 2
+      ? t('downloader_bridge', '{size} KiB', {size:localizedNumber(value/1024, 1)})
+      : t('downloader_bridge', '{size} MiB', {size:localizedNumber(value/1024**2, 1)});
+  }
+  let scaled=value, unit=0;
+  do { scaled/=1024; unit++; } while (scaled>=1024 && unit<4);
+  const size=localizedNumber(scaled, scaled<10 ? 1 : 0);
+  switch(unit) {
+    case 1:return t('downloader_bridge', '{size} KB', {size});
+    case 2:return t('downloader_bridge', '{size} MB', {size});
+    case 3:return t('downloader_bridge', '{size} GB', {size});
+    default:return t('downloader_bridge', '{size} TB', {size});
+  }
+}
+
 /** Core JobCard-compatible byte display. */
 export function downloadAmount(input) {
-  const n = Number(input);
-  if (!Number.isFinite(n) || n < 0) return '—';
-  if (n < 1024) return Math.round(n) + ' B';
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let value = n, unit = -1;
-  do { value /= 1024; unit++; } while (value >= 1024 && unit < units.length - 1);
-  return value.toFixed(value < 10 ? 1 : 0) + ' ' + units[unit];
+  const n = input == null ? NaN : Number(input);
+  return Number.isFinite(n) && n>=0 ? byteAmount(n, false) : '—';
+}
+
+/** Picker accepts only validated exact integer byte counts. */
+export function pickerAmount(value) {
+  return Number.isSafeInteger(value) && value>=0
+    ? byteAmount(value, true) : t('downloader_bridge', 'Size not available');
 }
 
 /** Match the Core Download / Library JobCard content-type icon. */
@@ -104,10 +132,26 @@ export function recordingStopLabel() {
   return t('downloader_bridge', 'Stop recording');
 }
 
+/**
+ * Translate the complete progress message so the locale controls word order
+ * and rate notation. This only formats reported values; it never changes the
+ * job state. The header bubble already displays its percentage separately.
+ * @param {Job} job
+ */
+function downloadingLabel(job, showPercentage) {
+  const percentage = job.progress?.percent;
+  const percent = showPercentage && Number.isFinite(percentage)
+    ? localizedPercent(percentage) : null;
+  const rate = Number(job.progress?.speed_bytes_per_second);
+  const speed = Number.isFinite(rate) && rate > 0 ? downloadAmount(rate) : null;
+  if (percent !== null && speed !== null) return t('downloader_bridge', 'Downloading {percent} · {speed}/s', {percent, speed});
+  if (percent !== null) return t('downloader_bridge', 'Downloading {percent}', {percent});
+  if (speed !== null) return t('downloader_bridge', 'Downloading · {speed}/s', {speed});
+  return t('downloader_bridge', 'Downloading');
+}
+
 /** @param {Job} job */
 export function downloadStatus(job) {
-  const percentage = Number(job.progress?.percent);
-  const percent = Number.isFinite(percentage) ? Math.max(0, Math.min(100, percentage)) : null;
   if (job.status === 'completed') {
     return job.output_files?.length && job.output_files.every(f => f.verified)
       ? t('downloader_bridge', 'Delivered ✓ Verified')
@@ -121,10 +165,7 @@ export function downloadStatus(job) {
   if (job.status === 'paused') return t('downloader_bridge', 'Paused');
   if (job.status === 'downloading' && job.engine === 'streamlink') return job.stop_requested === true
     ? t('downloader_bridge', 'Finalizing recording…') : t('downloader_bridge', 'Recording');
-  if (job.status === 'downloading') return t('downloader_bridge', 'Downloading') +
-    (percent === null ? '' : ' ' + percent.toFixed(0) + '%') +
-    (Number(job.progress?.speed_bytes_per_second) > 0
-      ? ' · ' + downloadAmount(job.progress.speed_bytes_per_second) + '/s' : '');
+  if (job.status === 'downloading') return downloadingLabel(job, true);
   if (job.status === 'delivering') return t('downloader_bridge', 'Delivering to your destination');
   if (job.status === 'queued') return t('downloader_bridge', 'Queued');
   return (job.status || t('downloader_bridge', 'Pending')).replaceAll('-', ' ');
@@ -134,9 +175,7 @@ export function downloadStatus(job) {
 export function downloadBubbleStatus(job) {
   if (job.status !== 'downloading') return downloadStatus(job);
   if (job.engine === 'streamlink') return downloadStatus(job);
-  const speed = Number(job.progress?.speed_bytes_per_second);
-  return t('downloader_bridge', 'Downloading') + (Number.isFinite(speed) && speed > 0
-    ? ' · ' + downloadAmount(speed) + '/s' : '');
+  return downloadingLabel(job, false);
 }
 
 /**
