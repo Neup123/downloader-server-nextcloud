@@ -89,7 +89,9 @@ completed/failed/cancelled download** for the affected owner; individual and
 group entitlements apply. No downloader service connection, WebDAV or data
 directory access exists in this PHP hook. Nextcloud's background jobs must run
 for these Activity entries to appear. The stored `activity_seen` preference
-limits duplicate entries across cron runs.
+limits duplicate entries across cron runs. The native Activity category and
+completed, failed, cancelled and fallback subjects use the viewer's requested
+Nextcloud language; the disposable acceptance covers English and Hebrew.
 
 
 ## Nextcloud Talk message action

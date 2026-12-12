@@ -57,6 +57,22 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
         self.assertIn("appapi_readiness.py", webdav)
         self.assertNotIn("app_api:app:register", webdav)
 
+    def test_native_activity_localization_runs_inside_installed_nextcloud(self):
+        source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
+        fixture = (ROOT / "tests/native_activity_localization.php").read_text()
+        self.assertIn('- "tests/native_activity_localization.php"', source)
+        self.assertIn(
+            "docker exec -i --user www-data downloader-appapi-nextcloud php < tests/native_activity_localization.php",
+            source,
+        )
+        self.assertLess(
+            source.index("Install native PHP bridge into real disposable Nextcloud"),
+            source.index("Verify native Activity localization against installed Nextcloud"),
+        )
+        self.assertIn("OCP\\L10N\\IFactory", fixture)
+        self.assertIn("download_cancelled", fixture)
+        self.assertIn("Foreign event accepted", fixture)
+
 
 if __name__ == "__main__":
     unittest.main()
