@@ -83,3 +83,19 @@ test('all literal native bridge translations have matching Hebrew catalog entrie
   assert.ok(phpCalls>=18,'Native PHP extraction unexpectedly empty/incomplete');
   console.log('Native catalog extraction: '+sourceFiles.length+' JS/TS and '+phpFiles.length+' PHP files; '+jsCalls+' JS and '+phpCalls+' PHP literal calls; '+seen.size+' unique referenced keys PASS');
 });
+
+test('native templates contain no raw user-facing English outside the product name',()=>{
+  // Covers literal text nodes and accessibility/placeholder attributes in the
+  // active PHP templates. It intentionally excludes the product name
+  // "Downloader", PHP-computed values and user-facing strings built in JS;
+  // literal JS t() calls are covered by the extraction test above.
+  const templateFiles=files(join(root,'templates'),/\.php$/);
+  for(const path of templateFiles){
+    const source=readFileSync(path,'utf8');
+    const rawAttributes=[...source.matchAll(/\b(?:aria-label|placeholder|title)\s*=\s*"([A-Za-z][^"]*)"/g)];
+    assert.deepEqual(rawAttributes.map(match=>match[1]),[],relative(root,path)+' raw English attribute');
+    const rawText=[...source.matchAll(/>([^<>{}]*[A-Za-z][^<>{}]*)</g)]
+      .map(match=>match[1].trim()).filter(Boolean).filter(value=>value!=='Downloader');
+    assert.deepEqual(rawText,[],relative(root,path)+' raw English text node');
+  }
+});

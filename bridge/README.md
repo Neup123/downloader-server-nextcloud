@@ -62,7 +62,9 @@ The Library supports owner-scoped search, status filtering, pagination,
 retry-all-failed, and clearing visible terminal history. **Clearing history
 only hides entries for the current user and never deletes downloaded Files
 or the Core records needed for file provenance.** The browser uses only
-signed AppAPI user routes, never the Core API key.
+signed AppAPI user routes, never the Core API key. The server-rendered loading,
+access-denied, heading and accessibility text use the same Nextcloud locale
+catalog as the client-rendered Library.
 
 Native Nextcloud Notifications and Activity remain platform-native views
 rather than rendering React cards inside notifications; they use the same
