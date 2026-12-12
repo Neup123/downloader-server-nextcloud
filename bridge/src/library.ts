@@ -1,5 +1,5 @@
 /** Native Nextcloud Library view; API always uses signed AppAPI identity. */
-import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
+import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, localizedNumber, downloadSymbol, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
@@ -32,7 +32,7 @@ async function api<T>(url:string,method='GET',data?:unknown):Promise<T> {
   const body = await res.json().catch(()=>null);
   if(!res.ok){
     const error = body as {detail?:string}|null;
-    throw new Error(error?.detail||'Downloader is unavailable. Retry in a moment.');
+    throw new Error(error?.detail||t('downloader_bridge', 'Downloader is unavailable. Retry in a moment.'));
   }
   return body as T;
 }
@@ -119,12 +119,12 @@ function main() {
     const dlg = el('dialog');dlg.className = 'downloader-library-modal';
     const heading = el('h2',downloadTitle(job));heading.id='library-job-title';
     dlg.setAttribute('aria-labelledby',heading.id);
-    const source=el('p','Source: '+job.url);source.style.overflowWrap='anywhere';
+    const source=el('p',t('downloader_bridge', 'Source: {url}', {url:job.url}));source.style.overflowWrap='anywhere';
     dlg.append(heading,el('p',downloadStatusDetail(job)),source);
     if (job.error) dlg.append(el('p',job.error));
     appendCookieRemedy(dlg,job,path=>oc()!.generateUrl(path));
     for (const file of job.output_files||[]) {
-      dlg.append(el('p',file.filename+(file.verified?' · Verified':file.skipped?' · Skipped':' · Awaiting verification')));
+      dlg.append(el('p',file.filename+' · '+(file.verified?t('downloader_bridge', 'Verified'):file.skipped?t('downloader_bridge', 'Skipped'):t('downloader_bridge', 'Awaiting verification'))));
     }
     const technical=el('details');
     technical.append(el('summary',t('downloader_bridge', 'Technical log (advanced)')),el('pre',job.log_text||t('downloader_bridge', 'No log output.')));
@@ -146,7 +146,7 @@ function main() {
     cancel.addEventListener('click',()=>dlg.close());
     confirm.addEventListener('click',()=>{dlg.close();void (async()=>{
       try { const result=await api<{hidden:number}>('/jobs/clear-history','POST',{confirm:true});
-        feedback.textContent=result.hidden+' history entries hidden. Files were not deleted.';
+        feedback.textContent=t('downloader_bridge', '{count} history entries hidden. Files were not deleted.', {count:localizedNumber(result.hidden)});
         await load(true);
       }catch(e){feedback.textContent=e instanceof Error?e.message:t('downloader_bridge', 'Could not clear history.');}
     })();});
@@ -189,7 +189,7 @@ function main() {
     const controls=el('div');controls.className='library-row-actions';
     const overflow=el('details');overflow.className='library-overflow';
     const trigger=el('summary','⋮');
-    trigger.title=t('downloader_bridge', 'More actions');trigger.setAttribute('aria-label','More actions for '+downloadTitle(job));
+    trigger.title=t('downloader_bridge', 'More actions');trigger.setAttribute('aria-label',t('downloader_bridge', 'More actions for {name}', {name:downloadTitle(job)}));
     const menu=el('div');menu.className='library-overflow-list';
     function control(label:string,fn:()=>void){
       const button=el('button',label);button.type='button';
@@ -263,7 +263,7 @@ function main() {
       retryAll.disabled=true;
       try {
         const result=await api<{retried:number}>('/jobs/retry-failed','POST');
-        feedback.textContent=result.retried+' downloads queued to retry.';
+        feedback.textContent=t('downloader_bridge', '{count} downloads queued to retry.', {count:localizedNumber(result.retried)});
         await load(true);
       }catch(e){feedback.textContent=e instanceof Error?e.message:t('downloader_bridge', 'Unable to retry failed downloads.');}
       finally{retryAll.disabled=false;}

@@ -25,7 +25,7 @@ type Oc = {generateUrl: (path: string) => string; requestToken?: string;
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v3h16v-3"/></svg>';
 const oc = () => (window as unknown as {OC?: Oc}).OC;
 const root = () => {
-  if (!oc()?.generateUrl) throw new Error('Nextcloud routing unavailable');
+  if (!oc()?.generateUrl) throw new Error(t('downloader_bridge', 'Nextcloud routing unavailable'));
   return oc()!.generateUrl('/apps/app_api/proxy/downloader-server-nextcloud/user/api');
 };
 
@@ -53,7 +53,7 @@ async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> 
       throw failure;
     }
     const detail = (body as {detail?: string} | null)?.detail;
-    throw new Error(detail || 'Downloader request failed (' + res.status + ')');
+    throw new Error(detail || t('downloader_bridge', 'Downloader request failed ({status})', {status:res.status}));
   }
   return body as T;
 }
