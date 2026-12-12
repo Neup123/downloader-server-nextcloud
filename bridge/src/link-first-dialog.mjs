@@ -141,7 +141,7 @@ export function previewRows(preview) {
     .map(item => ({
       index: item.index,
       ...(validGalleryIdentity(item.selection_id)?{selection_id:item.selection_id}:{}),
-      title: typeof item.title === 'string' ? item.title.slice(0,500) : 'Untitled',
+      title: typeof item.title === 'string' ? item.title.slice(0,500) : t('downloader_bridge', 'Untitled'),
       subtitle: typeof item.subtitle === 'string' ? item.subtitle.slice(0,200) : '',
       thumbnail: safeThumbnail(item.thumbnail),
       size_bytes: Number.isSafeInteger(item.size_bytes) && item.size_bytes >= 0 ? item.size_bytes : null,
@@ -568,7 +568,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       filter=e('input');filter.type='search';filter.placeholder=t('downloader_bridge', 'Filter loaded titles');
       filter.addEventListener('input',()=>{drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Filter loaded items'),filter));
-      const count=pick([['all',t('downloader_bridge', 'All available')],['25','25'],['50','50'],['100','100']], 'all');
+      const count=pick([['all',t('downloader_bridge', 'All available')],...[25,50,100].map(value=>[String(value),localizedNumber(value)])], 'all');
       count.addEventListener('change',()=>{limit=count.value==='all'?Infinity:Number(count.value);drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Maximum visible items'),count));
       const action=e('label','','dl-audio-toggle');
@@ -1106,13 +1106,13 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         selectedIndices:[...selected],cbz:cbz?.checked,
         ...(identityGallery()?{extractor:'gallery-dl',galleryItemIds:selectedGalleryIdentities(choices,selected)}:{}),
       });
-    }catch(error){notify('Please review your download options and try again.');return;}
+    }catch(error){notify(t('downloader_bridge', 'Please review your download options and try again.'));return;}
     // Retry one unchanged action with the same key. New user choices
     // intentionally begin a new Core submission. The identity is never logged.
     const identity=JSON.stringify(body);
     if(identity!==lastSubmissionPayload){
       if(typeof globalThis.crypto?.randomUUID!=='function'){
-        notify('A secure browser connection is required to start downloads.');
+        notify(t('downloader_bridge', 'A secure browser connection is required to start downloads.'));
         return;
       }
       lastSubmissionPayload=identity;

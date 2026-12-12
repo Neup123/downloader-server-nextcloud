@@ -136,7 +136,17 @@ test('Cookie vault row labels and status follow the native inline direction',()=
   assert.doesNotMatch(settings,/\.downloader-vault-site(?:-status)?\{[^}]*text-align:(?:left|right)/);
 });
 
-import {linkFailureMessage} from '../src/link-first-dialog.mjs';
+import {linkFailureMessage,previewRows} from '../src/link-first-dialog.mjs';
+
+test('missing preview titles use the active catalog without rewriting provided titles',()=>{
+  const previous=globalThis.t;
+  try {
+    globalThis.t=(app,key)=>{assert.equal(app,'downloader_bridge');return catalog.translations[key]||key;};
+    const rows=previewRows({entries:[{index:1},{index:2,title:'Original title'}]});
+    assert.equal(rows[0].title,catalog.translations.Untitled);
+    assert.equal(rows[1].title,'Original title');
+  } finally {if(previous===undefined)delete globalThis.t;else globalThis.t=previous;}
+});
 
 test('Link dialog entry, failure and direct metadata labels use the native catalog',()=>{
   const dialog=readFileSync(new URL('../src/link-first-dialog.mjs',import.meta.url),'utf8');
