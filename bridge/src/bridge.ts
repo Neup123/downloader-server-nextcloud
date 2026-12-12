@@ -8,7 +8,7 @@ import { emit } from '@nextcloud/event-bus';
 import { suggestTalkSource } from './talk-links.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import { ownDeliveredFilePaths } from './files-live.mjs';
-import { downloadTitle, localizedNumber, localizedPercent, downloadBubbleStatus, downloadStatusDetail, SKIPPED_DETAIL, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, localizedDateTime, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
+import { downloadTitle, localizedNumber, localizedPercent, downloadBubbleStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, localizedDateTime, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
@@ -547,7 +547,7 @@ function headerProgress(ownerId: string) {
           const skipped=job.output_files?.some(file=>file.skipped===true);
           notify(job.status==='completed' || job.status==='skipped'
             ?(skipped || job.status==='skipped'
-              ?SKIPPED_DETAIL
+              ?downloadStatusDetail({...job,status:'skipped'})
               :t('downloader_bridge', 'Download complete. Open it in Nextcloud Files.'))
             :job.status==='failed'?t('downloader_bridge', 'Download failed. Open Downloads for details.')
              :t('downloader_bridge', 'Download cancelled.'));

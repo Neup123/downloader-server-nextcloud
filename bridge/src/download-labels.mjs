@@ -121,7 +121,9 @@ export const SKIPPED_DETAIL = 'Download skipped: a file already exists in Nextcl
 
 /** @param {Job} job */
 export function downloadStatusDetail(job) {
-  return job.status === 'skipped' ? SKIPPED_DETAIL : downloadStatus(job);
+  return job.status === 'skipped'
+    ? t('downloader_bridge', 'Download skipped: a file already exists in Nextcloud Files. The existing file was kept.')
+    : downloadStatus(job);
 }
 
 export function recordingCanStop(job) {
@@ -168,7 +170,11 @@ export function downloadStatus(job) {
   if (job.status === 'downloading') return downloadingLabel(job, true);
   if (job.status === 'delivering') return t('downloader_bridge', 'Delivering to your destination');
   if (job.status === 'queued') return t('downloader_bridge', 'Queued');
-  return (job.status || t('downloader_bridge', 'Pending')).replaceAll('-', ' ');
+  if (job.status === 'starting') return t('downloader_bridge', 'Starting');
+  if (job.status === 'extracting') return t('downloader_bridge', 'Extracting');
+  if (job.status === 'post-processing') return t('downloader_bridge', 'Post-processing');
+  return job.status ? t('downloader_bridge', 'Unknown status: {status}', {status:job.status})
+    : t('downloader_bridge', 'Pending');
 }
 
 /** Bubble has a dedicated percentage beside the pause button. */

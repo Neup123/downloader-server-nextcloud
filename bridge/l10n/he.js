@@ -327,6 +327,8 @@ OC.L10N.register("downloader_bridge", {
   "Downloader personal settings": "הגדרות אישיות של Downloader",
   "Loading your own download preferences…": "טוען את העדפות ההורדה שלך…",
   "Select up to {limit} distinct files.": "בחרו עד {limit} קבצים שונים.",
+  "Download skipped: a file already exists in Nextcloud Files. The existing file was kept.": "ההורדה דולגה: קובץ כבר קיים ב־Nextcloud Files. הקובץ הקיים נשמר.",
+  "Unknown status: {status}": "מצב לא ידוע: {status}",
   "Downloading {percent} · {speed}/s": "בהורדה {percent} · {speed} לשנייה",
   "Downloading {percent}": "בהורדה {percent}",
   "Downloading · {speed}/s": "בהורדה · {speed} לשנייה",

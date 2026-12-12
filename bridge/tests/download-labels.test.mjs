@@ -149,6 +149,23 @@ test('durable skipped state is terminal and never claims delivered output', () =
   assert.equal(downloadStatus({...job,status:'completed',output_files:[{verified:true}]}),'Delivered ✓ Verified');
 });
 
+test('known intermediate states and skipped details follow the active catalog',()=>{
+  const catalog=JSON.parse(readFileSync(new URL('../l10n/he.json',import.meta.url),'utf8')).translations;
+  const previous=globalThis.t;
+  try {
+    globalThis.t=(app,key,replacements={})=>{
+      assert.equal(app,'downloader_bridge');
+      assert.ok(Object.hasOwn(catalog,key),key);
+      return catalog[key].replace(/\{(\w+)\}/g,(_,name)=>String(replacements[name]));
+    };
+    const job={url:'https://example.org/file',status:'starting'};
+    for(const [status,label] of [['starting','Starting'],['extracting','Extracting'],['post-processing','Post-processing']])
+      assert.equal(downloadStatus({...job,status}),catalog[label]);
+    assert.equal(downloadStatus({...job,status:'future-state'}),catalog['Unknown status: {status}'].replace('{status}','future-state'));
+    assert.equal(downloadStatusDetail({...job,status:'skipped'}),catalog[SKIPPED_DETAIL]);
+  } finally {if(previous===undefined)delete globalThis.t;else globalThis.t=previous;}
+});
+
 test('provenance timestamps follow the Nextcloud regional locale with invalid-date fallback',()=>{
   const previous=globalThis.OC;
   try {
