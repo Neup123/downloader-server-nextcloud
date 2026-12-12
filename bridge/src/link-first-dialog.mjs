@@ -315,8 +315,15 @@ export function previewSelectionSummary(rows, selected) {
   return parts.join(' · ');
 }
 
+export function dialogDirection(language, bodyDirection) {
+  return /^(ar|fa|he|iw|ur|ps|sd|ug|yi|dv|ckb)(?:[-_]|$)/i.test(language)
+    || bodyDirection === 'rtl' ? 'rtl' : 'ltr';
+}
+
 export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   const dialog = e('dialog', '', 'dl-dialog dl-link-dialog');
+  // Nextcloud may set direction on the body while the document lang is RTL.
+  dialog.dir = dialogDirection(document.documentElement.lang,getComputedStyle(document.body).direction);
   dialog.setAttribute('aria-modal','true');
   const form = e('form');
   form.method='dialog';
