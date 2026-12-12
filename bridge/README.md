@@ -45,7 +45,9 @@ The UI-only PHP bridge registers a native My downloads widget in Nextcloud Dashb
 The widget is server-side hidden for users without individual or group entitlement
 through the standard Nextcloud app configuration. JavaScript fetches each user's
 own jobs through the signed ExApp, shows progress, cancel/retry and recent history.
-No download logic or file bytes are handled by this bridge.
+No download logic or file bytes are handled by this bridge. The native widget title,
+controls, errors and action labels follow the viewer's Nextcloud language, and its
+menu uses logical positioning for both left-to-right and right-to-left layouts.
 
 
 The Dashboard shows compact scrolling download rows with status, media icons,

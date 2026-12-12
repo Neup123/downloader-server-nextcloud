@@ -17,6 +17,7 @@ on:
       - "tests/exapp_mock_core.py"
       - "tests/native_browser_acceptance.py"
       - "tests/native_activity_localization.php"
+      - "tests/native_dashboard_localization.php"
       - "tests/native_search_localization.php"
       - "tests/test_native_browser_workflow.py"
       - "web/**"
@@ -508,6 +509,12 @@ jobs:
         run: |
           set -euo pipefail
           docker exec -i --user www-data downloader-appapi-nextcloud php < tests/native_activity_localization.php
+
+      - name: Verify native Dashboard localization against installed Nextcloud
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i --user www-data downloader-appapi-nextcloud php < tests/native_dashboard_localization.php
 
       - name: Exercise real native Nextcloud UI in Chromium (keyboard/mobile/RTL)
         shell: bash
