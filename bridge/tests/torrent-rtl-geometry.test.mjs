@@ -38,9 +38,13 @@ test('torrent view indicator and closed chevron follow real LTR and RTL geometry
       const buttons=[...row.querySelectorAll('.dl-segmented-button')];
       const slider=row.querySelector('.dl-segmented-slider').getBoundingClientRect();
       const selected=buttons[row.querySelector('.dl-segmented-toggle').dataset.view==='tree'?0:1].getBoundingClientRect();
-      const chevron=new DOMMatrix(getComputedStyle(row.querySelector('.dl-torrent-expander')).transform);
+      const folder=row.querySelector('.dl-torrent-folder');
+      const expander=row.querySelector('.dl-torrent-expander');
+      const chevron=new DOMMatrix(getComputedStyle(expander).transform);
+      folder.open=true;
+      const openChevron=new DOMMatrix(getComputedStyle(expander).transform);
       return {dir:row.dir,view:row.querySelector('.dl-segmented-toggle').dataset.view,
-        delta:Math.abs((slider.left+slider.width/2)-(selected.left+selected.width/2)),b:chevron.b};
+        delta:Math.abs((slider.left+slider.width/2)-(selected.left+selected.width/2)),b:chevron.b,openB:openChevron.b};
     });document.body.dataset.result=encodeURIComponent(JSON.stringify(rows));</script>`;
   let rows;
   if(process.env.PLAYWRIGHT_CORE_PATH){
@@ -66,5 +70,6 @@ test('torrent view indicator and closed chevron follow real LTR and RTL geometry
   for(const row of rows){
     assert.ok(row.delta<2,JSON.stringify(row));
     assert.ok(row.dir==='rtl'?row.b>0.7:row.b< -0.7,JSON.stringify(row));
+    assert.ok(row.openB>0.7,JSON.stringify(row));
   }
 });
