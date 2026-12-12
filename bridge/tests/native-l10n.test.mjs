@@ -8,6 +8,7 @@ const catalog=JSON.parse(readFileSync(new URL('../l10n/he.json', import.meta.url
 const javascript=readFileSync(new URL('../l10n/he.js', import.meta.url), 'utf8');
 const labels=readFileSync(new URL('../src/download-labels.mjs', import.meta.url), 'utf8');
 const library=readFileSync(new URL('../src/library.ts', import.meta.url), 'utf8');
+const dashboard=readFileSync(new URL('../src/dashboard.ts', import.meta.url), 'utf8');
 const bridge=readFileSync(new URL('../src/bridge.ts', import.meta.url), 'utf8');
 
 test('Nextcloud Hebrew JavaScript and PHP catalog forms are identical',()=>{
@@ -32,6 +33,23 @@ test('Library labels resolve through the same Nextcloud domain and catalog',()=>
     assert.equal(typeof catalog.translations[match[1]],'string',
       'Missing native Library catalog translation for '+match[1]);
   }
+});
+
+test('Dashboard labels, errors, actions and RTL menu position use the native catalog',()=>{
+  assert.match(dashboard,/recordingStopLabel, t \} from '\.\/download-labels\.mjs'/);
+  const keys=[...dashboard.matchAll(/t\('downloader_bridge', '([^']+)'/g)].map(match=>match[1]);
+  assert.ok(keys.length>=30,'A full Dashboard must not fall back to raw English labels');
+  for(const key of keys)assert.equal(typeof catalog.translations[key],'string','Missing native Dashboard translation: '+key);
+  for(const key of ['Nextcloud routing unavailable','Quick download link','Review download',
+    'Paste a link to check it before downloading.','Source: {url}','Delivered files',
+    'Progress for {name}','More actions for {name}','Copy source link',
+    'Downloader is unavailable. Retry in a moment.'])assert.ok(keys.includes(key),key);
+  assert.match(dashboard,/\.job-menu-items\{[^}]*inset-inline-end:0;inset-block-start:100%/);
+  assert.doesNotMatch(dashboard,/\.job-menu-items\{[^}]*\bright:/);
+  const widget=readFileSync(new URL('../lib/Dashboard/DownloadsWidget.php', import.meta.url),'utf8');
+  assert.match(widget,/private IL10N \$l10n/);
+  assert.match(widget,/return \$this->l10n->t\('My downloads'\)/);
+  assert.ok(widget.indexOf('Util::addTranslations')<widget.indexOf('Util::addScript'));
 });
 
 test('shared status labels use native user-language translation when provided',()=>{

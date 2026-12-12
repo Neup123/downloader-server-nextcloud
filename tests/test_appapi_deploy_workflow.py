@@ -73,6 +73,21 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
         self.assertIn("download_cancelled", fixture)
         self.assertIn("Foreign event accepted", fixture)
 
+    def test_native_dashboard_localization_runs_inside_installed_nextcloud(self):
+        source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
+        fixture = (ROOT / "tests/native_dashboard_localization.php").read_text()
+        self.assertIn('- "tests/native_dashboard_localization.php"', source)
+        self.assertIn(
+            "docker exec -i --user www-data downloader-appapi-nextcloud php < tests/native_dashboard_localization.php",
+            source,
+        )
+        self.assertLess(
+            source.index("Verify native Activity localization against installed Nextcloud"),
+            source.index("Verify native Dashboard localization against installed Nextcloud"),
+        )
+        self.assertIn("OCP\\L10N\\IFactory", fixture)
+        self.assertIn("DownloaderBridge\\Dashboard\\DownloadsWidget", fixture)
+
 
 if __name__ == "__main__":
     unittest.main()
