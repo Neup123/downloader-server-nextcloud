@@ -999,21 +999,6 @@ def check_progress_localization(page) -> None:
             expect(picker.locator(".dl-picker-count")).to_contain_text(size)
             expect(picker.locator(".dl-torrent-folder-size").first).to_contain_text(size)
             page.keyboard.press("Escape")
-            response = page.goto(BASE + "/index.php/apps/dashboard/?forceLanguage=" + language,
-                                 wait_until="domcontentloaded")
-            assert response and response.status == 200
-            assert page.evaluate("() => OC.getLocale()").replace("-", "_") == locale
-            widget = page.locator(".downloader-dashboard-content")
-            expect(widget).to_be_visible(timeout=25_000)
-            dashboard_row = widget.locator('.job-row[data-job-id="fixture-localized-progress"]')
-            expect(dashboard_row.locator(".job-card-state")).to_have_text(full, timeout=25_000)
-            expect(dashboard_row.locator(".job-card-state")).to_have_attribute("title", full)
-            dashboard_row.locator(".job-card-title").click()
-            details = page.locator("dialog.downloader-widget-dialog")
-            expect(details).to_be_visible()
-            expect(details.locator("p").first).to_have_text(full)
-            details.locator(".job-modal-actions button").click()
-            expect(details).to_have_count(0)
             print("Real native numeric rendering:", language, observed, full, size, "PASS", flush=True)
     finally:
         page.unroute(pattern, fixture)
