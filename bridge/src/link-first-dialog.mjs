@@ -317,6 +317,9 @@ export function previewSelectionSummary(rows, selected) {
 
 export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   const dialog = e('dialog', '', 'dl-dialog dl-link-dialog');
+  // Nextcloud may set direction on the body while the document lang is RTL.
+  dialog.dir = /^(ar|fa|he|iw|ur|ps|sd|ug|yi|dv|ckb)(?:[-_]|$)/i.test(document.documentElement.lang)
+    || getComputedStyle(document.body).direction === 'rtl' ? 'rtl' : 'ltr';
   dialog.setAttribute('aria-modal','true');
   const form = e('form');
   form.method='dialog';

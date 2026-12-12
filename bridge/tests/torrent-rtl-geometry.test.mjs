@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import vm from 'node:vm';
+
+test('torrent view indicator and closed chevron follow real LTR and RTL geometry',t=>{
+  const browser=['google-chrome','chromium','chromium-browser'].find(name=>{
+    const r=spawnSync(name,['--version'],{encoding:'utf8'});
+    return !r.error&&r.status===0;
+  });
+  if(!browser){
+    if(process.env.GITHUB_ACTIONS==='true')assert.fail('Chromium is required for torrent geometry');
+    return t.skip('Chromium is unavailable');
+  }
+  const source=readFileSync(new URL('../src/bridge.ts',import.meta.url),'utf8');
+  const start=source.indexOf('  style.textContent = [',source.indexOf('function styles()'));
+  const end=source.indexOf("  ].join('');",start);
+  assert.ok(start>=0&&end>start,'Native bridge CSS array not found');
+  const css=vm.runInNewContext(source.slice(source.indexOf('[',start),end+3)).join('');
+  const fixture=(direction,view)=>`<div class="dl-link-dialog" dir="${direction}">
+    <div class="dl-segmented-toggle" data-view="${view}"><span class="dl-segmented-slider"></span>
+    <button class="dl-segmented-button">Tree</button><button class="dl-segmented-button">Flat</button></div>
+    <details class="dl-torrent-folder"><summary><span class="dl-torrent-expander"></span></summary></details></div>`;
+  const html=`<!doctype html><meta charset="utf-8"><style>${css} *{transition:none!important}</style>
+    ${['ltr','rtl'].flatMap(dir=>['tree','flat'].map(view=>fixture(dir,view))).join('')}
+    <script>const rows=[...document.querySelectorAll('.dl-link-dialog')].map(row=>{
+      const buttons=[...row.querySelectorAll('.dl-segmented-button')];
+      const slider=row.querySelector('.dl-segmented-slider').getBoundingClientRect();
+      const selected=buttons[row.querySelector('.dl-segmented-toggle').dataset.view==='tree'?0:1].getBoundingClientRect();
+      const chevron=new DOMMatrix(getComputedStyle(row.querySelector('.dl-torrent-expander')).transform);
+      return {dir:row.dir,view:row.querySelector('.dl-segmented-toggle').dataset.view,
+        delta:Math.abs((slider.left+slider.width/2)-(selected.left+selected.width/2)),b:chevron.b};
+    });document.body.dataset.result=encodeURIComponent(JSON.stringify(rows));</script>`;
+  const dir=mkdtempSync(join(tmpdir(),'torrent-rtl-'));
+  try {
+    const path=join(dir,'fixture.html');writeFileSync(path,html);
+    const r=spawnSync(browser,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-gpu',
+      '--disable-background-networking','--dump-dom','file://'+path],{encoding:'utf8',timeout:20000,maxBuffer:2*1024*1024});
+    assert.equal(r.status,0,r.stderr||String(r.error));
+    const match=r.stdout.match(/data-result="([^"]+)"/);assert.ok(match,'No browser geometry result');
+    const rows=JSON.parse(decodeURIComponent(match[1]));assert.equal(rows.length,4);
+    for(const row of rows){
+      assert.ok(row.delta<2,JSON.stringify(row));
+      assert.ok(row.dir==='rtl'?row.b>0.7:row.b< -0.7,JSON.stringify(row));
+    }
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
