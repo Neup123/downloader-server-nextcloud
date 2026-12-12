@@ -14,6 +14,8 @@
     "Queued": "ממתין בתור",
     "Pending": "ממתין",
     "My downloads": "ההורדות שלי",
+    "Downloads are not enabled for your account. Ask your Nextcloud administrator for access.": "הורדות אינן מופעלות בחשבון זה. פנו למנהל Nextcloud לקבלת גישה.",
+    "Loading your download history…": "טוען את היסטוריית ההורדות שלכם…",
     "Nextcloud routing unavailable": "הניתוב של Nextcloud אינו זמין",
     "Downloader is unavailable. Retry in a moment.": "Downloader אינו זמין. נסו שוב בעוד רגע.",
     "Quick download link": "קישור להורדה מהירה",
