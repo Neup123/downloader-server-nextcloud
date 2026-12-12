@@ -1,4 +1,5 @@
 import {t} from './download-labels.mjs';
+import {settingLabel} from './settings-field-labels.mjs';
 import {renderCookieVault} from './cookie-vault';
 import {reconcileSettingsPatch,mergePendingPatches,overlayPendingSettings} from './settings-reconcile.mjs';
 import {extendFolderResults} from './folder-picker-pages.mjs';
@@ -147,9 +148,9 @@ function start() {
         dirty=mergePendingPatches(outcome.remaining,dirty);
         setup(overlayPendingSettings(saved,dirty) as Personal);
         const report=[
-          outcome.applied.length?t('downloader_bridge', 'Applied: {fields}', {fields:outcome.applied.join(', ')}):t('downloader_bridge', 'No requested values were applied'),
-          outcome.pending.length?t('downloader_bridge', 'Not saved: {fields}', {fields:outcome.pending.join(', ')}):'',
-          outcome.unverified.length?t('downloader_bridge', 'Cannot verify: {fields}', {fields:outcome.unverified.join(', ')}):'',
+          outcome.applied.length?t('downloader_bridge', 'Applied: {fields}', {fields:outcome.applied.map(settingLabel).join(', ')}):t('downloader_bridge', 'No requested values were applied'),
+          outcome.pending.length?t('downloader_bridge', 'Not saved: {fields}', {fields:outcome.pending.map(settingLabel).join(', ')}):'',
+          outcome.unverified.length?t('downloader_bridge', 'Cannot verify: {fields}', {fields:outcome.unverified.map(settingLabel).join(', ')}):'',
         ].filter(Boolean).join('. ');
         status.firstChild!.textContent=reason+' '+report+'.';
         retry.hidden=!Object.keys(dirty).length;
