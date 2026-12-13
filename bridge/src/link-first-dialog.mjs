@@ -1,3 +1,4 @@
+import {appendManifestCookieHint} from './cookie-remedy.mjs';
 import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
 import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
@@ -1043,7 +1044,20 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         const inventory=await api('/engines');
         if(token!==generation||closed)return;
         if(rawManifestAvailable(inventory)){
+          // A positive remedy is based on this owner's actual previous
+          // authentication failure. Unknown/old Core remains compatible.
+          let remedy=null;
+          try { remedy=await api('/manifest-cookie-remedy','POST',{url:value}); }
+          catch { /* no evidence; keep the existing detection path */ }
+          if(token!==generation||closed)return;
           spinner.hidden=true;
+          if(remedy?.required===true){
+            const generateUrl=path=>window.OC?.generateUrl ? window.OC.generateUrl(path) : path;
+            status.replaceChildren();
+            appendManifestCookieHint(status,value,generateUrl);
+            status.hidden=false;
+            return;
+          }
           await render('video',{kind:'video',manifest_engine:'n-m3u8dl-re'});
           return;
         }

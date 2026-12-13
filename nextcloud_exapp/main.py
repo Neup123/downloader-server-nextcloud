@@ -368,6 +368,43 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
     return result
 
 
+@APP.post("/user/api/manifest-cookie-remedy")
+async def user_manifest_cookie_remedy(request: Request, context: UserContext = Depends(require_user)):
+    """Read-only exact-link remedy; caller cannot select another owner or cookie."""
+    try:
+        data = await request.json()
+        if not isinstance(data, dict) or set(data) != {"url"}:
+            raise ValueError("Invalid request")
+        url = data["url"]
+        if not isinstance(url, str) or not 8 <= len(url) <= 4096:
+            raise ValueError("Invalid URL")
+        parsed = urlsplit(url)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username or parsed.password
+                or not parsed.path.lower().endswith((".m3u8", ".mpd"))):
+            raise ValueError("Invalid manifest")
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Invalid manifest remedy request") from None
+    submission = {"engine": "n-m3u8dl-re", "url": url}
+    try:
+        # Exactly the same automatic selection as the actual submission.
+        await attach_owner_cookie(context, submission)
+        payload = {"owner_id": context.user_id, "url": url}
+        selected = submission.get("overrides", {}).get("cookies_file")
+        if selected:
+            payload["cookies_file"] = selected
+        result = await core_json("POST", "manifest-cookie-remedy", payload=payload)
+    except HTTPException as exc:
+        # Old Core versions do not have this optional check. Do not infer
+        # authentication state from an unavailable or unrecognized response.
+        if exc.status_code == 404:
+            return {"required": False}
+        raise HTTPException(status_code=exc.status_code, detail="Could not check site cookie requirement") from None
+    if not isinstance(result, dict) or type(result.get("required")) is not bool:
+        raise HTTPException(status_code=502, detail="Could not check site cookie requirement")
+    return {"required": result["required"]}
+
+
 @APP.post("/user/api/direct-metadata")
 async def user_direct_metadata(request: Request, context: UserContext = Depends(require_user)):
     """Forward only a signed direct-file URL to Core's bounded HEAD probe."""
