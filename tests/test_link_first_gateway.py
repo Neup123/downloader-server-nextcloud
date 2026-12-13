@@ -49,11 +49,12 @@ class LinkFirstGatewayTests(TestCase):
 
         async def run():
             with patch("nextcloud_exapp.main.core_json", new=AsyncMock(
-                return_value={"kind": "video", "title": "Example"},
+                side_effect=[[], {"kind": "video", "title": "Example"}],
             )) as core:
                 got = await user_media_preview(request, context())
-                core.assert_awaited_once_with("POST", "preview", payload={
-                    "url": "https://example.org/watch", "max_entries": 24,
+                self.assertEqual(core.await_count, 2)
+                core.assert_awaited_with("POST", "preview", payload={
+                    "url": "https://example.org/watch", "max_entries": 24, "owner_id": "alice",
                 }, preview_reason_code=True)
                 self.assertEqual(got["kind"], "video")
 
@@ -61,12 +62,15 @@ class LinkFirstGatewayTests(TestCase):
 
     def _core_error(self, body, *, path="preview"):
         async def run():
-            client = httpx.AsyncClient(transport=httpx.MockTransport(
-                lambda request: httpx.Response(422, json=body),
-            ))
+            real_client = httpx.AsyncClient
+            def fixture_client(*args, **kwargs):
+                return real_client(transport=httpx.MockTransport(
+                    lambda request: (httpx.Response(200, json=[]) if request.url.path.endswith("/cookies")
+                                     else httpx.Response(422, json=body)),
+                ))
             settings = SimpleNamespace(origin="https://core.example.org", token="test-token")
             with (patch("nextcloud_exapp.main.config", return_value=settings),
-                  patch("nextcloud_exapp.main.httpx.AsyncClient", return_value=client)):
+                  patch("nextcloud_exapp.main.httpx.AsyncClient", side_effect=fixture_client)):
                 with self.assertRaises(HTTPException) as caught:
                     if path == "preview":
                         request = Request({"type": "http", "headers": []})
@@ -88,6 +92,35 @@ class LinkFirstGatewayTests(TestCase):
             "reason_code": "item_not_found",
         })
         self.assertNotIn("PRIVATE_RAW_ENGINE_ERROR", str(error.detail))
+
+    def test_preview_uses_only_signed_owner_cookie_selection(self):
+        from nextcloud_exapp.user import scoped_cookie_filename
+        own = scoped_cookie_filename("alice", "example.org.txt")
+        other = scoped_cookie_filename("bob", "example.org.txt")
+        request = Request({"type": "http", "headers": []})
+        request._json = {"url": "https://example.org/watch", "max_entries": 24}
+        async def run():
+            with patch("nextcloud_exapp.main.core_json", new=AsyncMock(side_effect=[
+                [{"filename": other}, {"filename": own}], {"kind": "video"},
+            ])) as core:
+                assert await user_media_preview(request, context()) == {"kind": "video"}
+                core.assert_awaited_with("POST", "preview", payload={
+                    "url": "https://example.org/watch", "max_entries": 24,
+                    "owner_id": "alice", "cookies_file": own,
+                }, preview_reason_code=True)
+            for key in ("owner_id", "cookies_file"):
+                request._json = {"url": "https://example.org/watch", "max_entries": 24, key: "foreign"}
+                with patch("nextcloud_exapp.main.core_json", new=AsyncMock()) as core:
+                    with self.assertRaises(HTTPException) as error:
+                        await user_media_preview(request, context())
+                    self.assertEqual(error.exception.status_code, 422)
+                    core.assert_not_awaited()
+        asyncio.run(run())
+
+    def test_typed_preview_cookie_requirement_is_forwarded_without_detail(self):
+        error = self._core_error({"reason_code": "cookie_auth_required", "detail": "private fixture"})
+        self.assertEqual(error.detail, {"message": "Media preview check failed",
+                                        "reason_code": "cookie_auth_required"})
 
     def test_preview_error_without_code_keeps_legacy_string_detail(self):
         error = self._core_error({"detail": "Legacy Core preview error"})
@@ -194,13 +227,14 @@ class LinkFirstGatewayTests(TestCase):
 
         async def run():
             with patch("nextcloud_exapp.main.core_json", new=AsyncMock(
-                return_value={"kind": "playlist", "has_more": False,
-                              "next_offset": None, "entries": [{"index": 101}]},
+                side_effect=[[], {"kind": "playlist", "has_more": False,
+                              "next_offset": None, "entries": [{"index": 101}]}],
             )) as core:
                 data = await user_media_preview(request, context())
                 self.assertEqual(data["entries"][0]["index"], 101)
-                core.assert_awaited_once_with("POST", "preview", payload={
-                    "url": "https://example.org/playlist", "max_entries": 100, "offset": 100,
+                self.assertEqual(core.await_count, 2)
+                core.assert_awaited_with("POST", "preview", payload={
+                    "url": "https://example.org/playlist", "max_entries": 100, "offset": 100, "owner_id": "alice",
                 }, preview_reason_code=True)
 
         asyncio.run(run())

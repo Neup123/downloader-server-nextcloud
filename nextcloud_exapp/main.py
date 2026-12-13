@@ -200,7 +200,7 @@ def scoped_core_path(identifier: str) -> str:
 
 PREVIEW_REASON_CODES = frozenset({
     "malformed_link", "unsupported_domain", "item_not_found",
-    "not_media", "could_not_check",
+    "not_media", "could_not_check", "cookie_auth_required",
 })
 
 
@@ -357,6 +357,19 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
         payload["offset"] = offset
     if "engine" in body:
         payload["engine"] = engine
+    if engine == "yt-dlp":
+        # The signed identity and existing owner selection are the only
+        # credential inputs; neither is accepted from a browser preview body.
+        selection = {"url": url, "engine": engine}
+        try:
+            await attach_owner_cookie(context, selection)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise HTTPException(status_code=exc.status_code, detail="Could not check site cookies") from None
+        payload["owner_id"] = context.user_id
+        selected = selection.get("overrides", {}).get("cookies_file")
+        if selected:
+            payload["cookies_file"] = selected
     result = await core_json("POST", "preview", payload=payload, preview_reason_code=True)
     # Older Core versions may ignore the additive engine selector and return
     # yt-dlp data. Never pass it off as a gallery listing or enable submission.
@@ -377,7 +390,7 @@ async def user_cookie_remedy(request: Request, context: UserContext = Depends(re
             raise ValueError("Invalid request")
         url = data["url"]
         engine = data.get("engine", "auto")
-        if not isinstance(engine, str) or engine not in {"auto", "n-m3u8dl-re"}:
+        if not isinstance(engine, str) or engine not in {"auto", "n-m3u8dl-re", "streamlink", "yt-dlp"}:
             raise ValueError("Invalid engine")
         if not isinstance(url, str) or not 8 <= len(url) <= 4096:
             raise ValueError("Invalid URL")

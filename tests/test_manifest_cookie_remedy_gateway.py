@@ -72,3 +72,18 @@ def test_general_link_uses_existing_auto_cookie_selection(monkeypatch):
     assert asyncio.run(gateway.user_cookie_remedy(request({"url": url}), OWNER)) == {"required": True}
     core.assert_awaited_with("POST", "cookie-remedy",
                             payload={"owner_id": "alice", "url": url, "engine": "auto", "cookies_file": own})
+
+
+def test_recording_uses_the_same_capability_and_owner_selection(monkeypatch):
+    own = scoped_cookie_filename("alice", "twitch.tv.txt")
+    other = scoped_cookie_filename("bob", "twitch.tv.txt")
+    core = AsyncMock(side_effect=[
+        {"capabilities": ["domain-scoped-cookie-file-v1"]},
+        [{"filename": other}, {"filename": own}],
+        {"required": True},
+    ])
+    monkeypatch.setattr(gateway, "core_json", core)
+    url = "https://www.twitch.tv/fixture"
+    assert asyncio.run(gateway.user_cookie_remedy(request({"url": url, "engine": "streamlink"}), OWNER)) == {"required": True}
+    core.assert_awaited_with("POST", "cookie-remedy",
+                            payload={"owner_id": "alice", "url": url, "engine": "streamlink", "cookies_file": own})
