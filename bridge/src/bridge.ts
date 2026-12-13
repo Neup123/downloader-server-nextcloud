@@ -13,8 +13,8 @@ import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
 type Job = {
-  id: string; url: string; status: string; owner_id?: string; engine?: string;
-  progress?: {percent?: number; speed_bytes_per_second?: number}; error?: string | null;
+  id: string; url: string; status: string; owner_id?: string; engine?: string; output_engine?:string|null;
+  progress?: {percent?: number; speed_bytes_per_second?: number; phase?:string; service?:string}; error?: string | null;
   pause_capability?: {can_pause?:boolean;can_resume?:boolean;reason?:string|null};
   can_stop?:boolean;stop_requested?:boolean;
   finished_at?:string;completed_at?:string;updated_at?:string;created_at?:string;
