@@ -1405,6 +1405,89 @@ def check_mobile_rtl_and_theme(page) -> None:
 
 
 
+def check_library_refresh_pagination(page) -> None:
+    """An earlier page must not unlock pagination during a filter refresh."""
+    import re
+
+    def fixture_job(identifier):
+        return {"id": identifier, "url": f"https://example.test/{identifier}.pdf",
+                "status": "completed", "engine": "generic", "output_files": []}
+
+    pattern = re.compile(r"/user/api/library\?")
+
+    def initial_page(route):
+        route.fulfill(json={"jobs": [fixture_job("initial")], "next_offset": 50})
+
+    page.route(pattern, initial_page)
+    try:
+        page.goto(BASE + "/index.php/apps/downloader_bridge/library?forceLanguage=en",
+                  wait_until="domcontentloaded")
+        more = page.locator(".library-more")
+        rows = page.locator(".library-row")
+        status = page.locator(".library-controls select")
+        expect(rows).to_have_count(1)
+        expect(more).to_be_enabled()
+    finally:
+        page.unroute(pattern, initial_page)
+
+    # Resolve requests in browser code so assertions can run after the actual
+    # fetch/json microtasks, even while a newer request is still pending.
+    page.evaluate("""() => {
+        const original = window.fetch;
+        const pending = [];
+        window.libraryRequests = pending;
+        window.fetch = (url, ...args) => {
+            if (!url.includes('/user/api/library?')) return original(url, ...args);
+            return new Promise(resolve => pending.push({url, resolve}));
+        };
+        window.restoreLibraryFetch = () => {
+            window.fetch = original;
+            delete window.libraryRequests;
+            delete window.restoreLibraryFetch;
+        };
+    }""")
+
+    def requests():
+        return page.evaluate("""() => libraryRequests.map(({url}) => {
+            const query = new URL(url, location.href).searchParams;
+            return [query.get('state'), query.get('offset')];
+        })""")
+
+    def resolve(index, body, status_code=200):
+        page.evaluate("""async ([index, body, status]) => {
+            libraryRequests[index].resolve({ok: status === 200, json: async () => body});
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }""", [index, body, status_code])
+
+    try:
+        more.click()
+        status.select_option("delivered")
+        assert requests() == [["all", "50"], ["delivered", "0"]]
+        resolve(0, {"jobs": [fixture_job("stale")], "next_offset": 100})
+        expect(more).to_be_disabled()
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_have_attribute("data-job-id", "initial")
+
+        resolve(1, {"jobs": [fixture_job("fresh")], "next_offset": 50})
+        expect(rows.first).to_have_attribute("data-job-id", "fresh")
+        more.click()
+        assert requests()[-1] == ["delivered", "50"]
+        resolve(2, {"jobs": [fixture_job("fresh-next")], "next_offset": 100})
+        expect(rows).to_have_count(2)
+        expect(rows.last).to_have_attribute("data-job-id", "fresh-next")
+
+        status.select_option("failed")
+        assert requests()[-1] == ["failed", "0"]
+        resolve(3, {"detail": "Fixture refresh failed"}, 503)
+        expect(page.locator(".library-load-message")).to_have_text("Fixture refresh failed")
+        expect(more).to_be_disabled()
+        expect(rows).to_have_count(2)
+    finally:
+        page.evaluate("() => window.restoreLibraryFetch()")
+    print("Chromium Library: stale page ignored, current filter paginates, failed refresh cannot paginate PASS",
+          flush=True)
+
+
 def check_library_action_localization(page) -> None:
     """Installed Library: independent regional locale and translated bulk-action feedback.
 
@@ -1524,6 +1607,7 @@ def main() -> None:
             check_torrent_selector(page)
             check_torrent_regional_order(page)
             check_progress_localization(page)
+            check_library_refresh_pagination(page)
             check_library_action_localization(page)
             file_id = check_real_native_job_journey(page)
             check_provenance_date_localization(page, file_id)
