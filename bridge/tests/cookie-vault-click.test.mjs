@@ -68,7 +68,7 @@ function renderWithDom(document){
     ['function iconButton(name:string,label:string):HTMLButtonElement','function iconButton(name,label)'],
     ['function utf8Base64(content:Uint8Array):string','function utf8Base64(content)'],
     ['function safeSite(value:string):string|null','function safeSite(value)'],
-    ['export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null):void','function renderCookieVault(host,api,targetSite=null)'],
+    ['export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null,provided=false):void','function renderCookieVault(host,api,targetSite=null,provided=false)'],
     ["pendingSite!.endsWith", "pendingSite.endsWith"],
     ['function wrap(text:string,input:HTMLElement)','function wrap(text,input)'],
     ['let records:CookieRecord[]=[]','let records=[]'],
@@ -91,7 +91,7 @@ function renderWithDom(document){
     document,TextEncoder,TextDecoder,Uint8Array,btoa,t,URL,
   });
 }
-function mount(initial=[],targetSite=null,beforeGet=null){
+function mount(initial=[],targetSite=null,beforeGet=null,provided=false){
   const document={activeElement:null};
   document.createElement=tag=>new ElementStub(tag,document);
   document.createTextNode=text=>{const el=new ElementStub('#text',document);el.textContent=text;return el;};
@@ -130,7 +130,7 @@ function mount(initial=[],targetSite=null,beforeGet=null){
     }
     throw Error(`Unexpected API call: ${method} ${path}`);
   };
-  renderWithDom(document)(host,api,targetSite);
+  renderWithDom(document)(host,api,targetSite,provided);
   const find=predicate=>descendants(host).find(predicate);
   const button=name=>find(el=>el.tagName==='BUTTON'&&el.getAttribute('aria-label')===name);
   const row=name=>button('Select site cookies for '+name);
@@ -297,4 +297,23 @@ test('Test is owner-site scoped, separate from Save, and refreshes the evidence 
   assert.match(view.row('example.com').textContent,/Valid · tested link only/);
   assert.match(view.row('other.com').textContent,/Saved · validity not tested/);
   assert.equal(input.value,'');
+});
+
+
+test('provided vault is hidden until signed inventory succeeds, and has no bulk reset or personal Test',async()=>{
+  let complete;
+  const wait=new Promise(resolve=>{complete=resolve;});
+  const view=mount(['example.com'],null,wait,true);
+  const section=view.host.childNodes[0];
+  assert.equal(section.hidden,true);
+  complete();await tick();
+  assert.equal(section.hidden,false);
+  assert.match(section.textContent,/Rate limits and account suspension risk are yours/);
+  assert.match(view.row('example.com').textContent,/Provided · validity not tested/);
+  assert.equal(view.button('Test selected site cookies'),undefined);
+  assert.equal(view.button('Move selected site cookies up'),undefined);
+  assert.doesNotMatch(section.textContent,/Reset cookies to default/);
+  const denied=mount([],null,Promise.reject(Error('denied')),true);
+  await tick();
+  assert.equal(denied.host.childNodes[0].hidden,true);
 });
