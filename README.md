@@ -191,3 +191,24 @@ AGPL. The ExApp's `appinfo/info.xml` declares `BUSL-1.1`; it is not
 a declaration of licensing for the separate native bridge.
 All other third-party packages retain their respective licenses.
 Prior distributed versions retain their applicable earlier license terms.
+
+
+### Guarded Telegram connection candidate
+
+The signed Nextcloud gateway exposes the five connection actions under
+`/user/api/telegram/connection/{action}` and
+`/admin/api/telegram/connection/{action}`. A user must be entitled and
+the administrator route independently verifies administrator membership.
+Owner scope is derived exclusively from the signed identity (explicit
+null for the trusted administrator scope). Caller-supplied owner IDs
+are rejected. Request bodies are bounded, credentials are never echoed,
+and Core replies are reduced to their documented secret-free fields.
+
+This is a backend contract for Core's guarded Telegram candidate
+(PR 317), not a new active native settings form. A disabled or old
+Core returns unavailable. Do not enter real credentials in the
+review-only prototype or test fixture. Real account authorization,
+engine admission, active-job cancellation, native UI approval, and
+target deployment are not verified. The installed AppAPI fixture
+exercises signed scope and response redaction against a stateless
+synthetic Core, not a Telegram account.
