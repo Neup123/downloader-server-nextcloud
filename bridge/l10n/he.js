@@ -392,5 +392,7 @@ OC.L10N.register("downloader_bridge", {
   "Could not load background services.": "לא ניתן לטעון שירותי רקע.",
   "Service mode saved.": "מצב השירות נשמר.",
   "Could not verify service mode. Refresh before trying again.": "לא ניתן לאמת את מצב השירות. יש לרענן לפני ניסיון נוסף.",
-  "This service cannot be enabled in the current installation.": "לא ניתן להפעיל שירות זה בהתקנה הנוכחית."
+  "This service cannot be enabled in the current installation.": "לא ניתן להפעיל שירות זה בהתקנה הנוכחית.",
+  "Starting {service} service…": "מפעיל את השירות {service}…",
+  "Stopping {service} service…": "עוצר את השירות {service}…"
 }, "nplurals=2; plural=(n != 1);");

@@ -7,7 +7,7 @@ import {appendCookieRemedy} from './cookie-remedy.mjs';
 
 type Job = {
   id:string;url:string;status:string;owner_id?:string;engine?:string;output_engine?:string|null;
-  can_stop?:boolean;stop_requested?:boolean;progress?:{percent?:number};error?:string|null;log_text?:string;
+  can_stop?:boolean;stop_requested?:boolean;progress?:{percent?:number;phase?:string;service?:string};error?:string|null;log_text?:string;
   failure_reason?:string|null;
   output_files?:Array<{filename:string;path?:string;verified?:boolean;file_id?:string|number}>;
 };
