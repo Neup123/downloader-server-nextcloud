@@ -105,12 +105,18 @@ function main() {
   const retryAll = el('button',t('downloader_bridge', 'Retry all failed'));
   const clearAll = el('button',t('downloader_bridge', 'Clear history'));
   actions.append(retryAll,clearAll);
-  const feedback = el('p');feedback.className = 'library-message';
-  feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
+  // Action outcomes must survive the independent, periodic Library refresh.
+  const messages = el('div');messages.className = 'library-message';
+  const feedback = el('div');feedback.className = 'library-action-message';
+  const loadFeedback = el('div');loadFeedback.className = 'library-load-message';
+  for(const message of [feedback,loadFeedback]){
+    message.setAttribute('role','status');message.setAttribute('aria-live','polite');
+    messages.append(message);
+  }
   const list = el('section');list.className = 'library-list';
   list.setAttribute('aria-label',t('downloader_bridge', 'My downloads'));
   const more = el('button',t('downloader_bridge', 'Show more downloads'));more.className = 'library-more';
-  root.append(h,description,controls,actions,feedback,list,more);
+  root.append(h,description,controls,actions,messages,list,more);
   let generation = 0;
   let offset:number|null = 0;
   let busy = false;
@@ -144,7 +150,7 @@ function main() {
     const cancel=el('button',t('downloader_bridge', 'Cancel')), confirm=el('button',t('downloader_bridge', 'Clear history'));
     confirm.className='library-primary';
     cancel.addEventListener('click',()=>dlg.close());
-    confirm.addEventListener('click',()=>{dlg.close();void (async()=>{
+    confirm.addEventListener('click',()=>{dlg.close();feedback.textContent='';void (async()=>{
       try { const result=await api<{hidden:number}>('/jobs/clear-history','POST',{confirm:true});
         feedback.textContent=t('downloader_bridge', '{count} history entries hidden. Files were not deleted.', {count:localizedNumber(result.hidden)});
         await load(true);
@@ -156,6 +162,7 @@ function main() {
     dlg.showModal();
   }
   async function runAction(job:Job,operation:'retry'|'redeliver'|'cancel'|'stop') {
+    feedback.textContent='';
     try {
       await api('/jobs/'+encodeURIComponent(job.id)+'/'+operation,'POST');
       feedback.textContent=t('downloader_bridge', 'Download updated.');
@@ -163,6 +170,7 @@ function main() {
     }catch(e){feedback.textContent=e instanceof Error?e.message:t('downloader_bridge', 'Could not update download.');}
   }
   async function hide(job:Job){
+    feedback.textContent='';
     try {
       await api('/jobs/'+encodeURIComponent(job.id)+'/hide','POST');
       feedback.textContent=t('downloader_bridge', 'Removed from your history. Files were not deleted.');
@@ -217,7 +225,7 @@ function main() {
     if (offset===null) return;
     const at=offset;
     busy=true;more.disabled=true;
-    feedback.textContent=t('downloader_bridge', 'Loading downloads…');
+    loadFeedback.textContent=t('downloader_bridge', 'Loading downloads…');
     try {
       const params=new URLSearchParams({limit:'50',offset:String(at),state:state.value,q:search.value.trim()});
       const page=await api<Page>('/library?'+params.toString());
@@ -238,9 +246,9 @@ function main() {
         const empty=el('p',t('downloader_bridge', 'No downloads match your search or filter.'));
         empty.className='library-empty';list.append(empty);
       }
-      feedback.textContent='';
+      loadFeedback.textContent='';
     }catch(e){
-      if(current===generation)feedback.textContent=e instanceof Error?e.message:t('downloader_bridge', 'Could not load downloads.');
+      if(current===generation)loadFeedback.textContent=e instanceof Error?e.message:t('downloader_bridge', 'Could not load downloads.');
     }finally{busy=false;more.disabled=false;}
   }
   const selectedJob=new URLSearchParams(window.location.search).get('job');
@@ -261,6 +269,7 @@ function main() {
   retryAll.addEventListener('click',()=>{
     void (async()=>{
       retryAll.disabled=true;
+      feedback.textContent='';
       try {
         const result=await api<{retried:number}>('/jobs/retry-failed','POST');
         feedback.textContent=t('downloader_bridge', '{count} downloads queued to retry.', {count:localizedNumber(result.retried)});

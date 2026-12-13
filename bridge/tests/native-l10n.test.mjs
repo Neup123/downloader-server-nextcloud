@@ -35,6 +35,16 @@ test('Library labels resolve through the same Nextcloud domain and catalog',()=>
   }
 });
 
+test('Library action outcomes remain separate from refresh loading and errors',()=>{
+  const load=library.slice(library.indexOf('async function load(reset=false)'),library.indexOf('const selectedJob='));
+  assert.ok(load.includes("loadFeedback.textContent=t('downloader_bridge', 'Loading downloads…')"));
+  assert.ok(load.includes("loadFeedback.textContent=''"));
+  assert.doesNotMatch(load,/\bfeedback\.textContent/);
+  assert.match(library,/count:localizedNumber\(result\.hidden\)/);
+  assert.match(library,/count:localizedNumber\(result\.retried\)/);
+  assert.ok(library.includes("message.setAttribute('role','status')"));
+});
+
 test('Dashboard labels, errors, actions and RTL menu position use the native catalog',()=>{
   assert.match(dashboard,/recordingStopLabel, t \} from '\.\/download-labels\.mjs'/);
   const keys=[...dashboard.matchAll(/t\('downloader_bridge', '([^']+)'/g)].map(match=>match[1]);
