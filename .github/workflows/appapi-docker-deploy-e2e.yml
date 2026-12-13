@@ -515,6 +515,42 @@ jobs:
                   raise AssertionError("Non-admin reached signed service route")
           print("Signed administrator service reads and ordinary-user denial: PASS")
 
+          # Admin provisioning is invisible to regular users; test against the
+          # isolated metadata-only Core fixture, never a real credential.
+          route = "/admin/api/provided-cookies"
+          host = "provided-fixture.example"
+          target = route + "/" + host
+          export = base64.b64encode(
+              b"# Netscape HTTP Cookie File\nprovided-fixture.example\tFALSE\t/\tFALSE\t0\tfixture\tdummy\n"
+          ).decode()
+          payload = {"content_base64": export}
+          with urlopen(signed_request("admin", route), timeout=30) as response:
+              assert json.load(response) == []
+          with urlopen(signed_request("alice", "/user/api/cookies"), timeout=30) as response:
+              personal_before = json.load(response)
+          for method, path, body in (("GET", route, None), ("PUT", target, payload),
+                                     ("DELETE", target, None)):
+              try:
+                  urlopen(signed_request("alice", path, method=method, payload=body), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == 403
+              else:
+                  raise AssertionError("Ordinary user reached administrator provision route")
+          with urlopen(signed_request("admin", target, method="PUT", payload=payload),
+                       timeout=30) as response:
+              assert json.load(response) == {"hostname": host, "stored": True}
+          with urlopen(signed_request("admin", route), timeout=30) as response:
+              assert json.load(response) == [{"hostname": host, "stored": True}]
+          with urlopen(signed_request("alice", "/user/api/cookies"), timeout=30) as response:
+              assert json.load(response) == personal_before
+          with urlopen(signed_request("admin", target, method="DELETE"), timeout=30) as response:
+              assert json.load(response) == {"hostname": host, "deleted": True}
+          with urlopen(signed_request("admin", route), timeout=30) as response:
+              assert json.load(response) == []
+          with urlopen(signed_request("alice", "/user/api/cookies"), timeout=30) as response:
+              assert json.load(response) == personal_before
+          print("Signed administrator provision lifecycle and invisible personal vault: PASS")
+
           # Entitle the disposable admin only after the owner-scoping checks,
           # so the native Personal settings panel is available to that user.
           with urlopen(signed_request(
