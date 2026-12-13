@@ -729,6 +729,60 @@ async def user_cookie_delete(filename: str, context: UserContext = Depends(requi
     return await core_json("DELETE", "cookies/" + name)
 
 
+# Explicitly scoped administration of Core-owned background service modes.
+_BACKGROUND_ENGINES = frozenset({"pyload", "cobalt"})
+_BACKGROUND_MODES = frozenset({"off", "always", "on-demand"})
+_BACKGROUND_STATES = frozenset({"stopped", "starting", "running", "stopping"})
+
+
+async def _background_service_request(engine: str, method: str, payload: dict | None = None):
+    if engine not in _BACKGROUND_ENGINES:
+        raise HTTPException(status_code=404, detail="Unknown background service")
+    try:
+        reply = await core_json(method, f"engines/{engine}/settings", **(
+            {"payload": payload} if payload is not None else {}
+        ))
+    except HTTPException as exc:
+        # Never pass an upstream diagnostic or credentials into the browser.
+        raise HTTPException(status_code=exc.status_code,
+                            detail="Background service request failed") from exc
+    if not isinstance(reply, dict) or reply.get("engine") != engine:
+        raise HTTPException(status_code=502, detail="Invalid background service response")
+    settings = reply.get("settings")
+    mode = settings.get("mode") if isinstance(settings, dict) else None
+    state = reply.get("state")
+    error = reply.get("service_error")
+    if (type(mode) is not str or mode not in _BACKGROUND_MODES
+            or type(state) is not str or state not in _BACKGROUND_STATES
+            or (error is not None and type(error) is not str)):
+        raise HTTPException(status_code=502, detail="Invalid background service response")
+    return {"engine": engine, "settings": {"mode": mode}, "state": state,
+            "service_error": "Background service requires administrator attention" if error else None}
+
+
+@APP.get("/admin/api/engines/{engine}/settings")
+async def admin_get_service_settings(engine: str, admin: UserContext = Depends(require_admin)):
+    return await _background_service_request(engine, "GET")
+
+
+@APP.put("/admin/api/engines/{engine}/settings")
+async def admin_put_service_settings(engine: str, request: Request,
+                                     admin: UserContext = Depends(require_admin)):
+    if engine not in _BACKGROUND_ENGINES:
+        raise HTTPException(status_code=404, detail="Unknown background service")
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid service settings JSON") from exc
+    if (not isinstance(body, dict) or set(body) != {"settings"}
+            or not isinstance(body["settings"], dict)
+            or set(body["settings"]) != {"mode"}
+            or type(body["settings"]["mode"]) is not str
+            or body["settings"]["mode"] not in _BACKGROUND_MODES):
+        raise HTTPException(status_code=422, detail="Service mode must be off, always or on-demand")
+    return await _background_service_request(engine, "PUT", {"settings": {"mode": body["settings"]["mode"]}})
+
+
 @APP.get("/admin/api/connection")
 async def admin_connection_status(admin: UserContext = Depends(require_admin)):
     """Verify the actual core connection without ever sending its key to the browser."""
