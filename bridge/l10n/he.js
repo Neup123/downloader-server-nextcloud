@@ -1,6 +1,7 @@
 OC.L10N.register("downloader_bridge", {
   "Download": "הורדה",
   "Download queued. Follow progress in Downloads.": "ההורדה נוספה לתור. אפשר לעקוב אחר ההתקדמות בהורדות.",
+  "Downloaded with {engine}": "הורד באמצעות {engine}",
   "Delivered ✓ Verified": "נמסר ✓ אומת",
   "Completed — checking delivery": "ההורדה הושלמה — המסירה נבדקת",
   "Skipped": "דולגה",

@@ -1,12 +1,12 @@
 /** Native Nextcloud Library view; API always uses signed AppAPI identity. */
-import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, localizedNumber, downloadSymbol, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
+import { downloadTitle, downloadHistoryStatus, downloadStatusDetail, deliveredFilesQuery, localizedNumber, downloadSymbol, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 import {appendCookieRemedy} from './cookie-remedy.mjs';
 
 type Job = {
-  id:string;url:string;status:string;owner_id?:string;engine?:string;
+  id:string;url:string;status:string;owner_id?:string;engine?:string;output_engine?:string|null;
   can_stop?:boolean;stop_requested?:boolean;progress?:{percent?:number};error?:string|null;log_text?:string;
   failure_reason?:string|null;
   output_files?:Array<{filename:string;path?:string;verified?:boolean;file_id?:string|number}>;
@@ -184,7 +184,7 @@ function main() {
     const title=el('button',downloadTitle(job));title.className='library-title';
     title.title=downloadTitle(job);
     title.addEventListener('click',()=>showModal(job));
-    const status=el('span',downloadStatus(job));status.className='library-status';
+    const status=el('span',downloadHistoryStatus(job));status.className='library-status';
     status.title=downloadStatusDetail(job);
     info.append(title,status);
     if (!isTerminalJobState(job.status)){

@@ -1,7 +1,7 @@
 /**
  * Shared presentation-only helpers for the Nextcloud header, Dashboard and
  * Files bridge. They never fetch, download, or handle API/WebDAV credentials.
- * @typedef {{id:string,url:string,status:string,engine?:string,owner_id?:string,
+ * @typedef {{id:string,url:string,status:string,engine?:string,owner_id?:string,output_engine?:string|null,
  * error?:string|null,progress?:{percent?:number,speed_bytes_per_second?:number,downloaded_bytes?:number},
  * output_files?:Array<{filename:string,path?:string,verified?:boolean,file_id?:string|number,size_bytes?:number}>}} Job
  */
@@ -119,11 +119,28 @@ export function downloadSymbol(job) {
 
 export const SKIPPED_DETAIL = 'Download skipped: a file already exists in Nextcloud Files. The existing file was kept.';
 
+/** Only recognize supported alternate producers; missing fields from older Core
+ * and malformed or unchanged values do not change the existing history text.
+ * @param {Job} job
+ */
+export function downloadProducerLabel(job) {
+  const producer = job.output_engine;
+  if (!['cobalt', 'you-get'].includes(producer) || producer === job.engine) return null;
+  return t('downloader_bridge', 'Downloaded with {engine}', {engine:producer});
+}
+
+/** @param {Job} job */
+export function downloadHistoryStatus(job) {
+  const producer = downloadProducerLabel(job);
+  return [downloadStatus(job), producer].filter(Boolean).join(' · ');
+}
+
 /** @param {Job} job */
 export function downloadStatusDetail(job) {
-  return job.status === 'skipped'
+  const base = job.status === 'skipped'
     ? t('downloader_bridge', 'Download skipped: a file already exists in Nextcloud Files. The existing file was kept.')
     : downloadStatus(job);
+  return [base, downloadProducerLabel(job)].filter(Boolean).join(' · ');
 }
 
 export function recordingCanStop(job) {
