@@ -43,7 +43,7 @@ test('Dashboard uses compact scrolling rows, accessible icon actions and an in-p
     'downloader-widget-dialog', 'Technical log (advanced)', 'Delivered files',
     'Open in Files', 'View details', 'Copy source link', 'Remove from history',
     'Deliver again', 'More actions', "dialog.showModal()", "aria-label",
-    'downloadSymbol(job)', 'downloadAmount(', 'downloadStatus(job)',
+    'downloadSymbol(job)', 'downloadAmount(', 'downloadHistoryStatus(job)',
   ]) {
     assert.ok(dashboard.includes(part), 'Missing compact widget element: '+part);
   }
@@ -118,7 +118,7 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
       ok: true,
       json: async () => Array.from({length: 25}, (_, i) => ({
         id: String(i + 1), url: 'https://example.org/video-' + i,
-        status: 'completed', engine: 'generic', created_at: '2026-11-09T09:00:00Z',
+        status: 'completed', engine: 'generic', ...(i === 0 ? {output_engine: 'cobalt'} : {}), created_at: '2026-11-09T09:00:00Z',
       })),
     });
   }
@@ -144,6 +144,7 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
         list.scrollTop = 120;
         document.body.setAttribute('data-layout-result', encodeURIComponent(JSON.stringify({
           rows: list.querySelectorAll('.job-row').length,
+          alternateProducerRows: Array.from(list.querySelectorAll('.job-card-state')).filter(node => node.textContent.includes('cobalt')).length,
           panelHeight: panelRect.height,
           contentHeight: content.getBoundingClientRect().height,
           wrapperHeight: wrapper.getBoundingClientRect().height,
@@ -194,6 +195,7 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
     assert.ok(match, 'Browser did not produce computed layout measurements');
     const layout = JSON.parse(decodeURIComponent(match[1]));
     assert.equal(layout.rows, 25, 'Jobs should be present before geometry is checked');
+    assert.equal(layout.alternateProducerRows, 1, 'Only the alternate producer is identified');
     for (const key of ['panelHeight', 'contentHeight', 'wrapperHeight',
       'areaHeight', 'inputHeight', 'buttonHeight', 'listHeight']) {
       assert.ok(layout[key] > 0, key + ' collapsed: ' + JSON.stringify(layout));
