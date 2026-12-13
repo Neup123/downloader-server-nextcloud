@@ -153,10 +153,23 @@ jobs:
           echo "::add-mask::$token"
           echo "DOWNLOADER_TEST_CORE_TOKEN=$token" >> "$GITHUB_ENV"
 
-          # The public version tag in appinfo/info.xml must match exactly.
-          # Only the disposable runner has this image; no registry is published.
+          # Use the same source-commit XML renderer as publication. Local
+          # configuration IDs are not OCI manifest digests.
+          export SOURCE_SHA="$(git rev-parse HEAD)"
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$SOURCE_SHA"
+          mkdir -p appapi-image-evidence
+          python3 scripts/exapp_build_inputs.py --source-sha "$SOURCE_SHA" --output appapi-image-evidence/build-inputs.json
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.exapp_release_manifest import render_commit_manifest
+          Path("appapi-image-evidence/info.xml").write_bytes(
+              render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
+          PY
           docker build -f nextcloud_exapp/Dockerfile \
-            -t ghcr.io/neup123/downloader-server-nextcloud:0.5.3 .
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            -t "$image" .
+          expected_id="$(docker image inspect "$image" --format '{{.Id}}')"
 
           docker run --detach \
             --name downloader-test-core \
@@ -165,7 +178,7 @@ jobs:
             -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" \
             python:3.13-alpine python /fixture.py
 
-          docker cp appinfo/info.xml downloader-appapi-nextcloud:/tmp/downloader-info.xml
+          docker cp appapi-image-evidence/info.xml downloader-appapi-nextcloud:/tmp/downloader-info.xml
           # AppAPI explicitly supports a source-registry -> local mapping.
           # This bypasses a remote pull only on this disposable CI daemon.
           docker exec --user www-data downloader-appapi-nextcloud \
@@ -180,6 +193,53 @@ jobs:
             --wait-finish
           docker inspect nc_app_downloader-server-nextcloud \
             --format '{{.State.Running}}' | grep -Fx true
+          export EXPECTED_ID="$expected_id"
+          export ACTUAL_ID="$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Image}}')"
+          export ACTUAL_REF="$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Config.Image}}')"
+          export ACTUAL_REVISION="$(docker image inspect "$ACTUAL_ID" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          docker exec --user www-data downloader-appapi-nextcloud php occ app:list --output=json > appapi-image-evidence/apps.json
+          docker exec --user www-data downloader-appapi-nextcloud php occ status --output=json > appapi-image-evidence/status.json
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          root = Path("appapi-image-evidence")
+          source = os.environ["SOURCE_SHA"]
+          actual = os.environ["ACTUAL_ID"]
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}", actual)
+          assert actual == os.environ["EXPECTED_ID"]
+          assert os.environ["ACTUAL_REF"].endswith("/downloader-server-nextcloud:sha-" + source)
+          assert os.environ["ACTUAL_REVISION"] == source
+          version = json.loads((root / "apps.json").read_text())["enabled"]["app_api"]
+          nc = json.loads((root / "status.json").read_text())
+          assert nc["installed"] and isinstance(version, str) and version
+          evidence = {
+              "source_commit": source,
+              "appapi_version": version,
+              "nextcloud_version": nc["versionstring"],
+              "local_image_config_id": actual,
+              "running_container_config_id": actual,
+              "running_container_image_reference": os.environ["ACTUAL_REF"],
+              "manifest_sha256": hashlib.sha256((root / "info.xml").read_bytes()).hexdigest(),
+              "native_appapi_manifest_digest_pinned": False,
+              "published_registry_digest_verified": False,
+              "production_target_verified": False,
+          }
+          (root / "readback.json").write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
+          (root / "apps.json").unlink()
+          (root / "status.json").unlink()
+          print("REAL_APPAPI_SOURCE_TAG_LOCAL_IMAGE_READBACK=PASS")
+          PY
+
+      - name: Retain sanitized source-tag installation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: appapi-source-tag-installation-evidence
+          path: |
+            appapi-image-evidence/info.xml
+            appapi-image-evidence/build-inputs.json
+            appapi-image-evidence/readback.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Install native PHP bridge into real disposable Nextcloud Files and Dashboard
         shell: bash
