@@ -1,6 +1,7 @@
 OC.L10N.register("downloader_bridge", {
   "Download": "הורדה",
   "Download queued. Follow progress in Downloads.": "ההורדה נוספה לתור. אפשר לעקוב אחר ההתקדמות בהורדות.",
+  "Downloaded with {engine}": "הורד באמצעות {engine}",
   "Delivered ✓ Verified": "נמסר ✓ אומת",
   "Completed — checking delivery": "ההורדה הושלמה — המסירה נבדקת",
   "Skipped": "דולגה",
@@ -390,5 +391,6 @@ OC.L10N.register("downloader_bridge", {
   "Service status unavailable": "מצב השירות אינו זמין",
   "Could not load background services.": "לא ניתן לטעון שירותי רקע.",
   "Service mode saved.": "מצב השירות נשמר.",
-  "Could not verify service mode. Refresh before trying again.": "לא ניתן לאמת את מצב השירות. יש לרענן לפני ניסיון נוסף."
+  "Could not verify service mode. Refresh before trying again.": "לא ניתן לאמת את מצב השירות. יש לרענן לפני ניסיון נוסף.",
+  "This service cannot be enabled in the current installation.": "לא ניתן להפעיל שירות זה בהתקנה הנוכחית."
 }, "nplurals=2; plural=(n != 1);");

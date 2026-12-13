@@ -1,12 +1,12 @@
 /** Native Nextcloud Dashboard widget; fetches only current signed-in user's jobs. */
-import { downloadTitle, downloadStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, downloadAmount, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
+import { downloadTitle, downloadHistoryStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, downloadAmount, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {appendCookieRemedy} from './cookie-remedy.mjs';
 type Oc = {generateUrl: (path: string) => string; requestToken?: string};
 type Job = {
   id: string; url: string; status: string; created_at: string;
-  owner_id?: string; engine?: string; can_stop?:boolean; stop_requested?:boolean;
+  owner_id?: string; engine?: string; output_engine?:string|null; can_stop?:boolean; stop_requested?:boolean;
   progress?: {percent?: number; downloaded_bytes?: number; speed_bytes_per_second?: number};
   error?: string | null; log_text?: string;
   failure_reason?: string | null;
@@ -227,7 +227,7 @@ function renderDashboard(element: HTMLElement) {
     title.style.cssText = 'border:0;padding:0;background:transparent;color:inherit;text-align:start;cursor:pointer';
     title.title = downloadTitle(job);
     title.addEventListener('click', () => showDetails(job));
-    const state = elem('span', downloadStatus(job)); state.className = 'job-card-state';
+    const state = elem('span', downloadHistoryStatus(job)); state.className = 'job-card-state';
     state.title = downloadStatusDetail(job);
     info.append(title, state);
     if (!isTerminalJobState(job.status)) {

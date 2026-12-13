@@ -6,10 +6,11 @@ const STATES = ['stopped', 'starting', 'running', 'stopping'];
 export function parseServiceSettings(reply, engine) {
   if (!reply || reply.engine !== engine || !reply.settings
     || !SERVICE_MODES.includes(reply.settings.mode) || !STATES.includes(reply.state)
-    || !(reply.service_error === null || typeof reply.service_error === 'string')) {
+    || !(reply.service_error === null || typeof reply.service_error === 'string')
+    || (reply.activation_available !== undefined && typeof reply.activation_available !== 'boolean')) {
     throw new Error('Invalid service settings response');
   }
-  return {mode: reply.settings.mode, state: reply.state, failed: Boolean(reply.service_error)};
+  return {mode: reply.settings.mode, state: reply.state, failed: Boolean(reply.service_error), available: reply.activation_available === true};
 }
 
 export function createBackgroundServicePanel(doc, request) {
@@ -59,11 +60,12 @@ export function createBackgroundServicePanel(doc, request) {
     for(const row of rows.values()){
       for(const [mode,b] of row.buttons){
         b.setAttribute('aria-pressed',String(row.data?.mode===mode));
-        b.disabled=!authorized||!row.data;
+        b.disabled=!authorized||!row.data||(mode!=='off'&&!row.data.available);
       }
       row.status.textContent=row.data
         ? t('downloader_bridge', 'Service status: {state}',{state:states[row.data.state]})
           +(row.data.failed?' · '+t('downloader_bridge', 'Service requires administrator attention.'):'')
+          +(!row.data.available?' · '+t('downloader_bridge', 'This service cannot be enabled in the current installation.'):'')
         : t('downloader_bridge', 'Service status unavailable');
     }
   }
@@ -95,7 +97,7 @@ export function createBackgroundServicePanel(doc, request) {
   }
   async function save(engine,mode){
     const row=rows.get(engine);
-    if(active||!authorized||!row?.data||!SERVICE_MODES.includes(mode))return;
+    if(active||!authorized||!row?.data||!SERVICE_MODES.includes(mode)||(mode!=='off'&&!row.data.available))return;
     lock();
     notice.textContent=t('downloader_bridge', 'Saving changes…');
     active=(async()=>{

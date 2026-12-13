@@ -579,22 +579,26 @@ async def attach_owner_cookie(context: UserContext, payload: dict) -> None:
     per-download cookies take priority over the automatic host match.
     """
     engine = payload.get("engine")
-    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto", "n-m3u8dl-re", "bbdown"}:
+    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto", "n-m3u8dl-re", "bbdown", "streamlink"}:
         return
     overrides = payload.setdefault("overrides", {})
     if overrides.get("cookies_file") or "gallery_item_ids" in overrides:
         return
-    if engine == "n-m3u8dl-re":
+    cookie_capabilities = {
+        "n-m3u8dl-re": "origin-scoped-cookies-v1",
+        "streamlink": "domain-scoped-cookie-file-v1",
+    }
+    if engine in cookie_capabilities:
         # Older Core versions reject cookie overrides. Only send one when the
         # running server explicitly advertises its scoped transport contract.
         try:
-            options = await core_json("GET", "engines/n-m3u8dl-re/options")
+            options = await core_json("GET", f"engines/{engine}/options")
         except HTTPException as exc:
             if exc.status_code == 404:
                 return
             raise
         capabilities = options.get("capabilities") if isinstance(options, dict) else None
-        if not isinstance(capabilities, list) or "origin-scoped-cookies-v1" not in capabilities:
+        if not isinstance(capabilities, list) or cookie_capabilities[engine] not in capabilities:
             return
     source = payload.get("url")
     if not isinstance(source, str):
@@ -752,12 +756,15 @@ async def _background_service_request(engine: str, method: str, payload: dict | 
     mode = settings.get("mode") if isinstance(settings, dict) else None
     state = reply.get("state")
     error = reply.get("service_error")
+    available = reply.get("activation_available", False)
     if (type(mode) is not str or mode not in _BACKGROUND_MODES
             or type(state) is not str or state not in _BACKGROUND_STATES
+            or type(available) is not bool
             or (error is not None and type(error) is not str)):
         raise HTTPException(status_code=502, detail="Invalid background service response")
     return {"engine": engine, "settings": {"mode": mode}, "state": state,
-            "service_error": "Background service requires administrator attention" if error else None}
+            "service_error": "Background service requires administrator attention" if error else None,
+            "activation_available": available}
 
 
 @APP.get("/admin/api/engines/{engine}/settings")
@@ -780,7 +787,12 @@ async def admin_put_service_settings(engine: str, request: Request,
             or type(body["settings"]["mode"]) is not str
             or body["settings"]["mode"] not in _BACKGROUND_MODES):
         raise HTTPException(status_code=422, detail="Service mode must be off, always or on-demand")
-    return await _background_service_request(engine, "PUT", {"settings": {"mode": body["settings"]["mode"]}})
+    mode = body["settings"]["mode"]
+    if mode != "off":
+        current = await _background_service_request(engine, "GET")
+        if not current["activation_available"]:
+            raise HTTPException(status_code=409, detail="Service activation is unavailable in this installation")
+    return await _background_service_request(engine, "PUT", {"settings": {"mode": mode}})
 
 
 @APP.get("/admin/api/connection")

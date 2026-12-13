@@ -24,18 +24,20 @@ def body_request(payload):
 @pytest.mark.parametrize("mode", ("off", "always", "on-demand"))
 def test_get_and_put_scope(monkeypatch, engine, mode):
     reply = {"engine": engine, "settings": {"mode": mode, "private": "fixture"},
-             "state": "running", "service_error": None, "internal": "fixture"}
+             "state": "running", "service_error": None, "activation_available": True, "internal": "fixture"}
     forward = AsyncMock(return_value=reply)
     monkeypatch.setattr(gateway, "core_json", forward)
     expected = {"engine": engine, "settings": {"mode": mode},
-                "state": "running", "service_error": None}
+                "state": "running", "service_error": None, "activation_available": True}
     assert asyncio.run(gateway.admin_get_service_settings(engine, admin=None)) == expected
     forward.assert_awaited_once_with("GET", f"engines/{engine}/settings")
     forward.reset_mock()
     assert asyncio.run(gateway.admin_put_service_settings(
         engine, body_request({"settings": {"mode": mode}}), admin=None)) == expected
-    forward.assert_awaited_once_with("PUT", f"engines/{engine}/settings",
-                                    payload={"settings": {"mode": mode}})
+    from unittest.mock import call
+    expected_calls = [] if mode == "off" else [call("GET", f"engines/{engine}/settings")]
+    expected_calls.append(call("PUT", f"engines/{engine}/settings", payload={"settings": {"mode": mode}}))
+    assert forward.await_args_list == expected_calls
 
 
 @pytest.mark.parametrize("payload", [
@@ -112,3 +114,21 @@ def test_non_admin_is_denied_by_signed_identity_dependency(monkeypatch):
     with pytest.raises(HTTPException) as raised:
         asyncio.run(identity.require_admin(request))
     assert raised.value.status_code == 403
+
+
+@pytest.mark.parametrize("available", [None, False])
+def test_unavailable_or_legacy_service_can_turn_off_but_cannot_enable(monkeypatch, available):
+    reply = {"engine": "cobalt", "settings": {"mode": "off"}, "state": "stopped", "service_error": None}
+    if available is not None:
+        reply["activation_available"] = available
+    forward = AsyncMock(return_value=reply)
+    monkeypatch.setattr(gateway, "core_json", forward)
+    assert asyncio.run(gateway.admin_get_service_settings("cobalt", admin=None))["activation_available"] is False
+    forward.reset_mock()
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(gateway.admin_put_service_settings("cobalt", body_request({"settings": {"mode": "always"}}), admin=None))
+    assert raised.value.status_code == 409
+    forward.assert_awaited_once_with("GET", "engines/cobalt/settings")
+    forward.reset_mock()
+    assert asyncio.run(gateway.admin_put_service_settings("cobalt", body_request({"settings": {"mode": "off"}}), admin=None))["activation_available"] is False
+    forward.assert_awaited_once_with("PUT", "engines/cobalt/settings", payload={"settings": {"mode": "off"}})

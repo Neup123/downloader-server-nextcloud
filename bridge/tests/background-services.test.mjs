@@ -12,7 +12,7 @@ class Element {
 const doc={createElement:tag=>new Element(tag)};
 const all=node=>[node,...node.children.flatMap(all)];
 const buttons=panel=>all(panel.element).filter(n=>n.attrs['aria-pressed']!==undefined);
-const response=(engine,mode='off',state='stopped',service_error=null)=>({engine,settings:{mode},state,service_error});
+const response=(engine,mode='off',state='stopped',service_error=null,activation_available=true)=>({engine,settings:{mode},state,service_error,activation_available});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const fail=status=>Object.assign(new Error('private upstream text'),{status});
 
@@ -77,4 +77,22 @@ test('authorization revocation hides an already visible panel',async()=>{
   const panel=createBackgroundServicePanel(doc,async engine=>{if(revoked)throw fail(403);return response(engine);});
   await panel.refresh();revoked=true;await panel.refresh();
   assert.equal(panel.element.hidden,true);assert.ok(buttons(panel).every(b=>b.disabled));
+});
+
+
+test('unavailable or older Core permits Off only, never activation',async()=>{
+  for(const explicit of [false,undefined]){
+    const writes=[];
+    const panel=createBackgroundServicePanel(doc,async(engine,method,body)=>{
+      if(method==='PUT'){writes.push(body);return response(engine,'off','stopped',null,false);}
+      const reply=response(engine,'always','stopped',null,false);
+      if(explicit===undefined)delete reply.activation_available;
+      return reply;
+    });
+    await panel.refresh();
+    assert.equal(panel.element.hidden,false);
+    assert.deepEqual(buttons(panel).map(b=>b.disabled),[false,true,true,false,true,true]);
+    buttons(panel)[2].click();await tick();assert.equal(writes.length,0);
+    buttons(panel)[0].click();await tick();assert.deepEqual(writes,[{settings:{mode:'off'}}]);
+  }
 });
