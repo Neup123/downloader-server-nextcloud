@@ -1,7 +1,7 @@
 import {t} from './download-labels.mjs';
 /** Owner-scoped cookie vault. Never rehydrate or log saved cookie values. */
 type Api = <T>(path:string,method?:string,payload?:unknown)=>Promise<T>;
-type CookieRecord={filename:string;size_bytes:number;authentication_status?:'expired_or_invalid'};
+type CookieRecord={filename:string;size_bytes:number;authentication_status?:'expired_or_invalid'|'valid'};
 const EXTENSION='https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc';
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,copy=''):HTMLElementTagNameMap[K]{
   const el=document.createElement(tag);el.textContent=copy;return el;
@@ -50,7 +50,11 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
   const upload=node('input');upload.type='file';upload.accept='.txt,.cookies,text/plain';
   const submit=iconButton(t('downloader_bridge', 'Save site cookies'),t('downloader_bridge', 'Save cookies'));submit.type='submit';submit.classList.add('primary');
   const form=node('form');form.append(wrap(t('downloader_bridge', 'Website'),site),wrap(t('downloader_bridge', 'Paste cookies.txt'),paste),wrap(t('downloader_bridge', 'Or upload cookies.txt'),upload),submit);
-  area.append(help,warning,rows,toolbar,reset,form,feedback);host.append(area);
+  const testLink=node('input');testLink.type='url';testLink.autocomplete='off';testLink.required=true;
+  const testButton=iconButton(t('downloader_bridge', 'Test selected site cookies'),t('downloader_bridge', 'Test cookies'));testButton.type='submit';
+  const testForm=node('form');testForm.className='downloader-vault-test';testForm.hidden=true;
+  testForm.append(wrap(t('downloader_bridge', 'Protected media link (HTTPS)'),testLink),testButton);
+  area.append(help,warning,rows,toolbar,testForm,reset,form,feedback);host.append(area);
   function wrap(text:string,input:HTMLElement){const el=node('label',text);el.append(input);return el;}
   let records:CookieRecord[]=[];
   let selected:string|null=null;
@@ -68,6 +72,7 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
     add.disabled=working;remove.disabled=working||index<0;
     up.disabled=working||index<=0;down.disabled=working||index<0||index===records.length-1;
     reset.disabled=working||records.length===0;
+    testForm.hidden=index<0;testLink.disabled=working;testButton.disabled=working||index<0;
   }
   function setWorking(value:boolean){
     working=value;site.disabled=value;paste.disabled=value;upload.disabled=value;submit.disabled=value;
@@ -83,7 +88,9 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
       const title=node('span',name);title.className='downloader-vault-site-name';
       const status=node('span',entry.authentication_status==='expired_or_invalid'
         ? t('downloader_bridge', 'Expired or invalid · replace cookies')
-        : t('downloader_bridge', 'Saved · validity not tested'));status.className='downloader-vault-site-status';
+        : entry.authentication_status==='valid'
+          ? t('downloader_bridge', 'Valid · tested link only')
+          : t('downloader_bridge', 'Saved · validity not tested'));status.className='downloader-vault-site-status';
       row.append(title,status);
       row.addEventListener('click',()=>selectEntry(entry.filename));
       rowButtons.set(entry.filename,row);rows.append(row);
@@ -94,7 +101,7 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
     pendingSite=null;
     selected=filename;
     site.value=filename?filename.slice(0,-4):'';
-    paste.value='';upload.value='';syncSelection();
+    paste.value='';upload.value='';testLink.value='';syncSelection();
   }
   // A slow listing must not overwrite anything the user has already typed.
   site.addEventListener('input',()=>{pendingSite=null;});
@@ -161,6 +168,31 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
       }catch{
         feedback.textContent=t('downloader_bridge', 'Could not reset site cookies.');await refresh();
       }finally{setWorking(false);}
+    })();
+  });
+  testForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(working||!selected)return;
+    const filename=selected;
+    const url=testLink.value.trim();
+    try{
+      const parsed=new URL(url);
+      const domain=filename.slice(0,-4).toLowerCase();
+      if(parsed.protocol!=='https:'||parsed.username||parsed.password||
+          !(parsed.hostname===domain||parsed.hostname.endsWith('.'+domain)))throw Error();
+    }catch{feedback.textContent=t('downloader_bridge', 'Enter a protected HTTPS media link from the selected site.');return;}
+    setWorking(true);feedback.textContent=t('downloader_bridge', 'Testing saved cookies…');
+    void (async()=>{
+      try{
+        const result=await api<{result:string}>('/cookies/'+encodeURIComponent(filename)+'/test','POST',{url});
+        await refresh();
+        feedback.textContent=result.result==='valid'
+          ? t('downloader_bridge', 'Cookies worked for this link.')
+          : result.result==='expired_or_invalid'
+            ? t('downloader_bridge', 'Cookies were rejected. Replace them and try again.')
+            : t('downloader_bridge', 'Could not verify cookies. Try a link that requires sign-in.');
+      }catch{feedback.textContent=t('downloader_bridge', 'Could not test cookies. Check the link and try again.');}
+      finally{testLink.value='';setWorking(false);}
     })();
   });
   form.addEventListener('submit',event=>{
