@@ -1085,6 +1085,19 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         }
       }
       detected=classifyPreview(value,original);
+      if(detected==='video'&&recordingPreview(original)){
+        // A live preview alone does not establish that the selected recording
+        // engine can authenticate. Reuse its exact prior failure evidence.
+        let remedy=null;
+        try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'streamlink'}); }
+        catch { /* older or unavailable Core does not provide evidence */ }
+        if(token!==generation||closed)return;
+        if(remedy?.required===true){
+          spinner.hidden=true;
+          showCookieRequirement(value);
+          return;
+        }
+      }
     }catch(error){
       if(token!==generation||closed)return;
       failure=classifyLinkFailure(value,error);
@@ -1111,7 +1124,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     if(detected==='unsupported'&&failure==='could_not_check'){
       let remedy=null;
-      try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'auto'}); }
+      try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'yt-dlp'}); }
       catch { /* an unrecognized or older server gives no positive hint */ }
       if(token!==generation||closed)return;
       if(remedy?.required===true){

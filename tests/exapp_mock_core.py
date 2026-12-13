@@ -79,6 +79,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, reply)
         elif self.path == "/api/v1/engines/n-m3u8dl-re/options":
             self.respond(200, {"capabilities": ["origin-scoped-cookies-v1"]})
+        elif self.path == "/api/v1/engines/streamlink/options":
+            self.respond(200, {"capabilities": ["domain-scoped-cookie-file-v1"]})
         elif self.path == "/api/v1/engines":
             self.respond(200, [{"name": "generic", "installed": True}])
         else:
@@ -171,9 +173,12 @@ class Handler(BaseHTTPRequestHandler):
                     and (data.get("engine"), data.get("url")) in {
                         ("n-m3u8dl-re", "https://example.org/fixture.mpd"),
                         ("n-m3u8dl-re", "https://example.org/fixture-protected.mpd"),
-                        ("auto", "https://example.org/fixture-protected-video"),
+                        ("yt-dlp", "https://example.org/fixture-protected-video"),
+                        ("streamlink", "https://www.twitch.tv/synthetic_fixture"),
+                        ("streamlink", "https://www.twitch.tv/synthetic_auth_fixture"),
                     }):
-                self.respond(200, {"required": data["url"] != "https://example.org/fixture.mpd"})
+                self.respond(200, {"required": data["url"] not in {
+                    "https://example.org/fixture.mpd", "https://www.twitch.tv/synthetic_fixture"}})
             else:
                 self.respond(422, {"detail": "Unsupported remedy fixture"})
             return

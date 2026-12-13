@@ -390,7 +390,7 @@ async def user_cookie_remedy(request: Request, context: UserContext = Depends(re
             raise ValueError("Invalid request")
         url = data["url"]
         engine = data.get("engine", "auto")
-        if not isinstance(engine, str) or engine not in {"auto", "n-m3u8dl-re"}:
+        if not isinstance(engine, str) or engine not in {"auto", "n-m3u8dl-re", "streamlink", "yt-dlp"}:
             raise ValueError("Invalid engine")
         if not isinstance(url, str) or not 8 <= len(url) <= 4096:
             raise ValueError("Invalid URL")
