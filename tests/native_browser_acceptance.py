@@ -30,9 +30,9 @@ def in_viewport(page, selector: str) -> None:
     assert box["x"] + box["width"] <= size["width"] + 1, (selector, box, size)
 
 
-def login(page) -> None:
+def login(page, username="alice") -> None:
     page.goto(BASE + "/login", wait_until="domcontentloaded")
-    page.locator("input#user, input[name='user']").first.fill("alice")
+    page.locator("input#user, input[name='user']").first.fill(username)
     page.locator("input#password, input[name='password']").first.fill(
         os.environ["NEXTCLOUD_APP_PASSWORD"]
     )
@@ -149,7 +149,17 @@ def check_settings(page) -> None:
     # #154: inspect the real Advanced cookie-vault list/toolbar layout.
     advanced = root.locator("details.downloader-advanced")
     expect(advanced).to_be_visible()
-    advanced.locator("summary").click()
+    # Ordinary user must not receive the administrator service controls.
+    with page.expect_response(
+        lambda response: "/admin/api/engines/" in response.url
+        and response.request.method == "GET", timeout=30_000
+    ) as denied_service:
+        advanced.locator("summary").click()
+    # AppAPI can deliberately conceal an ADMIN route as 404 from a normal
+    # user. The signed gateway denial and administrator success are checked
+    # independently, so 404 alone cannot certify this route's existence.
+    assert denied_service.value.status in (401, 403, 404), denied_service.value.status
+    expect(advanced.locator(".downloader-service-panel")).to_be_hidden()
     vault = root.locator("#downloader-site-cookies")
     expect(vault).to_be_visible()
     expect(vault.get_by_role("listbox", name="Saved site cookies")).to_be_visible()
@@ -246,6 +256,53 @@ def check_settings(page) -> None:
     assert restored_save.value.status == 200
     print("Real Chromium: signed autosave persisted across full Nextcloud reload PASS", flush=True)
 
+
+
+def check_admin_background_services(page) -> None:
+    """Actual browser -> signed AppAPI -> isolated mock Core, not real daemons."""
+    login(page, "admin")
+    page.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
+    root = page.locator("#downloader-settings-app")
+    advanced = root.locator("details.downloader-advanced")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    panel = advanced.locator(".downloader-service-panel")
+    expect(panel).to_be_visible(timeout=30_000)
+    pyload = panel.get_by_role("group", name="pyLoad service mode")
+    cobalt = panel.get_by_role("group", name="cobalt service mode")
+    for group in (pyload, cobalt):
+        expect(group.get_by_role("button", name="Off", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(pyload.get_by_role("button", name="Always on")).to_be_disabled()
+    expect(pyload.get_by_role("button", name="On-demand")).to_be_disabled()
+    expect(pyload.get_by_role("button", name="Off", exact=True)).to_be_enabled()
+    for label, mode in (("Always on", "always"), ("On-demand", "on-demand"), ("Off", "off")):
+        button = cobalt.get_by_role("button", name=label, exact=True)
+        expect(button).to_be_enabled()
+        with page.expect_response(
+            lambda response: "/admin/api/engines/cobalt/settings" in response.url
+            and response.request.method == "PUT", timeout=30_000
+        ) as saved:
+            button.click()
+        assert saved.value.status == 200
+        assert saved.value.json()["settings"] == {"mode": mode}
+        expect(button).to_have_attribute("aria-pressed", "true")
+
+        # A default Off value could conceal a broken readback. Verify each
+        # selected mode after a full navigation, especially non-default modes.
+        page.reload(wait_until="domcontentloaded")
+        expect(advanced).to_be_visible(timeout=30_000)
+        with page.expect_response(
+            lambda response: "/admin/api/engines/cobalt/settings" in response.url
+            and response.request.method == "GET", timeout=30_000
+        ) as reloaded:
+            advanced.locator("summary").click()
+        assert reloaded.value.status == 200
+        assert reloaded.value.json()["settings"] == {"mode": mode}
+        expect(panel).to_be_visible(timeout=30_000)
+        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(pyload.get_by_role("button", name="Off", exact=True)).to_have_attribute("aria-pressed", "true")
+    capture(page, "02b-admin-background-services.png")
+    print("Signed native administrator service modes and unavailable activation: PASS", flush=True)
 
 
 def check_header_and_dialog(page) -> None:
@@ -1612,6 +1669,15 @@ def main() -> None:
             file_id = check_real_native_job_journey(page)
             check_provenance_date_localization(page, file_id)
             check_mobile_rtl_and_theme(page)
+            admin_context = browser.new_context(viewport={"width": 1360, "height": 900})
+            admin_page = admin_context.new_page()
+            try:
+                check_admin_background_services(admin_page)
+            except Exception:
+                capture(admin_page, "failure-admin-background-services.png")
+                raise
+            finally:
+                admin_context.close()
         except Exception:
             capture(page, "failure-last-page.png")
             raise
