@@ -342,6 +342,38 @@ jobs:
               assert json.load(response) == allowed
           print("Real AppAPI signed entitlement directory search and non-admin denial PASS")
 
+          # Real signed AppAPI identity, with only a stateless Core contract fixture.
+          def telegram_call(identity, scope, action, payload):
+              return urlopen(signed_request(identity, f"/{scope}/api/telegram/connection/{action}",
+                                            method="POST", payload=payload), timeout=30)
+          for identity, scope, action, payload, expected in (
+              ("alice", "user", "status", {}, {"configured": False, "pending": None}),
+              ("admin", "admin", "status", {}, {"configured": True, "pending": None}),
+              ("alice", "user", "start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
+              ("alice", "user", "complete", {"code": "00000"}, {"phase": "password_required"}),
+              ("alice", "user", "complete", {"password": "dummy"}, {"phase": "connected"}),
+              ("alice", "user", "disconnect", {}, {"removed": False, "remote_revoked": None}),
+              ("admin", "admin", "disconnect", {}, {"removed": True, "remote_revoked": True}),
+          ):
+              with telegram_call(identity, scope, action, payload) as response:
+                  assert json.load(response) == expected
+          for identity, scope, action, payload, expected in (
+              ("bob", "user", "status", {}, 403),
+              ("alice", "admin", "status", {}, 403),
+              ("alice", "user", "status", {"owner_id": None}, 422),
+              ("admin", "admin", "status", {"owner_id": "alice"}, 422),
+              ("alice", "user", "complete", {"code": "11111"}, 422),
+          ):
+              try:
+                  telegram_call(identity, scope, action, payload)
+              except HTTPError as exc:
+                  assert exc.code == expected, (identity, scope, action, exc.code)
+                  assert "synthetic-private-upstream-marker" not in exc.read().decode()
+              else:
+                  raise AssertionError("Telegram scope or upstream error boundary failed")
+          print("Real AppAPI signed Telegram connection scope, redacted response/error and administrator denial PASS")
+
+
 
           with urlopen(signed_request("alice", "/user/api/me"), timeout=30) as response:
               identity = json.load(response)
