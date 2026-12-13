@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
             with _STATE_LOCK:
                 reply = service_fixture(_SERVICE_ROUTES[target.path])
             self.respond(200, reply)
+        elif self.path == "/api/v1/engines/n-m3u8dl-re/options":
+            self.respond(200, {"capabilities": ["origin-scoped-cookies-v1"]})
         elif self.path == "/api/v1/engines":
             self.respond(200, [{"name": "generic", "installed": True}])
         else:
@@ -149,6 +151,26 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.respond(422, {"detail": "Unsupported preview fixture",
                                    "reason_code": "could_not_check"})
+            return
+        if self.path == "/api/v1/cookie-remedy":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192:
+                    raise ValueError("Invalid length")
+                data = json.loads(self.rfile.read(size))
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "Invalid remedy fixture"})
+                return
+            if (isinstance(data, dict) and data.get("owner_id") == "alice"
+                    and set(data) == {"owner_id", "url", "engine"}
+                    and (data.get("engine"), data.get("url")) in {
+                        ("n-m3u8dl-re", "https://example.org/fixture.mpd"),
+                        ("n-m3u8dl-re", "https://example.org/fixture-protected.mpd"),
+                        ("auto", "https://example.org/fixture-protected-video"),
+                    }):
+                self.respond(200, {"required": data["url"] != "https://example.org/fixture.mpd"})
+            else:
+                self.respond(422, {"detail": "Unsupported remedy fixture"})
             return
         if self.path == "/api/v1/direct-metadata":
             # Signed gateway fixture only. Never perform external HTTP here.

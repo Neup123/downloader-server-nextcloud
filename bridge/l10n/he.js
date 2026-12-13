@@ -296,6 +296,8 @@ OC.L10N.register("downloader_bridge", {
   "No Files password is configured.": "לא מוגדרת סיסמה לקבצים.",
   "Could not verify the Files connection. Reload before trying again.": "לא ניתן לאמת את החיבור לקבצים. טענו מחדש לפני ניסיון נוסף.",
   "Site cookies": "עוגיות אתרים",
+  "This link needs valid site cookies. Add or update them": "לקישור הזה נדרשות עוגיות אתר תקפות. אפשר להוסיף או לעדכן אותן",
+  "here": "כאן",
   "To connect a website: log in to that website in your browser, install ": "כדי לחבר אתר: התחברו אליו בדפדפן והתקינו את ",
   ", click the extension while on the website, export cookies.txt, then paste or upload it here.": ", לחצו על התוסף כשהאתר פתוח, יצאו את cookies.txt והדביקו או העלו אותו כאן.",
   "Keep cookies private: they are effectively a password. Anyone holding them can use your logged-in session. Do not use the older “Get cookies.txt” extension (without “LOCALLY”); it was removed for sending users’ data to a remote server.": "שמרו על פרטיות העוגיות: הן למעשה סיסמה. מי שמחזיק בהן יכול להשתמש בחשבון המחובר שלכם. אל תשתמשו בתוסף הישן “Get cookies.txt” (ללא “LOCALLY”); הוא הוסר משום ששלח נתוני משתמשים לשרת מרוחק.",

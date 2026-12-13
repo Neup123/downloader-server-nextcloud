@@ -484,7 +484,8 @@ def check_live_recording_controls(page) -> None:
 
 
 def check_raw_manifest_controls(page) -> None:
-    """Installed native dialog, Core capability and submission fixtures only."""
+    """Installed native dialog, real signed remedy route, synthetic Core data."""
+    import re
     submissions = []
     source_url = "https://example.org/fixture.mpd"
     inventory = [{"name": "n-m3u8dl-re", "installed": True,
@@ -509,8 +510,26 @@ def check_raw_manifest_controls(page) -> None:
         trigger.click()
         page.locator("#downloader-header-popover .dl-popover-add").click()
         dialog = page.locator("dialog.dl-link-dialog")
-        dialog.get_by_role("textbox", name="Source link").fill(source_url)
+        source = dialog.get_by_role("textbox", name="Source link")
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill("https://example.org/fixture-protected.mpd")
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": True}
+        hint = dialog.locator(".dl-detect-status")
+        expect(hint).to_contain_text("This link needs valid site cookies")
+        expect(hint.get_by_role("link", name="here", exact=True)).to_have_attribute(
+            "href", re.compile(r"/settings/user/downloader\?cookie_site=example\.org#downloader-site-cookies$"))
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill("https://example.org/fixture-protected-video")
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": True}
+        expect(hint).to_contain_text("This link needs valid site cookies")
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill(source_url)
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": False}
+        expect(hint).to_be_hidden()
         expect(dialog.get_by_role("heading", name="Stream manifest")).to_be_visible(timeout=20_000)
+        print("Real signed manifest and unresolved media re-paste hint, silent normal path PASS", flush=True)
         expect(dialog.get_by_text("Audio only", exact=True)).to_have_count(0)
         expect(dialog.get_by_text("Advanced", exact=True)).to_have_count(0)
         dialog.get_by_label("Quality").select_option("720")
