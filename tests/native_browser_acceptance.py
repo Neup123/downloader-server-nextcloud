@@ -155,7 +155,10 @@ def check_settings(page) -> None:
         and response.request.method == "GET", timeout=30_000
     ) as denied_service:
         advanced.locator("summary").click()
-    assert denied_service.value.status in (401, 403)
+    # AppAPI can deliberately conceal an ADMIN route as 404 from a normal
+    # user. The signed gateway denial and administrator success are checked
+    # independently, so 404 alone cannot certify this route's existence.
+    assert denied_service.value.status in (401, 403, 404), denied_service.value.status
     expect(advanced.locator(".downloader-service-panel")).to_be_hidden()
     vault = root.locator("#downloader-site-cookies")
     expect(vault).to_be_visible()

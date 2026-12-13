@@ -216,3 +216,30 @@ test('Hebrew producer attribution uses the registered placeholder translation',(
     if(previous===undefined)delete globalThis.t; else globalThis.t=previous;
   }
 });
+
+
+test('service lifecycle phases supplement, never replace terminal or paused job states',()=>{
+  const base={url:'https://example.org/post',engine:'yt-dlp',status:'downloading',progress:{phase:'starting_service',service:'cobalt'}};
+  assert.equal(downloadStatus(base),'Starting cobalt service…');
+  assert.equal(downloadBubbleStatus(base),'Starting cobalt service…');
+  assert.equal(downloadHistoryStatus(base),'Starting cobalt service…');
+  const stop={...base,progress:{phase:'stopping_service',service:'pyload'}};
+  assert.equal(downloadStatus(stop),'Stopping pyLoad service…');
+  for(const [status,label] of [['completed','Completed — checking delivery'],['failed','Failed — Check the log and try again'],['cancelled','Cancelled'],['skipped','Skipped'],['paused','Paused'],['delivering','Delivering to your destination']]){
+    assert.equal(downloadStatus({...stop,status}),label);
+    assert.equal(downloadBubbleStatus({...stop,status}),label);
+  }
+  assert.equal(downloadStatus({...base,progress:{phase:'starting_service',service:'https://private.invalid/token'}}),'Downloading');
+  assert.equal(downloadStatus({...base,progress:{phase:'unknown',service:'cobalt',percent:25}}),'Downloading 25%');
+  assert.equal(downloadProducerLabel({engine:'you-get',output_engine:'yt-dlp'}),'Downloaded with yt-dlp');
+});
+
+test('Hebrew service lifecycle labels retain the service name',()=>{
+  const catalog=JSON.parse(readFileSync(new URL('../l10n/he.json',import.meta.url),'utf8')).translations;
+  const previous=globalThis.t;
+  try {
+    globalThis.t=(app,key,replacements={})=>catalog[key].replace(/\{(\w+)\}/g,(_,name)=>String(replacements[name]));
+    assert.equal(downloadBubbleStatus({status:'downloading',progress:{phase:'starting_service',service:'cobalt'}}),'מפעיל את השירות cobalt…');
+    assert.equal(downloadStatus({status:'starting',progress:{phase:'stopping_service',service:'pyload'}}),'עוצר את השירות pyLoad…');
+  } finally {if(previous===undefined)delete globalThis.t;else globalThis.t=previous;}
+});

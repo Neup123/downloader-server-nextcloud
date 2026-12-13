@@ -7,7 +7,7 @@ type Oc = {generateUrl: (path: string) => string; requestToken?: string};
 type Job = {
   id: string; url: string; status: string; created_at: string;
   owner_id?: string; engine?: string; output_engine?:string|null; can_stop?:boolean; stop_requested?:boolean;
-  progress?: {percent?: number; downloaded_bytes?: number; speed_bytes_per_second?: number};
+  progress?: {percent?: number; downloaded_bytes?: number; speed_bytes_per_second?: number; phase?:string; service?:string};
   error?: string | null; log_text?: string;
   failure_reason?: string | null;
   output_files?: {filename:string;size_bytes?:number;path?:string;verified?:boolean;file_id?:string|number}[];

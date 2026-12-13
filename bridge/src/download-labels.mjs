@@ -1,8 +1,10 @@
+import {isKnownJobState, isTerminalJobState} from './job-states.generated.mjs';
+
 /**
  * Shared presentation-only helpers for the Nextcloud header, Dashboard and
  * Files bridge. They never fetch, download, or handle API/WebDAV credentials.
  * @typedef {{id:string,url:string,status:string,engine?:string,owner_id?:string,output_engine?:string|null,
- * error?:string|null,progress?:{percent?:number,speed_bytes_per_second?:number,downloaded_bytes?:number},
+ * error?:string|null,progress?:{percent?:number,speed_bytes_per_second?:number,downloaded_bytes?:number,phase?:string,service?:string},
  * output_files?:Array<{filename:string,path?:string,verified?:boolean,file_id?:string|number,size_bytes?:number}>}} Job
  */
 
@@ -125,7 +127,7 @@ export const SKIPPED_DETAIL = 'Download skipped: a file already exists in Nextcl
  */
 export function downloadProducerLabel(job) {
   const producer = job.output_engine;
-  if (!['cobalt', 'you-get'].includes(producer) || producer === job.engine) return null;
+  if (!['cobalt', 'you-get', 'yt-dlp'].includes(producer) || producer === job.engine) return null;
   return t('downloader_bridge', 'Downloaded with {engine}', {engine:producer});
 }
 
@@ -169,8 +171,25 @@ function downloadingLabel(job, showPercentage) {
   return t('downloader_bridge', 'Downloading');
 }
 
+/** Lifecycle is supplementary to Core's canonical job state. Never allow
+ * stale phase metadata to mask completion, failure, pause or delivery. */
+function servicePhaseLabel(job) {
+  if (!isKnownJobState(job.status) || isTerminalJobState(job.status)
+      || !['starting', 'downloading', 'extracting'].includes(job.status)) return null;
+  const service = job.progress?.service === 'pyload' ? 'pyLoad'
+    : job.progress?.service === 'cobalt' ? 'cobalt' : null;
+  if (!service) return null;
+  switch (job.progress?.phase) {
+    case 'starting_service': return t('downloader_bridge', 'Starting {service} service…', {service});
+    case 'stopping_service': return t('downloader_bridge', 'Stopping {service} service…', {service});
+    default: return null;
+  }
+}
+
 /** @param {Job} job */
 export function downloadStatus(job) {
+  const phase = servicePhaseLabel(job);
+  if (phase) return phase;
   if (job.status === 'completed') {
     return job.output_files?.length && job.output_files.every(f => f.verified)
       ? t('downloader_bridge', 'Delivered ✓ Verified')
@@ -196,6 +215,8 @@ export function downloadStatus(job) {
 
 /** Bubble has a dedicated percentage beside the pause button. */
 export function downloadBubbleStatus(job) {
+  const phase = servicePhaseLabel(job);
+  if (phase) return phase;
   if (job.status !== 'downloading') return downloadStatus(job);
   if (job.engine === 'streamlink') return downloadStatus(job);
   return downloadingLabel(job, false);
