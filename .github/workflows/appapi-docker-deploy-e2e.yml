@@ -497,6 +497,14 @@ jobs:
               raise AssertionError("Non-entitled Bob accessed Alice's Downloader")
           print("Signed per-user Nextcloud routes: Alice entitled, Bob denied, personal settings scoped")
 
+          # Entitle the disposable admin only after the owner-scoping checks,
+          # so the native Personal settings panel is available to that user.
+          with urlopen(signed_request(
+              "admin", "/admin/api/entitlements", method="PUT",
+              payload={"allowed_users": "alice,admin", "allowed_groups": "downloader-allowed"}
+          ), timeout=45) as response:
+              assert "admin" in json.load(response)["allowed_users"]
+
           PY
       - name: Verify native unified search localization against installed Nextcloud
         shell: bash
