@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {downloadTitle,downloadStatus,downloadStatusDetail,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,pickerAmount,localizedNumber,localizedPercent,deliveredFilesQuery,localizedDateTime} from '../src/download-labels.mjs';
+import {downloadTitle,downloadStatus,downloadStatusDetail,downloadHistoryStatus,downloadProducerLabel,SKIPPED_DETAIL,downloadBubbleStatus,downloadSymbol,downloadAmount,pickerAmount,localizedNumber,localizedPercent,deliveredFilesQuery,localizedDateTime} from '../src/download-labels.mjs';
 
 test('safe titles and statuses use human file labels rather than job IDs or URL tokens', () => {
   const raw = {id:'123',status:'downloading',url:'https://example.org/media/video.mp4?token=secret'};
@@ -183,5 +183,36 @@ test('provenance timestamps follow the Nextcloud regional locale with invalid-da
   } finally {
     if(previous===undefined)delete globalThis.OC;
     else globalThis.OC=previous;
+  }
+});
+
+
+test('alternate producer attribution is backward compatible and never substitutes job state',()=>{
+  const base={id:'fallback',url:'https://example.org/post',engine:'yt-dlp',status:'completed',
+    output_files:[{verified:true}]};
+  assert.equal(downloadHistoryStatus(base),'Delivered ✓ Verified');
+  assert.equal(downloadProducerLabel({...base,output_engine:'yt-dlp'}),null);
+  for(const producer of [undefined,null,{},'unknown','https://private.invalid/token']) {
+    assert.equal(downloadProducerLabel({...base,output_engine:producer}),null);
+  }
+  for(const engine of ['cobalt','you-get']){
+    const job={...base,output_engine:engine};
+    assert.equal(downloadStatus(job),'Delivered ✓ Verified');
+    assert.equal(downloadHistoryStatus(job),'Delivered ✓ Verified · Downloaded with '+engine);
+    assert.equal(downloadStatusDetail(job),downloadHistoryStatus(job));
+  }
+  const failed={...base,status:'failed',error:'Delivery failed',output_engine:'cobalt'};
+  assert.equal(downloadStatus(failed),'Failed — Delivery failed');
+  assert.equal(downloadStatusDetail(failed),'Failed — Delivery failed · Downloaded with cobalt');
+});
+
+test('Hebrew producer attribution uses the registered placeholder translation',()=>{
+  const catalog=JSON.parse(readFileSync(new URL('../l10n/he.json',import.meta.url),'utf8')).translations;
+  const previous=globalThis.t;
+  try {
+    globalThis.t=(app,key,replacements={})=>catalog[key].replace(/\{(\w+)\}/g,(_,name)=>String(replacements[name]));
+    assert.equal(downloadProducerLabel({engine:'yt-dlp',output_engine:'cobalt'}),'הורד באמצעות cobalt');
+  } finally {
+    if(previous===undefined)delete globalThis.t; else globalThis.t=previous;
   }
 });
