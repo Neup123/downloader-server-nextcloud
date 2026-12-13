@@ -30,6 +30,7 @@ from nextcloud_exapp.user import (
     unscoped_cookie_filename,
 )
 from nextcloud_exapp.tracking import JobTracker
+from nextcloud_exapp.telegram import telegram_payload, telegram_response
 from nextcloud_exapp.search_index import update_index
 from nextcloud_exapp.onboarding import reconcile_first_verified
 from nextcloud_exapp.proxy import (
@@ -907,6 +908,32 @@ async def admin_provided_cookie_delete(hostname: str, admin: UserContext = Depen
     host = _provided_cookie_segment(hostname)
     reply = await _provided_cookie_request("DELETE", host)
     return _provided_cookie_view(reply, "deleted", host)
+
+
+async def _telegram_connection(action: str, request: Request, owner_id: str | None):
+    body = await telegram_payload(request, action)
+    try:
+        reply = await core_json("POST", "telegram/connection/" + action,
+                                payload={**body, "owner_id": owner_id})
+    except HTTPException as exc:
+        # Never reflect upstream credential validation input or diagnostics.
+        code = exc.status_code if exc.status_code in {404, 422, 503} else 502
+        message = ("Telegram connection is not available" if code == 404 else
+                   "Telegram connection request failed; check the current connection step")
+        raise HTTPException(code, detail=message) from None
+    return telegram_response(action, reply)
+
+
+@APP.post("/user/api/telegram/connection/{action}")
+async def user_telegram_connection(action: str, request: Request,
+                                   context: UserContext = Depends(require_user)):
+    return await _telegram_connection(action, request, context.user_id)
+
+
+@APP.post("/admin/api/telegram/connection/{action}")
+async def admin_telegram_connection(action: str, request: Request,
+                                    admin: UserContext = Depends(require_admin)):
+    return await _telegram_connection(action, request, None)
 
 
 # Explicitly scoped administration of Core-owned background service modes.

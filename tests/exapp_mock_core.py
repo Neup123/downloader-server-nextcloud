@@ -96,6 +96,40 @@ class Handler(BaseHTTPRequestHandler):
         )):
             self.respond(400, {"detail": "Browser credentials reached core"})
             return
+        if self.path.startswith("/api/v1/telegram/connection/"):
+            # Contract fixture only; the actual Core coordinator owns login state.
+            action = self.path.rsplit("/", 1)[-1]
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict) or "owner_id" not in data:
+                    raise ValueError()
+                owner = data.pop("owner_id")
+                if owner not in ("alice", None):
+                    raise ValueError()
+                if action == "status" and not data:
+                    result = {"configured": owner is None, "pending": None}
+                elif action == "start" and owner == "alice" and data == {
+                    "api_id": 1, "api_hash": "0"*32, "phone": "+10000000000",
+                }:
+                    result = {"phase": "code_required"}
+                elif action == "complete" and owner == "alice" and data == {"code": "00000"}:
+                    result = {"phase": "password_required"}
+                elif action == "complete" and owner == "alice" and data == {"password": "dummy"}:
+                    result = {"phase": "connected"}
+                elif action == "cancel" and not data:
+                    result = {"cancelled": True}
+                elif action == "disconnect" and not data:
+                    result = {"removed": owner is None, "remote_revoked": True if owner is None else None}
+                else:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "synthetic-private-upstream-marker"})
+                return
+            self.respond(200, {**result, "private_marker": "synthetic-private-upstream-marker"})
+            return
         if self.path.startswith("/api/v1/cookies/") and self.path.endswith("/test"):
             name = self.path[len("/api/v1/cookies/"):-len("/test")]
             try:
