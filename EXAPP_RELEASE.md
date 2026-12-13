@@ -94,3 +94,15 @@ compare results. This check is not a registry publication, cross-platform
 byte equality, native AppAPI digest support, whole-rootfs reproducibility
 or verification of the deployed target. Use the existing publisher digest
 attestation and target acceptance procedures separately.
+
+## Disposable AppAPI source-tag readback
+
+The installed AppAPI acceptance uses `render_commit_manifest`, the same
+renderer as the publisher, to deploy the checkout's source-SHA tag via
+the existing disposable local-registry mapping. It records Nextcloud and
+AppAPI versions, exact manifest SHA-256, source-revision label and the
+running container's local image configuration ID. The latter must equal
+the ID built from that checkout. These are local install/readback facts,
+not a remote registry OCI manifest digest or a production target readback.
+The artifact explicitly records that neither native digest addressing nor
+registry digest verification has been established by this test.
