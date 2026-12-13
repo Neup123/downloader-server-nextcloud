@@ -111,7 +111,7 @@ class UserUnitTests(TestCase):
     def test_all_privileged_exapp_handlers_require_admin_in_backend(self):
         from nextcloud_exapp.main import APP
         protected = {"/", "/api-reference", "/api/v1/{path:path}",
-                     "/admin/api/entitlements", "/admin/api/tracker-health"}
+                     "/admin/api/entitlements", "/admin/api/entitlement-directory", "/admin/api/tracker-health"}
         matches = [route for route in APP.routes if getattr(route, "path", None) in protected]
         self.assertEqual({route.path for route in matches}, protected)
         self.assertTrue(all(
@@ -159,6 +159,33 @@ class UserUnitTests(TestCase):
         request._json = {"allowed_users": "alice, bob", "allowed_groups": "volunteers"}
         result = asyncio.run(admin_write_entitlements(request, UserContext("admin", nc)))
         self.assertEqual(result, request._json)
+
+    def test_signed_entitlement_directory_search_is_bounded_and_read_only(self):
+        from nextcloud_exapp.main import admin_entitlement_directory
+        from unittest.mock import AsyncMock
+        nc = FakeNc("admin", users="Alice", groups="staff", user_groups=("admin",))
+        nc.users.get_list = AsyncMock(return_value=["alice-2", "bob", "Alice", "Alice"])
+        nc.users_groups = SimpleNamespace(get_list=AsyncMock(return_value=["staff", "Support"]))
+        nc.appconfig_ex.set_value = AsyncMock(wraps=nc.appconfig_ex.set_value)
+        admin = UserContext("admin", nc)
+        self.assertEqual(asyncio.run(admin_entitlement_directory("user", "ALICE", 0, 1, admin)),
+                         {"items": ["Alice"], "has_more": True})
+        self.assertEqual(asyncio.run(admin_entitlement_directory("user", "alice", 1, 1, admin)),
+                         {"items": ["alice-2"], "has_more": False})
+        self.assertEqual(asyncio.run(admin_entitlement_directory("group", "SUP", 0, 30, admin)),
+                         {"items": ["Support"], "has_more": False})
+        for kind, q, offset, limit in (
+            ("other", "", 0, 30), ("user", "x" * 257, 0, 30),
+            ("user", "", -1, 30), ("user", "", 0, 51),
+        ):
+            with self.assertRaises(HTTPException) as rejected:
+                asyncio.run(admin_entitlement_directory(kind, q, offset, limit, admin))
+            self.assertEqual(rejected.exception.status_code, 422)
+        nc.users.get_list.return_value = {"users": ["Alice"]}
+        with self.assertRaises(HTTPException) as rejected:
+            asyncio.run(admin_entitlement_directory("user", admin=admin))
+        self.assertEqual(rejected.exception.status_code, 503)
+        nc.appconfig_ex.set_value.assert_not_awaited()
 
     def test_entitlement_directory_failure_or_bad_shape_cannot_save_grants(self):
         from nextcloud_exapp.main import admin_write_entitlements
