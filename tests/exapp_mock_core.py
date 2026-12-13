@@ -96,6 +96,25 @@ class Handler(BaseHTTPRequestHandler):
         )):
             self.respond(400, {"detail": "Browser credentials reached core"})
             return
+        if self.path.startswith("/api/v1/cookies/") and self.path.endswith("/test"):
+            name = self.path[len("/api/v1/cookies/"):-len("/test")]
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192 or name not in _COOKIE_NAMES:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                domain = name[len(_COOKIE_PREFIX):-4]
+                if data != {"owner_id": "alice", "url": "https://" + domain + "/protected"}:
+                    raise ValueError()
+                with _STATE_LOCK:
+                    if name not in _COOKIE_RECORDS:
+                        raise ValueError()
+                    _COOKIE_RECORDS[name]["authentication_status"] = "valid"
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "Invalid test fixture"})
+                return
+            self.respond(200, {"result": "valid"})
+            return
         if self.path == "/fixture/mark-delivering":
             # An explicit test-only transition makes the native UI prove that
             # real signed AppAPI polling observes queued -> delivering.

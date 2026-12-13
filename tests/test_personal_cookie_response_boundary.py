@@ -99,3 +99,22 @@ def test_core_json_redacts_cookie_error_input(monkeypatch):
                                       payload={"content_base64": "synthetic-private-value"}))
     assert exc.value.status_code == 422
     assert exc.value.detail == "Site cookie request failed"
+
+
+def test_cookie_test_uses_only_signed_owner_and_allowlisted_result(monkeypatch):
+    core = AsyncMock(return_value={"result": "valid", "secret": "never return"})
+    monkeypatch.setattr(gateway, "core_json", core)
+    url = "https://example.com/watch"
+    assert asyncio.run(gateway.user_cookie_test("example.com.txt", request({"url": url}), OWNER)) == {"result": "valid"}
+    core.assert_awaited_once_with("POST", "cookies/" + scoped_cookie_filename("alice", "example.com.txt") + "/test",
+                                  payload={"owner_id": "alice", "url": url})
+    core.reset_mock()
+    for data in ({"url": url, "owner_id": "bob"}, {"url": "https://evil.com/watch"}, {"url": "http://example.com/watch"}):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(gateway.user_cookie_test("example.com.txt", request(data), OWNER))
+        assert error.value.status_code == 422
+    core.assert_not_awaited()
+    core.return_value = {"result": "unexpected", "secret": "never return"}
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(gateway.user_cookie_test("example.com.txt", request({"url": url}), OWNER))
+    assert error.value.status_code == 502

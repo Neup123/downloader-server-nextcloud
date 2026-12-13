@@ -198,6 +198,13 @@ def check_settings(page) -> None:
     rows.nth(1).click()
     expect(site).to_have_value("beta.example")
     expect(paste).to_have_value("")
+    vault.get_by_label("Protected media link (HTTPS)").fill("https://beta.example/protected")
+    with page.expect_response(lambda response: response.url.endswith("/user/api/cookies/beta.example.txt/test")) as verified:
+        vault.get_by_role("button", name="Test selected site cookies").click()
+    assert verified.value.status == 200 and verified.value.json() == {"result": "valid"}
+    expect(rows.nth(1)).to_contain_text("Valid · tested link only")
+    expect(rows.nth(0)).to_contain_text("Saved · validity not tested")
+    print("Signed cookie test result and isolated vault status PASS", flush=True)
     vault.get_by_role("button", name="Move selected site cookies up").click()
     expect(rows.nth(0)).to_contain_text("beta.example")
     vault.get_by_role("button", name="Move selected site cookies down").click()

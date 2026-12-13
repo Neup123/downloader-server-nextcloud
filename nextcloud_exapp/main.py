@@ -768,10 +768,42 @@ async def user_cookies(context: UserContext = Depends(require_user)):
         row = {"filename": visible, "size_bytes": size}
         # Older Core versions omit evidence; unknown status is never "valid".
         # Do not proxy arbitrary Core fields into a regular user's vault.
-        if cookie.get("authentication_status") == "expired_or_invalid":
-            row["authentication_status"] = "expired_or_invalid"
+        status = cookie.get("authentication_status")
+        if status in ("expired_or_invalid", "valid"):
+            row["authentication_status"] = status
         rows.append(row)
     return rows
+
+
+@APP.post("/user/api/cookies/{filename}/test")
+async def user_cookie_test(filename: str, request: Request,
+                           context: UserContext = Depends(require_user)):
+    """Test only the signed caller's selected site; return no source diagnostics."""
+    name = scoped_cookie_filename(context.user_id, filename)
+    try:
+        data = await request.json()
+        if not isinstance(data, dict) or set(data) != {"url"}:
+            raise ValueError("Invalid request")
+        url = data["url"]
+        if not isinstance(url, str) or not 8 <= len(url) <= 4096:
+            raise ValueError("Invalid URL")
+        parsed = urlsplit(url)
+        domain = filename[:-4].lower() if filename.endswith(".txt") else ""
+        host = (parsed.hostname or "").rstrip(".").lower()
+        if (parsed.scheme != "https" or not domain or not host
+                or parsed.username is not None or parsed.password is not None
+                or not (host == domain or host.endswith("." + domain))):
+            raise ValueError("Invalid source")
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Invalid site cookie test request") from None
+    try:
+        reply = await core_json("POST", "cookies/" + name + "/test",
+                                payload={"owner_id": context.user_id, "url": url})
+    except HTTPException as exc:
+        raise HTTPException(status_code=exc.status_code, detail="Site cookie test failed") from None
+    if not isinstance(reply, dict) or reply.get("result") not in ("valid", "expired_or_invalid", "inconclusive"):
+        raise HTTPException(status_code=502, detail="Invalid site cookie test response")
+    return {"result": reply["result"]}
 
 
 @APP.put("/user/api/cookies/{filename}")
