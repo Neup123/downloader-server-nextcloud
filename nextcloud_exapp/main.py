@@ -789,6 +789,17 @@ async def admin_write_entitlements(request: Request,
             await admin.nc.appconfig_ex.set_value(key, body[key])
     return await admin_read_entitlements(admin)
 
+def serve() -> None:
+    """Start the ExApp on Python's stable asyncio event loop.
+
+    The optional uvloop accelerator has crashed inside ``uv__io_poll`` under
+    concurrent AppAPI proxy requests on otherwise healthy disposable hosts.
+    This gateway is I/O-bound, so prefer the standard loop's portability over
+    an optional accelerator that can terminate the whole ExApp process.
+    """
+    run_app("nextcloud_exapp.main:APP", loop="asyncio")
+
+
 if __name__ == "__main__":
     # Routes are registered at import time before the ASGI server is started.
-    run_app("nextcloud_exapp.main:APP")
+    serve()
