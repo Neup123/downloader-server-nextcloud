@@ -160,6 +160,7 @@ def check_settings(page) -> None:
     # independently, so 404 alone cannot certify this route's existence.
     assert denied_service.value.status in (401, 403, 404), denied_service.value.status
     expect(advanced.locator(".downloader-service-panel")).to_be_hidden()
+    expect(advanced.locator("#downloader-provided-cookies")).to_be_hidden()
     vault = root.locator("#downloader-site-cookies")
     expect(vault).to_be_visible()
     expect(vault.get_by_role("listbox", name="Saved site cookies")).to_be_visible()
@@ -310,6 +311,34 @@ def check_admin_background_services(page) -> None:
         expect(pyload.get_by_role("button", name="Off", exact=True)).to_have_attribute("aria-pressed", "true")
     capture(page, "02b-admin-background-services.png")
     print("Signed native administrator service modes and unavailable activation: PASS", flush=True)
+    provided = root.locator("#downloader-provided-cookies")
+    expect(provided).to_be_visible(timeout=30_000)
+    expect(provided.get_by_text("Provide for all users", exact=True)).to_be_visible()
+    expect(provided.get_by_text("Rate limits and account suspension risk are yours.", exact=False)).to_be_visible()
+    host = "provided-fixture.example"
+    provided.get_by_role("button", name="Add site cookies").click()
+    provided.get_by_placeholder("example.com").fill(host)
+    provided.get_by_placeholder("# Netscape HTTP Cookie File").fill(
+        "# Netscape HTTP Cookie File\n" + host + "\tFALSE\t/\tFALSE\t0\tfixture\tSYNTHETIC_ONLY")
+    with page.expect_response(lambda response: "/admin/api/provided-cookies/" in response.url
+                              and response.request.method == "PUT") as provision:
+        provided.get_by_role("button", name="Save site cookies").click()
+    assert provision.value.status == 200 and provision.value.json() == {"hostname": host, "stored": True}
+    row = provided.get_by_role("option", name="Select site cookies for " + host)
+    expect(row).to_contain_text("Provided · validity not tested")
+    expect(root.locator("#downloader-site-cookies").get_by_role("option", name="Select site cookies for " + host)).to_have_count(0)
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    expect(row).to_be_visible(timeout=30_000)
+    capture(page, "02c-admin-provided-cookies.png")
+    row.click()
+    with page.expect_response(lambda response: "/admin/api/provided-cookies/" in response.url
+                              and response.request.method == "DELETE") as revoked:
+        provided.get_by_role("button", name="Remove selected site cookies").click()
+    assert revoked.value.status == 200 and revoked.value.json() == {"hostname": host, "deleted": True}
+    expect(row).to_have_count(0)
+    print("Signed native administrator provision, isolated inventory, reload, revoke: PASS", flush=True)
 
 
 def check_header_and_dialog(page) -> None:

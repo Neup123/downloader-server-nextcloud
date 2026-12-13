@@ -42,9 +42,8 @@ async function api<T>(path:string,method='GET',payload?:unknown):Promise<T>{
   }
   return body as T;
 }
-async function adminServiceApi(engine:string,method='GET',payload?:unknown):Promise<unknown>{
-  const url=oc()!.generateUrl('/apps/app_api/proxy/downloader-server-nextcloud/admin/api/engines/'
-    +encodeURIComponent(engine)+'/settings');
+async function adminApi<T>(path:string,method='GET',payload?:unknown):Promise<T>{
+  const url=oc()!.generateUrl('/apps/app_api/proxy/downloader-server-nextcloud/admin/api'+path);
   const response=await fetch(url,{
     method,credentials:'same-origin',
     headers:{'OCS-APIRequest':'true',
@@ -52,8 +51,26 @@ async function adminServiceApi(engine:string,method='GET',payload?:unknown):Prom
       ...(payload===undefined?{}:{'Content-Type':'application/json'})},
     ...(payload===undefined?{}:{body:JSON.stringify(payload)}),
   });
-  if(!response.ok)throw Object.assign(new Error('Background service request failed'),{status:response.status});
-  return response.json();
+  if(!response.ok)throw Object.assign(new Error(t('downloader_bridge', 'Could not save settings.')),{status:response.status});
+  return response.json() as Promise<T>;
+}
+function adminServiceApi(engine:string,method='GET',payload?:unknown):Promise<unknown>{
+  return adminApi('/engines/'+encodeURIComponent(engine)+'/settings',method,payload);
+}
+// Adapt the signed administrator inventory to the shared vault view. No
+// credentials or synthetic size/status are supplied to the renderer.
+async function providedApi<T>(path:string,method='GET',payload?:unknown):Promise<T>{
+  if(path==='/cookies'&&method==='GET'){
+    const rows=await adminApi<unknown>('/provided-cookies');
+    if(!Array.isArray(rows)||rows.some(row=>!row||typeof row.hostname!=='string'||row.stored!==true))throw Error();
+    return rows.map(row=>({filename:row.hostname+'.txt'})) as T;
+  }
+  const match=/^\/cookies\/([^/]+)\.txt$/.exec(path);
+  if(!match||!['PUT','DELETE'].includes(method))throw Error();
+  const hostname=decodeURIComponent(match[1]);
+  const reply=await adminApi<{hostname:string;stored?:boolean;deleted?:boolean}>('/provided-cookies/'+encodeURIComponent(hostname),method,payload);
+  if(reply.hostname!==hostname||(method==='PUT'?reply.stored:reply.deleted)!==true)throw Error();
+  return reply as T;
 }
 const CSS=`
 #downloader-settings-app{max-width:1020px;min-width:0;color:var(--color-main-text,#222)}
@@ -100,6 +117,7 @@ const CSS=`
 #downloader-settings-app .downloader-service-modes{display:flex;flex-wrap:wrap;gap:4px}
 #downloader-settings-app .downloader-service-modes button[aria-pressed=true]{background:var(--color-primary,#377bd1);color:var(--color-primary-text,#fff);font-weight:600}
 #downloader-settings-app .downloader-vault{margin:18px 0;padding:16px 0;border-bottom:1px solid var(--color-border,#ccc)}
+#downloader-settings-app .downloader-vault[hidden]{display:none}
 #downloader-settings-app .downloader-vault-warning{font-size:13px}
 #downloader-settings-app .downloader-vault-sites{display:flex;flex-direction:column;min-height:72px;max-height:240px;overflow-y:auto;border:1px solid var(--color-border,#ccc);border-radius:8px}
 #downloader-settings-app .downloader-vault-sites>p{padding:12px;margin:0}
@@ -543,9 +561,15 @@ function start() {
         retry.hidden=true;
       }
     });
-    advanced.append(toggle,services.element);
+    const provisionHost=element('div');
+    advanced.append(toggle,services.element,provisionHost);
     currentAdvanced=advanced;
-    advanced.addEventListener('toggle',()=>{if(advanced.open)void services.refresh();});
+    let providedMounted=false;
+    advanced.addEventListener('toggle',()=>{
+      if(!advanced.open)return;
+      void services.refresh();
+      if(!providedMounted){providedMounted=true;renderCookieVault(provisionHost,providedApi,null,true);}
+    });
     const targetSite = window.location.hash === '#downloader-site-cookies'
       ? new URLSearchParams(window.location.search).get('cookie_site') : null;
     renderCookieVault(advanced,api,targetSite);
