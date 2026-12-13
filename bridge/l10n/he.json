@@ -374,7 +374,26 @@
     "Re-download from source": "הורדה חוזרת מהמקור",
     "Use a secure browser to queue a re-download.": "השתמשו בחיבור דפדפן מאובטח כדי להוסיף הורדה חוזרת לתור.",
     "Could not re-download source": "לא ניתן להוריד שוב מהמקור",
-    "Unable to check download source. Open Downloads to retry.": "לא ניתן לבדוק את מקור ההורדה. פתחו את ההורדות ונסו שוב."
+    "Unable to check download source. Open Downloads to retry.": "לא ניתן לבדוק את מקור ההורדה. פתחו את ההורדות ונסו שוב.",
+    "Downloads from file hosting sites. Estimated idle memory: 50–150 MB.": "הורדות מאתרי אחסון קבצים. צריכת זיכרון משוערת במצב המתנה: 50–150 MB.",
+    "Fallback for supported social media downloads. Estimated idle memory: 100–150 MB.": "חלופה להורדות נתמכות מרשתות חברתיות. צריכת זיכרון משוערת במצב המתנה: 100–150 MB.",
+    "Off": "כבוי",
+    "Always on": "פעיל תמיד",
+    "On-demand": "לפי דרישה",
+    "Stopped": "נעצר",
+    "Running": "פעיל",
+    "Stopping": "נעצר כעת",
+    "Refresh service settings": "רענון הגדרות שירותים",
+    "Enable with caution": "הפעלה בזהירות",
+    "These administrator settings apply to everyone. Off prevents use. On-demand starts only when needed; Always on keeps the service running.": "הגדרות מנהל אלה חלות על כולם. מצב כבוי מונע שימוש. לפי דרישה מפעיל את השירות רק בעת הצורך; פעיל תמיד משאיר אותו פועל.",
+    "{service} service mode": "מצב השירות {service}",
+    "Service status: {state}": "מצב השירות: {state}",
+    "Service requires administrator attention.": "השירות דורש טיפול של מנהל המערכת.",
+    "Service status unavailable": "מצב השירות אינו זמין",
+    "Could not load background services.": "לא ניתן לטעון שירותי רקע.",
+    "Service mode saved.": "מצב השירות נשמר.",
+    "Could not verify service mode. Refresh before trying again.": "לא ניתן לאמת את מצב השירות. יש לרענן לפני ניסיון נוסף.",
+    "This service cannot be enabled in the current installation.": "לא ניתן להפעיל שירות זה בהתקנה הנוכחית."
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }

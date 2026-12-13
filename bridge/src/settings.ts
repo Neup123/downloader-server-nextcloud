@@ -1,4 +1,5 @@
 import {t} from './download-labels.mjs';
+import {createBackgroundServicePanel} from './background-services.mjs';
 import {settingLabel} from './settings-field-labels.mjs';
 import {renderCookieVault} from './cookie-vault';
 import {reconcileSettingsPatch,mergePendingPatches,overlayPendingSettings} from './settings-reconcile.mjs';
@@ -41,6 +42,19 @@ async function api<T>(path:string,method='GET',payload?:unknown):Promise<T>{
   }
   return body as T;
 }
+async function adminServiceApi(engine:string,method='GET',payload?:unknown):Promise<unknown>{
+  const url=oc()!.generateUrl('/apps/app_api/proxy/downloader-server-nextcloud/admin/api/engines/'
+    +encodeURIComponent(engine)+'/settings');
+  const response=await fetch(url,{
+    method,credentials:'same-origin',
+    headers:{'OCS-APIRequest':'true',
+      ...(oc()?.requestToken?{requesttoken:oc()!.requestToken!}:{}),
+      ...(payload===undefined?{}:{'Content-Type':'application/json'})},
+    ...(payload===undefined?{}:{body:JSON.stringify(payload)}),
+  });
+  if(!response.ok)throw Object.assign(new Error('Background service request failed'),{status:response.status});
+  return response.json();
+}
 const CSS=`
 #downloader-settings-app{max-width:1020px;min-width:0;color:var(--color-main-text,#222)}
 #downloader-settings-app .downloader-setting-title{margin-bottom:4px;font-size:22px}
@@ -79,6 +93,12 @@ const CSS=`
 #downloader-settings-app .downloader-picker-buttons{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
 #downloader-settings-app .downloader-advanced{margin-top:16px;padding:16px;border:1px solid var(--color-border,#ccc);border-radius:10px}
 #downloader-settings-app .downloader-advanced summary{font-weight:600;cursor:pointer}
+#downloader-settings-app .downloader-service-panel{margin:18px 0;padding:16px;border:1px solid var(--color-border,#ccc);border-radius:10px}
+#downloader-settings-app .downloader-service-panel[hidden]{display:none}
+#downloader-settings-app .downloader-service-group{min-width:0;margin:12px 0;padding:12px;border:1px solid var(--color-border,#ccc);border-radius:8px}
+#downloader-settings-app .downloader-service-group legend{font-weight:600;padding:0 4px}
+#downloader-settings-app .downloader-service-modes{display:flex;flex-wrap:wrap;gap:4px}
+#downloader-settings-app .downloader-service-modes button[aria-pressed=true]{background:var(--color-primary,#377bd1);color:var(--color-primary-text,#fff);font-weight:600}
 #downloader-settings-app .downloader-vault{margin:18px 0;padding:16px 0;border-bottom:1px solid var(--color-border,#ccc)}
 #downloader-settings-app .downloader-vault-warning{font-size:13px}
 #downloader-settings-app .downloader-vault-sites{display:flex;flex-direction:column;min-height:72px;max-height:240px;overflow-y:auto;border:1px solid var(--color-border,#ccc);border-radius:8px}
@@ -130,6 +150,12 @@ function start() {
   let timer:number|undefined;
   let needsReconciliation=false;
   let cookieAnchorVisited=false;
+  const services=createBackgroundServicePanel(document,adminServiceApi);
+  let currentAdvanced:HTMLDetailsElement|null=null;
+  const serviceTimer=window.setInterval(()=>{
+    if(!root.isConnected){window.clearInterval(serviceTimer);return;}
+    if(currentAdvanced?.open&&!document.hidden)void services.refresh();
+  },5000);
 
   async function save(){
     window.clearTimeout(timer);
@@ -517,7 +543,9 @@ function start() {
         retry.hidden=true;
       }
     });
-    advanced.append(toggle);
+    advanced.append(toggle,services.element);
+    currentAdvanced=advanced;
+    advanced.addEventListener('toggle',()=>{if(advanced.open)void services.refresh();});
     const targetSite = window.location.hash === '#downloader-site-cookies'
       ? new URLSearchParams(window.location.search).get('cookie_site') : null;
     renderCookieVault(advanced,api,targetSite);
