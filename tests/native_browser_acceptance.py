@@ -286,14 +286,23 @@ def check_admin_background_services(page) -> None:
         assert saved.value.status == 200
         assert saved.value.json()["settings"] == {"mode": mode}
         expect(button).to_have_attribute("aria-pressed", "true")
-    expect(pyload.get_by_role("button", name="Off", exact=True)).to_have_attribute("aria-pressed", "true")
+
+        # A default Off value could conceal a broken readback. Verify each
+        # selected mode after a full navigation, especially non-default modes.
+        page.reload(wait_until="domcontentloaded")
+        expect(advanced).to_be_visible(timeout=30_000)
+        with page.expect_response(
+            lambda response: "/admin/api/engines/cobalt/settings" in response.url
+            and response.request.method == "GET", timeout=30_000
+        ) as reloaded:
+            advanced.locator("summary").click()
+        assert reloaded.value.status == 200
+        assert reloaded.value.json()["settings"] == {"mode": mode}
+        expect(panel).to_be_visible(timeout=30_000)
+        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(pyload.get_by_role("button", name="Off", exact=True)).to_have_attribute("aria-pressed", "true")
     capture(page, "02b-admin-background-services.png")
-    page.reload(wait_until="domcontentloaded")
-    expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
-    expect(panel).to_be_visible(timeout=30_000)
-    expect(cobalt.get_by_role("button", name="Off", exact=True)).to_have_attribute("aria-pressed", "true")
-    print("Signed native administrator service modes and unavailable activation: PASS")
+    print("Signed native administrator service modes and unavailable activation: PASS", flush=True)
 
 
 def check_header_and_dialog(page) -> None:
@@ -1661,8 +1670,12 @@ def main() -> None:
             check_provenance_date_localization(page, file_id)
             check_mobile_rtl_and_theme(page)
             admin_context = browser.new_context(viewport={"width": 1360, "height": 900})
+            admin_page = admin_context.new_page()
             try:
-                check_admin_background_services(admin_context.new_page())
+                check_admin_background_services(admin_page)
+            except Exception:
+                capture(admin_page, "failure-admin-background-services.png")
+                raise
             finally:
                 admin_context.close()
         except Exception:
