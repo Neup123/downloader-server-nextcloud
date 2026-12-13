@@ -312,10 +312,20 @@ class LiveRecordingGatewayTests(TestCase):
             self.assertEqual(payload["owner_id"],"alice")
             self.assertEqual(payload["engine"],"streamlink")
             self.assertEqual(payload["overrides"],{"quality":"720p"})
-            with patch("nextcloud_exapp.main.core_json",new=AsyncMock()) as core:
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(return_value={"fields": []})) as core:
                 await attach_owner_cookie(ctx,payload)
-            core.assert_not_awaited()
+            core.assert_awaited_once_with("GET", "engines/streamlink/options")
             self.assertEqual(payload["overrides"],{"quality":"720p"})
+            from nextcloud_exapp.user import scoped_cookie_filename
+            own = scoped_cookie_filename("alice", "twitch.tv.txt")
+            other = scoped_cookie_filename("bob", "twitch.tv.txt")
+            unrelated = scoped_cookie_filename("alice", "other.test.txt")
+            with patch("nextcloud_exapp.main.core_json",new=AsyncMock(side_effect=[
+                {"capabilities": ["domain-scoped-cookie-file-v1"]},
+                [{"filename": other}, {"filename": unrelated}, {"filename": own}],
+            ])):
+                await attach_owner_cookie(ctx,payload)
+            self.assertEqual(payload["overrides"],{"quality":"720p", "cookies_file":own})
             for extra in ({"quality":"--force"},{"quality":"720p","format":"bad"},
                           {"quality":"720p","cookies_file":"bob.txt"},{"quality":"720p","extra_args":[]}):
                 with self.assertRaises(HTTPException) as error:

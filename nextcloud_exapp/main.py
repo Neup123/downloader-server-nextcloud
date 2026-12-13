@@ -579,22 +579,26 @@ async def attach_owner_cookie(context: UserContext, payload: dict) -> None:
     per-download cookies take priority over the automatic host match.
     """
     engine = payload.get("engine")
-    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto", "n-m3u8dl-re", "bbdown"}:
+    if engine not in {"yt-dlp", "you-get", "gallery-dl", "auto", "n-m3u8dl-re", "bbdown", "streamlink"}:
         return
     overrides = payload.setdefault("overrides", {})
     if overrides.get("cookies_file") or "gallery_item_ids" in overrides:
         return
-    if engine == "n-m3u8dl-re":
+    cookie_capabilities = {
+        "n-m3u8dl-re": "origin-scoped-cookies-v1",
+        "streamlink": "domain-scoped-cookie-file-v1",
+    }
+    if engine in cookie_capabilities:
         # Older Core versions reject cookie overrides. Only send one when the
         # running server explicitly advertises its scoped transport contract.
         try:
-            options = await core_json("GET", "engines/n-m3u8dl-re/options")
+            options = await core_json("GET", f"engines/{engine}/options")
         except HTTPException as exc:
             if exc.status_code == 404:
                 return
             raise
         capabilities = options.get("capabilities") if isinstance(options, dict) else None
-        if not isinstance(capabilities, list) or "origin-scoped-cookies-v1" not in capabilities:
+        if not isinstance(capabilities, list) or cookie_capabilities[engine] not in capabilities:
             return
     source = payload.get("url")
     if not isinstance(source, str):
