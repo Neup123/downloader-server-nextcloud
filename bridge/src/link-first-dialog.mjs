@@ -97,6 +97,7 @@ export function classifyLinkFailure(input, failure = null) {
     case 'unsupported_domain':
     case 'item_not_found':
     case 'not_media':
+    case 'cookie_auth_required':
     case 'could_not_check':
       return failure.reasonCode;
     default: return 'could_not_check';
@@ -1103,6 +1104,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     // Do not override a successful media/gallery/direct preview, nor a
     // definite deleted/nonmedia result. Only the unresolved path can use
     // an exact previous typed authentication failure as additional evidence.
+    if(detected==='unsupported'&&failure==='cookie_auth_required'){
+      spinner.hidden=true;
+      showCookieRequirement(value);
+      return;
+    }
     if(detected==='unsupported'&&failure==='could_not_check'){
       let remedy=null;
       try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'auto'}); }

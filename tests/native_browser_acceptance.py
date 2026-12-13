@@ -524,6 +524,11 @@ def check_raw_manifest_controls(page) -> None:
         assert remedy.value.status == 200 and remedy.value.json() == {"required": True}
         expect(hint).to_contain_text("This link needs valid site cookies")
         expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        with page.expect_response(lambda response: response.url.endswith("/user/api/media-preview") and response.status == 422) as initial:
+            source.fill("https://example.org/fixture-first-auth")
+        assert initial.value.json()["detail"]["reason_code"] == "cookie_auth_required"
+        expect(hint).to_contain_text("This link needs valid site cookies")
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
         with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
             source.fill(source_url)
         assert remedy.value.status == 200 and remedy.value.json() == {"required": False}

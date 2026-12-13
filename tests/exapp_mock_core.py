@@ -146,8 +146,13 @@ class Handler(BaseHTTPRequestHandler):
             elif data == {"url": "https://example.test/old-core", "engine": "gallery-dl",
                           "max_entries": 2}:
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
-            elif data == {"url": "https://example.test/video", "max_entries": 2}:
+            elif data == {"url": "https://example.test/video", "max_entries": 2, "owner_id": "alice"}:
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
+            elif (isinstance(data, dict) and data.get("owner_id") == "alice"
+                  and data.get("url") == "https://example.org/fixture-first-auth"
+                  and data.get("engine", "yt-dlp") == "yt-dlp"):
+                self.respond(422, {"detail": "Synthetic exact-source 401",
+                                   "reason_code": "cookie_auth_required"})
             else:
                 self.respond(422, {"detail": "Unsupported preview fixture",
                                    "reason_code": "could_not_check"})
