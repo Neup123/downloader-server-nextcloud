@@ -70,13 +70,13 @@ test('Nextcloud dashboard panel bounds the job scroller and clips overflow', () 
   assert.match(dashboard, /panel\.style\.flexDirection = 'column'/);
   assert.match(dashboard, /panelContent = element\.closest<HTMLElement>\('\.panel--content'\)/);
   assert.match(dashboard, /panelContent\.style\.display = 'flex'/);
-  assert.match(dashboard, /panelContent\.style\.flex = '1 1 0'/);
+  assert.match(dashboard, /panelContent\.style\.flex = '1 1 auto'/);
   assert.match(dashboard, /panelContent\.style\.minHeight = '0'/);
   assert.match(dashboard, /panelContent\.style\.overflow = 'hidden'/);
-  assert.match(dashboard, /element\.style\.flex = '1 1 0'/);
+  assert.match(dashboard, /element\.style\.flex = '1 1 auto'/);
   assert.match(dashboard, /element\.style\.minHeight = '0'/);
   assert.match(dashboard, /element\.style\.boxSizing = 'border-box'/);
-  assert.match(dashboard, /\.downloader-dashboard-content\{display:flex;flex-direction:column;flex:1 1 0;min-height:0/);
+  assert.match(dashboard, /\.downloader-dashboard-content\{display:flex;flex-direction:column;flex:1 1 auto;min-height:0/);
   assert.match(dashboard, /\.job-list\{display:grid;gap:0;flex:1 1 0;min-height:0;max-height:380px;overflow-y:auto/);
 });
 
@@ -104,9 +104,9 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
   });
   const bundle = built.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 
-  // The exact ancestor mismatch observed in QA: a fixed-height panel, an
-  // intermediate .panel--content that starts as display:block, and the mount
-  // div passed into the real renderDashboard() implementation.
+  // Nextcloud 35.0.2 DashboardApp.vue: the solitary panel has intrinsic
+  // height, the intermediate .panel--content has height:424px and the
+  // real mount div is its direct child. Zero flex basis collapses this.
   function setup() {
     window.OC = {generateUrl: path => path};
     window.t = (app, key, replacements = {}) => {
@@ -171,9 +171,9 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
   const html = [
     '<!doctype html><html dir="rtl"><head><meta charset="utf-8">',
     '<style>body{margin:0;padding:16px}',
-    '.panel{width:400px;height:528px;box-sizing:border-box;display:block;background:white}',
+    '.panel{width:400px;height:auto;box-sizing:border-box;display:block;background:white}',
     '.panel--heading{height:88px;flex:0 0 88px}',
-    '.panel--content{display:block;flex:1 1 auto;min-height:0;box-sizing:border-box;padding:16px}',
+    '.panel--content{display:block;height:424px;min-height:0;box-sizing:border-box;padding:16px}',
     '</style></head><body>',
     '<div class="panel"><div class="panel--heading">My downloads</div>',
     '<div class="panel--content"><div id="widget-mount"></div></div></div>',

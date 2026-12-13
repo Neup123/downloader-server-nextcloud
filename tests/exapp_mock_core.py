@@ -23,6 +23,9 @@ _COOKIE_RECORDS: dict[str, dict] = {}
 _COOKIE_PREFIX = 'nc-' + hashlib.sha256(b'alice').hexdigest()[:24] + '-'
 _COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example')}
 _SERVICE_MODES = {"pyload": "off", "cobalt": "off"}
+_PROVIDED_COOKIE_HOST = "provided-fixture.example"
+_PROVIDED_COOKIE_ROUTE = "/api/v1/provided-cookies/" + _PROVIDED_COOKIE_HOST
+_PROVIDED_COOKIE_RECORDS: set[str] = set()
 _SERVICE_ROUTES = {f"/api/v1/engines/{name}/settings": name for name in _SERVICE_MODES}
 
 
@@ -64,6 +67,11 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/v1/cookies":
             with _STATE_LOCK:
                 rows = [dict(record) for record in _COOKIE_RECORDS.values()]
+            self.respond(200, rows)
+        elif self.path == "/api/v1/provided-cookies":
+            with _STATE_LOCK:
+                rows = [{"hostname": host, "stored": True}
+                        for host in sorted(_PROVIDED_COOKIE_RECORDS)]
             self.respond(200, rows)
         elif target.path in _SERVICE_ROUTES and not target.query:
             with _STATE_LOCK:
@@ -205,7 +213,45 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.path[len(prefix):]
 
+    def _provided_cookie_fixture_mutation(self, method):
+        if self.headers.get("X-API-Key") != os.environ["MOCK_CORE_TOKEN"]:
+            self.respond(401, {"detail": "Not authenticated"})
+            return
+        if any(self.headers.get(header) for header in (
+            "Authorization", "Cookie", "AUTHORIZATION-APP-API",
+        )):
+            self.respond(400, {"detail": "Browser credentials reached core"})
+            return
+        if method == "PUT":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError
+                data = json.loads(self.rfile.read(size))
+                if set(data) != {"content_base64"}:
+                    raise ValueError
+                raw = base64.b64decode(data["content_base64"], validate=True)
+                if not raw.startswith(b"# Netscape HTTP Cookie File") or len(raw) > 2048:
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                self.respond(422, {"detail": "Invalid provision fixture"})
+                return
+            with _STATE_LOCK:
+                _PROVIDED_COOKIE_RECORDS.add(_PROVIDED_COOKIE_HOST)
+            self.respond(200, {"hostname": _PROVIDED_COOKIE_HOST, "stored": True})
+        else:
+            with _STATE_LOCK:
+                existed = _PROVIDED_COOKIE_HOST in _PROVIDED_COOKIE_RECORDS
+                _PROVIDED_COOKIE_RECORDS.discard(_PROVIDED_COOKIE_HOST)
+            if existed:
+                self.respond(200, {"hostname": _PROVIDED_COOKIE_HOST, "deleted": True})
+            else:
+                self.respond(404, {"detail": "No provision fixture"})
+
     def do_PUT(self) -> None:
+        if self.path == _PROVIDED_COOKIE_ROUTE:
+            self._provided_cookie_fixture_mutation("PUT")
+            return
         if self.path in _SERVICE_ROUTES:
             if self.headers.get("X-API-Key") != os.environ["MOCK_CORE_TOKEN"]:
                 self.respond(401, {"detail": "Not authenticated"})
@@ -257,6 +303,9 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, {**record, "stored": True})
 
     def do_DELETE(self) -> None:
+        if self.path == _PROVIDED_COOKIE_ROUTE:
+            self._provided_cookie_fixture_mutation("DELETE")
+            return
         name = self._cookie_fixture_name()
         if name is None:
             return

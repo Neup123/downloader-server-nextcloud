@@ -752,6 +752,78 @@ async def user_cookie_delete(filename: str, context: UserContext = Depends(requi
     return {"filename": filename, "deleted": True}
 
 
+# Administrator provisioning uses the existing Core vault writer. The gateway
+# validates route safety and response shape; Core owns full DNS/export policy.
+def _provided_cookie_segment(value: str) -> str:
+    if type(value) is not str or not value or len(value) > 253 or value != value.strip():
+        raise HTTPException(status_code=422, detail="Provide an exact site hostname")
+    try:
+        host = value.rstrip(".").encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        raise HTTPException(status_code=422, detail="Provide an exact site hostname") from None
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
+        raise HTTPException(status_code=422, detail="Provide an exact site hostname")
+    return host
+
+
+async def _provided_cookie_request(method: str, host: str | None = None, payload: dict | None = None):
+    path = "provided-cookies" + ("/" + host if host is not None else "")
+    try:
+        return await core_json(method, path, **({"payload": payload} if payload is not None else {}))
+    except HTTPException as exc:
+        # The supplied export is a credential. Never echo a Core error/body.
+        raise HTTPException(status_code=exc.status_code,
+                            detail="Provided cookie request failed") from None
+
+
+def _provided_cookie_view(reply, field: str, expected: str | None = None):
+    if not isinstance(reply, dict) or reply.get(field) is not True:
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    host = reply.get("hostname")
+    try:
+        canonical = _provided_cookie_segment(host)
+    except HTTPException:
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response") from None
+    if host != canonical or (expected is not None and host != expected):
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    return {"hostname": canonical, field: True}
+
+
+@APP.get("/admin/api/provided-cookies")
+async def admin_provided_cookies(admin: UserContext = Depends(require_admin)):
+    reply = await _provided_cookie_request("GET")
+    if not isinstance(reply, list):
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    rows = [_provided_cookie_view(row, "stored") for row in reply]
+    if len({row["hostname"] for row in rows}) != len(rows):
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    return rows
+
+
+@APP.put("/admin/api/provided-cookies/{hostname}")
+async def admin_provided_cookie_upload(hostname: str, request: Request,
+                                       admin: UserContext = Depends(require_admin)):
+    host = _provided_cookie_segment(hostname)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid cookie export") from None
+    if (not isinstance(body, dict) or set(body) != {"content_base64"}
+            or type(body["content_base64"]) is not str or not body["content_base64"]):
+        raise HTTPException(status_code=422, detail="Invalid cookie export")
+    if len(body["content_base64"]) > 1_400_000:
+        raise HTTPException(status_code=413, detail="Cookie file is too large")
+    reply = await _provided_cookie_request("PUT", host, {"content_base64": body["content_base64"]})
+    return _provided_cookie_view(reply, "stored", host)
+
+
+@APP.delete("/admin/api/provided-cookies/{hostname}")
+async def admin_provided_cookie_delete(hostname: str, admin: UserContext = Depends(require_admin)):
+    host = _provided_cookie_segment(hostname)
+    reply = await _provided_cookie_request("DELETE", host)
+    return _provided_cookie_view(reply, "deleted", host)
+
+
 # Explicitly scoped administration of Core-owned background service modes.
 _BACKGROUND_ENGINES = frozenset({"pyload", "cobalt"})
 _BACKGROUND_MODES = frozenset({"off", "always", "on-demand"})
