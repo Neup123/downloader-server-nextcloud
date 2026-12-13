@@ -254,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
         # Retain metadata only, never the supplied value.
         with _STATE_LOCK:
             _COOKIE_RECORDS[name] = record
-        self.respond(200, record)
+        self.respond(200, {**record, "stored": True})
 
     def do_DELETE(self) -> None:
         name = self._cookie_fixture_name()
@@ -262,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with _STATE_LOCK:
             _COOKIE_RECORDS.pop(name, None)
-        self.respond(200, {"deleted": True})
+        self.respond(200, {"deleted": True, "filename": name})
 
     def respond(self, status: int, data: object) -> None:
         payload = json.dumps(data).encode()

@@ -236,6 +236,10 @@ async def core_json(method: str, path: str, *, payload: dict | None = None,
                     status_code=response.status_code,
                     detail={"message": "Media preview check failed", "reason_code": reason},
                 )
+        # Cookie uploads contain credentials. Never reflect arbitrary upstream
+        # validation inputs or diagnostics back to the browser.
+        if path == "cookies" or path.startswith("cookies/"):
+            raise HTTPException(status_code=response.status_code, detail="Site cookie request failed")
         detail = body.get("detail", "Downloader request failed") if isinstance(body, dict) else "Downloader request failed"
         # Legacy string detail remains unchanged for other endpoints, and for
         # old Core versions with no recognized preview reason code.
@@ -698,6 +702,8 @@ async def user_job_action(job_id: str, action: str, request: Request,
 @APP.get("/user/api/cookies")
 async def user_cookies(context: UserContext = Depends(require_user)):
     files = await core_json("GET", "cookies")
+    if not isinstance(files, list):
+        raise HTTPException(status_code=502, detail="Invalid site cookie response")
     rows = []
     for cookie in files:
         if not isinstance(cookie, dict):
@@ -719,19 +725,31 @@ async def user_cookies(context: UserContext = Depends(require_user)):
 async def user_cookie_upload(filename: str, request: Request,
                              context: UserContext = Depends(require_user)):
     name = scoped_cookie_filename(context.user_id, filename)
-    data = await request.json()
-    if not isinstance(data, dict) or not isinstance(data.get("content_base64"), str):
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid cookie file content") from None
+    if (not isinstance(data, dict) or set(data) != {"content_base64"}
+            or type(data["content_base64"]) is not str or not data["content_base64"]):
         raise HTTPException(status_code=422, detail="Invalid cookie file content")
     if len(data["content_base64"]) > 1_400_000:
         raise HTTPException(status_code=413, detail="Cookie file is too large")
     response = await core_json("PUT", "cookies/" + name, payload={"content_base64": data["content_base64"]})
-    return {**response, "filename": filename}
+    if (not isinstance(response, dict) or response.get("filename") != name
+            or response.get("stored") is not True or type(response.get("size_bytes")) is not int
+            or not 0 <= response["size_bytes"] <= 1_000_000):
+        raise HTTPException(status_code=502, detail="Invalid site cookie response")
+    return {"filename": filename, "stored": True, "size_bytes": response["size_bytes"]}
 
 
 @APP.delete("/user/api/cookies/{filename}")
 async def user_cookie_delete(filename: str, context: UserContext = Depends(require_user)):
     name = scoped_cookie_filename(context.user_id, filename)
-    return await core_json("DELETE", "cookies/" + name)
+    response = await core_json("DELETE", "cookies/" + name)
+    if (not isinstance(response, dict) or response.get("filename") != name
+            or response.get("deleted") is not True):
+        raise HTTPException(status_code=502, detail="Invalid site cookie response")
+    return {"filename": filename, "deleted": True}
 
 
 # Explicitly scoped administration of Core-owned background service modes.
