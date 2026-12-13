@@ -1,0 +1,71 @@
+# pyLoad candidate acceptance
+
+References Core #159, #154, #153. Upstream pyload-ng 0.5.0b3.dev102 is a
+development prerelease. It is not a production dependency of Core. The
+upstream project has not yet published a stable pyload-ng release. This
+candidate uses the same reviewed version in historical PR #173, but isolates
+its interpreter and verifies the official PyPI wheel and source archive
+SHA-256 before installation. Independently licensed upstream source is kept
+alongside its wheel; no Core license or production configuration changes.
+
+Build and test on a disposable Linux Docker host:
+
+```sh
+docker build -f Dockerfile.pyload-candidate -t downloader-pyload-candidate .
+docker run --rm --network none downloader-pyload-candidate
+```
+
+The smoke generates a new profile and rotates its default password before
+starting a listener; it never uses or exports an existing account or API
+key. It verifies authenticated and unauthenticated actual API access,
+IPv4 loopback-only binding, absence of the ClickNLoad listener, fresh Off,
+Always-on and shared On-demand lifecycle via Core's existing manager,
+teardown, and a process RSS measurement. It does not submit a hoster job
+or contact a paid service.
+
+Remaining promotion requirements: security and license/source-distribution
+review of the prerelease and dependencies, production-safe preflight of an
+owner-provisioned profile, actual egress gate, hoster adapter and positive
+authorized provider readback, captcha/manual flow, and per-hoster accounts.
+This harness is intentionally not referenced by production Compose or the
+job-engine registry.
+
+## Isolated package transport candidate
+
+The narrow adapter first creates a unique collector package, reads back its
+identity and folder, queues exactly one file, checks numeric upstream link
+status, copies only a verified regular file from the owned folder, and removes
+only the identified package with queue/collector readback. It rejects missing,
+truncated, expanded, substituted and symlinked outputs. No credentials appear
+in diagnostic callbacks. A cancelled job attempts bounded owned-package cleanup.
+A cleanup failure is not acceptance; an ambiguous collector creation is never
+retried or guessed. After verified package deletion, the adapter removes only the copied source
+with rechecked directory/file identities and removes its empty owned folder.
+Unexpected entries, substitutions or cleanup failures fail closed. Failed and
+cancelled transfers without a verified handoff still leave residual files for
+the disposable profile to reclaim; no recursive or cross-package cleanup.
+
+The second workflow run uses a network-none namespace. Only lo exists, no
+default route is available, and a fixture address is assigned to lo by the
+short-lived setup process; all capabilities are dropped before the daemon
+starts. This allows the unmodified pinned pyLoad transport to fetch generated
+bytes while keeping its own private-IP restrictions intact. The fixture
+checks real API package creation, completed bytes, SHA-256 manifest and cleanup.
+No external hoster/account, paid service, or production worker is exercised.
+
+State machine: upstream collector (0) -> queue (1) -> terminal success or
+failure, through the pinned upstream API; Core does not add any job states or
+writers. The adapter reuses the existing BackgroundServices lease and
+completion manifest. Its pending/final numeric values mirror the pinned API
+contract, exercised by the isolated runtime, not Core's state enum.
+
+## Update review
+
+The existing weekly new-engine release review reads the actual hash-verified
+pyLoad candidate version from the installer module. The report distinguishes
+`candidate_only` from `production` and `not_integrated`; a stable newer
+artifact creates the existing deduplicated review issue, never automatic
+promotion. The same scope identifies the optional cobalt Docker target once
+present. A future stable production pyLoad pin takes precedence over an old
+local candidate. Missing or changed installer wiring fails closed rather than
+silently dropping the component from the watch.

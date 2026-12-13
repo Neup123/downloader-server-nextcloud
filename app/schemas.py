@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.engine_registry import ENGINE_NAMES
+from app.background_services import ENGINES as BACKGROUND_SERVICES, ServiceMode, ServiceState
 
 
 EngineName = Literal[*ENGINE_NAMES]
@@ -242,6 +243,7 @@ class JobOut(BaseModel):
     owner_id: str | None = None
     delivery_subfolder: str | None = None
     engine: str
+    output_engine: Literal[*ENGINE_NAMES, "cobalt"] | None = None
     status: str
     pause_capability: dict[str, Any]
     overrides: dict[str, Any]
@@ -304,6 +306,19 @@ class EngineOptionsOut(BaseModel):
 class EngineSettingsOut(BaseModel):
     engine: EngineName
     settings: dict[str, Any]
+
+
+class BackgroundServiceModeSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: ServiceMode
+
+
+class BackgroundServiceSettingsOut(BaseModel):
+    engine: Literal[*sorted(BACKGROUND_SERVICES)]
+    settings: BackgroundServiceModeSettings
+    state: ServiceState
+    service_error: str | None
+    activation_available: bool
 
 
 class CookieFileMetadata(BaseModel):
