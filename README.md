@@ -131,6 +131,15 @@ browser. **Who can download** manages individual Nextcloud user and group IDs in
 the same AppAPI entitlement storage enforced independently on each per-user
 request. Without a grant, ordinary users cannot use the downloader.
 
+The administrator-only directory endpoint
+`GET /admin/api/entitlement-directory?kind=user&q=alice&offset=0&limit=30`
+(or `kind=group`) returns exact matching IDs and a `has_more` flag. Search
+is case-insensitive, while grant validation uses exact IDs. The response is
+bounded to 50 entries; Nextcloud's existing provisioning list is read
+server-side and filtered in memory. It does not expose directory data to
+regular users or write grants. The native picker and removal of the raw
+declarative form remain separate work under #191.
+
 Do not open the standalone Core administrator website through Nextcloud.
 Administrators manage service credentials only at ExApp installation time,
 and entitlement is administered in Nextcloud settings. Regular users see
