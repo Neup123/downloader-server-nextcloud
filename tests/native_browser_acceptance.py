@@ -1013,6 +1013,86 @@ def check_progress_localization(page) -> None:
     print("Real Chromium: four language/locale combinations, localized progress/bytes and picker totals, preference restored PASS", flush=True)
 
 
+def check_installed_dashboard_numbers(page) -> None:
+    """Installed Dashboard registration and regional rendering; read-only job fixtures."""
+    import re
+    import subprocess
+
+    # Use Nextcloud's supported per-user Dashboard layout, not a fake JS
+    # registration. Restore both settings even when a browser assertion fails.
+    # https://docs.nextcloud.com/server/stable/admin_manual/configuration_server/dashboard_configuration.html
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice"]
+
+    def occ(app, key, *args):
+        return subprocess.run(command + [app, key, *args], capture_output=True,
+                              text=True, check=True, timeout=35).stdout.strip()
+
+    prior_locale = occ("core", "locale", "--default-value=__missing__")
+    prior_layout = occ("dashboard", "layout", "--default-value=__missing__")
+    pattern = re.compile(r"/user/api/jobs\?limit=50(?:&|$)")
+    active = {
+        "id": "fixture-dashboard-active", "url": "https://example.org/progress.mp4",
+        "status": "downloading", "engine": "yt-dlp", "output_files": [],
+        "progress": {"percent": 62.2, "speed_bytes_per_second": 3145728},
+    }
+    complete = {
+        "id": "fixture-dashboard-complete", "url": "https://example.org/complete.mp4",
+        "status": "completed", "engine": "generic",
+        "output_files": [{"filename": "complete.mp4", "size_bytes": 1572864, "verified": True}],
+    }
+
+    def fixture(route):
+        if route.request.method != "GET":
+            raise AssertionError("Dashboard localization must not mutate jobs")
+        route.fulfill(json=[active, complete])
+
+    page.route(pattern, fixture)
+    try:
+        occ("dashboard", "layout", "downloader_bridge")
+        assert occ("dashboard", "layout") == "downloader_bridge"
+        cases = (
+            ("en", "en_US", "Downloading 62% · 3.0 MB/s", "1.5 MB"),
+            ("he", "en_US", "בהורדה 62% · 3.0 מ״ב לשנייה", "1.5 מ״ב"),
+            ("en", "de_DE", "Downloading 62\u00a0% · 3,0 MB/s", "1,5 MB"),
+            ("en", "ar_EG", "Downloading ٦٢٪\u061c · ٣٫٠ MB/s", "١٫٥ MB"),
+        )
+        for language, locale, expected_status, expected_size in cases:
+            occ("core", "locale", locale)
+            response = page.goto(BASE + "/index.php/apps/dashboard/?forceLanguage=" + language,
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            observed = page.evaluate("() => OC.getLocale()")
+            assert observed.replace("-", "_") == locale, (observed, locale)
+            widget = page.locator(".downloader-dashboard-content")
+            expect(widget).to_be_visible(timeout=30_000)
+            row = widget.locator('[data-job-id="fixture-dashboard-active"] .job-card-state')
+            expect(row).to_have_text(expected_status, timeout=25_000)
+            expect(row).to_have_attribute("title", expected_status)
+            title = widget.locator('[data-job-id="fixture-dashboard-complete"] .job-card-title')
+            expect(title).to_be_visible()
+            title.focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("dialog.downloader-widget-dialog")
+            expect(dialog).to_be_visible()
+            expect(dialog.locator("p").filter(has_text="complete.mp4 · " + expected_size)).to_be_visible()
+            capture(page, "dashboard-localization-" + language + "-" + locale + ".png")
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+            print("Real installed Dashboard numeric rendering:", language, locale,
+                  expected_status, expected_size, "PASS", flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+        for app, key, previous in (("dashboard", "layout", prior_layout),
+                                   ("core", "locale", prior_locale)):
+            if previous == "__missing__":
+                occ(app, key, "--delete")
+            else:
+                occ(app, key, previous)
+            assert occ(app, key, "--default-value=__missing__") == previous
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+
+
 def fixture_core_transition(action: str) -> None:
     """Test runner drives only a disposable Docker fixture, never Production."""
     import subprocess
@@ -1607,6 +1687,7 @@ def main() -> None:
             check_torrent_selector(page)
             check_torrent_regional_order(page)
             check_progress_localization(page)
+            check_installed_dashboard_numbers(page)
             check_library_refresh_pagination(page)
             check_library_action_localization(page)
             file_id = check_real_native_job_journey(page)
