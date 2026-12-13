@@ -94,6 +94,27 @@ def parse_entitlements(value: str | None) -> set[str]:
     return {part.strip() for part in re.split(r"[,\n\r]+", value or "") if part.strip()}
 
 
+async def entitlement_directory(admin: UserContext, kind: str) -> set[str]:
+    """One exact-ID directory source for search and grant validation."""
+    if kind not in {"user", "group"}:
+        raise HTTPException(status_code=422, detail="Invalid directory kind")
+    try:
+        # nc_py_api 0.30.3 exposes these provisioning list methods in
+        # NextcloudApp mode; the default unpaginated request lists IDs.
+        directory = (await admin.nc.users.get_list() if kind == "user"
+                     else await admin.nc.users_groups.get_list())
+        if not isinstance(directory, list) or any(
+            not isinstance(identity, str) or not identity for identity in directory
+        ):
+            raise ValueError("Invalid directory response")
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not verify Nextcloud {kind} IDs. No changes saved; retry when the directory is available.",
+        ) from None
+    return set(directory)
+
+
 async def validate_entitlement_patch(admin: UserContext, patch: dict[str, str]) -> None:
     """Verify every proposed grant against the signed administrator's directory.
 
@@ -106,21 +127,7 @@ async def validate_entitlement_patch(admin: UserContext, patch: dict[str, str]) 
         ids = parse_entitlements(patch.get(key))
         if not ids:
             continue
-        try:
-            # nc_py_api 0.30.3 exposes these provisioning list methods in
-            # NextcloudApp mode; the default unpaginated request lists IDs.
-            directory = (await admin.nc.users.get_list() if kind == "user"
-                         else await admin.nc.users_groups.get_list())
-            if not isinstance(directory, list) or any(
-                not isinstance(identity, str) or not identity for identity in directory
-            ):
-                raise ValueError("Invalid directory response")
-        except Exception:
-            raise HTTPException(
-                status_code=503,
-                detail=f"Could not verify Nextcloud {kind} IDs. No changes saved; retry when the directory is available.",
-            ) from None
-        missing = sorted(ids.difference(directory))
+        missing = sorted(ids.difference(await entitlement_directory(admin, kind)))
         if missing:
             raise HTTPException(
                 status_code=422,

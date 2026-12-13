@@ -325,6 +325,24 @@ jobs:
                   assert json.load(response) == allowed, "Rejected entitlement patch changed a setting"
           print("Real AppAPI signed entitlement saves: exact directory IDs, no writes on invalid patch, non-admin denied PASS")
 
+          # Search uses the same real directory as the grant writer.
+          for kind, q, expected in (("user", "ALICE", "alice"),
+                                    ("group", "downloader-allowed", "downloader-allowed")):
+              path = f"/admin/api/entitlement-directory?kind={kind}&q={q}&limit=1"
+              with urlopen(signed_request("admin", path), timeout=30) as response:
+                  result = json.load(response)
+              assert result == {"items": [expected], "has_more": False}, result
+              try:
+                  urlopen(signed_request("alice", path), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == 403
+              else:
+                  raise AssertionError("Regular user could read administrator directory")
+          with urlopen(signed_request("admin", "/admin/api/entitlements"), timeout=30) as response:
+              assert json.load(response) == allowed
+          print("Real AppAPI signed entitlement directory search and non-admin denial PASS")
+
+
           with urlopen(signed_request("alice", "/user/api/me"), timeout=30) as response:
               identity = json.load(response)
           assert identity == {"user_id": "alice", "entitled": True}

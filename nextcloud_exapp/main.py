@@ -24,7 +24,7 @@ from nc_py_api.nextcloud import AsyncNextcloudApp
 
 from nextcloud_exapp.user import (
     UserContext, require_user, require_admin, admin_files_connection_status,
-    validate_entitlement_patch,
+    validate_entitlement_patch, entitlement_directory,
     read_user_preferences, write_user_preferences, validate_folder,
     job_submission, own_job, own_job_provenance, scoped_cookie_filename,
     unscoped_cookie_filename,
@@ -1006,6 +1006,24 @@ async def admin_tracker_health(request: Request, admin: UserContext = Depends(re
 async def admin_read_files_connections(admin: UserContext = Depends(require_admin)):
     """Read-only administrator visibility, with no app password returned."""
     return await admin_files_connection_status(admin)
+
+
+@APP.get("/admin/api/entitlement-directory")
+async def admin_entitlement_directory(
+    kind: str, q: str = "", offset: int = 0, limit: int = 30,
+    admin: UserContext = Depends(require_admin),
+):
+    """Bounded administrator-only directory search; no grants are changed."""
+    if len(q) > 256 or not 0 <= offset <= 100000 or not 1 <= limit <= 50:
+        raise HTTPException(status_code=422, detail="Invalid directory search")
+    directory = await entitlement_directory(admin, kind)
+    needle = q.strip().casefold()
+    matches = sorted(
+        (identity for identity in directory if needle in identity.casefold()),
+        key=lambda identity: (identity.casefold(), identity),
+    )
+    return {"items": matches[offset:offset + limit],
+            "has_more": offset + limit < len(matches)}
 
 
 @APP.get("/admin/api/entitlements")
