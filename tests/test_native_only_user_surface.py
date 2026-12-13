@@ -7,7 +7,7 @@ from unittest.mock import patch, AsyncMock
 
 from fastapi import HTTPException
 from starlette.requests import Request
-from nextcloud_exapp.main import APP, dashboard, reference, user_page
+from nextcloud_exapp.main import APP, dashboard, reference, serve, user_page
 from nextcloud_exapp.user import UserContext
 
 
@@ -57,6 +57,12 @@ def test_browser_routes_never_serve_old_bundled_html_or_core_api_keys():
     assert '"/settings/admin/declarative_settings"' in main
     assert 'os.environ.get("DOWNLOADER_API_TOKEN"' in main
     assert "url: str" not in main  # no browser-supplied service origin
+
+
+def test_exapp_uses_the_portable_asyncio_loop():
+    with patch("nextcloud_exapp.main.run_app") as runner:
+        serve()
+    runner.assert_called_once_with("nextcloud_exapp.main:APP", loop="asyncio")
 
 
 def test_core_admin_proxy_cannot_be_accessed_by_regular_user():
