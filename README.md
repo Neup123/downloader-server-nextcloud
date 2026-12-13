@@ -138,6 +138,26 @@ neither the service origin nor any service API-key screen. Acceptance on the
 operator's actual Nextcloud instance remains tracked in issue #19.
 
 
+### Shared site cookies (administrator)
+
+In native administrator settings, open **Provide for all users**, select a site,
+and paste or upload its Netscape-format cookie export. Only administrators can
+list, replace, or remove provisioned sites; saved cookie values are never
+returned to the browser. The matching personal vault entry takes precedence;
+otherwise an entitled user's request can use the administrator's provisioned
+cookies. Rate limits and account suspension risk are borne by the administrator.
+Remove the site to revoke its use for future downloads; an already-running
+engine may retain an acquired session. This controls site cookies only, not
+Telegram identity.
+
+For acceptance, use a matching Core build supporting the administrator cookie
+inventory and signed gateway, then use an isolated Nextcloud administrator to
+add, reload, and remove a synthetic site entry. Verify a regular user cannot
+access the provisioning controls or inventory, and that personal vault behavior
+is unchanged. The installed browser fixture and gateway tests exercise these
+boundaries without authenticating to an actual media provider. Production
+account access is not established by this fixture.
+
 ## Licensing of the two Nextcloud components
 
 The **Core downloader** and separately deployed **Nextcloud ExApp** source
