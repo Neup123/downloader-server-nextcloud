@@ -22,6 +22,15 @@ _TEST_JOB: dict | None = None
 _COOKIE_RECORDS: dict[str, dict] = {}
 _COOKIE_PREFIX = 'nc-' + hashlib.sha256(b'alice').hexdigest()[:24] + '-'
 _COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example')}
+_SERVICE_MODES = {"pyload": "off", "cobalt": "off"}
+_SERVICE_ROUTES = {f"/api/v1/engines/{name}/settings": name for name in _SERVICE_MODES}
+
+
+def service_fixture(name):
+    mode = _SERVICE_MODES[name]
+    return {"engine": name, "settings": {"mode": mode},
+            "state": "running" if mode == "always" else "stopped",
+            "service_error": None, "activation_available": name == "cobalt"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,6 +65,10 @@ class Handler(BaseHTTPRequestHandler):
             with _STATE_LOCK:
                 rows = [dict(record) for record in _COOKIE_RECORDS.values()]
             self.respond(200, rows)
+        elif target.path in _SERVICE_ROUTES and not target.query:
+            with _STATE_LOCK:
+                reply = service_fixture(_SERVICE_ROUTES[target.path])
+            self.respond(200, reply)
         elif self.path == "/api/v1/engines":
             self.respond(200, [{"name": "generic", "installed": True}])
         else:
@@ -193,6 +206,36 @@ class Handler(BaseHTTPRequestHandler):
         return self.path[len(prefix):]
 
     def do_PUT(self) -> None:
+        if self.path in _SERVICE_ROUTES:
+            if self.headers.get("X-API-Key") != os.environ["MOCK_CORE_TOKEN"]:
+                self.respond(401, {"detail": "Not authenticated"})
+                return
+            if any(self.headers.get(header) for header in (
+                "Authorization", "Cookie", "AUTHORIZATION-APP-API",
+            )):
+                self.respond(400, {"detail": "Browser credentials reached core"})
+                return
+            name = _SERVICE_ROUTES[self.path]
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(size))
+                if (set(payload) != {"settings"} or set(payload["settings"]) != {"mode"}
+                        or payload["settings"]["mode"] not in ("off", "always", "on-demand")):
+                    raise ValueError
+                mode = payload["settings"]["mode"]
+            except (ValueError, KeyError, TypeError):
+                self.respond(422, {"detail": "Invalid service mode fixture"})
+                return
+            if name == "pyload" and mode != "off":
+                self.respond(409, {"detail": "Unavailable fixture"})
+                return
+            with _STATE_LOCK:
+                _SERVICE_MODES[name] = mode
+                reply = service_fixture(name)
+            self.respond(200, reply)
+            return
         name = self._cookie_fixture_name()
         if name is None:
             return
