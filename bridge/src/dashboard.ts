@@ -197,6 +197,15 @@ function renderDashboard(element: HTMLElement) {
     actions.append(close); dialog.append(actions);
     document.body.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), {once: true});
+    // The host Dashboard can consume Escape before the browser's implicit
+    // dialog cancel action. Handle it locally while this modal owns focus.
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && dialog.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        dialog.close();
+      }
+    });
     dialog.showModal();
   }
   function rowFor(job: Job) {
