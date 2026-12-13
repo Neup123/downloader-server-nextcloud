@@ -62,13 +62,15 @@ class LinkFirstGatewayTests(TestCase):
 
     def _core_error(self, body, *, path="preview"):
         async def run():
-            client = httpx.AsyncClient(transport=httpx.MockTransport(
-                lambda request: (httpx.Response(200, json=[]) if request.url.path.endswith("/cookies")
-                                 else httpx.Response(422, json=body)),
-            ))
+            real_client = httpx.AsyncClient
+            def fixture_client(*args, **kwargs):
+                return real_client(transport=httpx.MockTransport(
+                    lambda request: (httpx.Response(200, json=[]) if request.url.path.endswith("/cookies")
+                                     else httpx.Response(422, json=body)),
+                ))
             settings = SimpleNamespace(origin="https://core.example.org", token="test-token")
             with (patch("nextcloud_exapp.main.config", return_value=settings),
-                  patch("nextcloud_exapp.main.httpx.AsyncClient", return_value=client)):
+                  patch("nextcloud_exapp.main.httpx.AsyncClient", side_effect=fixture_client)):
                 with self.assertRaises(HTTPException) as caught:
                     if path == "preview":
                         request = Request({"type": "http", "headers": []})
