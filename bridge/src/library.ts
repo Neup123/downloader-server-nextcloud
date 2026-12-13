@@ -118,7 +118,7 @@ function main() {
   const more = el('button',t('downloader_bridge', 'Show more downloads'));more.className = 'library-more';
   root.append(h,description,controls,actions,messages,list,more);
   let generation = 0;
-  let offset:number|null = 0;
+  let offset:number|null = null;
   let busy = false;
 
   function showModal(job:Job) {
@@ -219,11 +219,11 @@ function main() {
     return row;
   }
   async function load(reset=false){
-    if (reset) {generation++;offset=0;}
+    if (reset) {generation++;offset=null;}
     const current=generation;
     if (busy && !reset) return;
-    if (offset===null) return;
-    const at=offset;
+    const at=reset ? 0 : offset;
+    if (at===null) return;
     busy=true;more.disabled=true;
     loadFeedback.textContent=t('downloader_bridge', 'Loading downloads…');
     try {
@@ -249,7 +249,12 @@ function main() {
       loadFeedback.textContent='';
     }catch(e){
       if(current===generation)loadFeedback.textContent=e instanceof Error?e.message:t('downloader_bridge', 'Could not load downloads.');
-    }finally{busy=false;more.disabled=false;}
+    }finally{
+      if(current===generation){
+        busy=false;
+        more.disabled=offset===null;
+      }
+    }
   }
   const selectedJob=new URLSearchParams(window.location.search).get('job');
   if (selectedJob && /^[a-zA-Z0-9_-]{1,100}$/.test(selectedJob)) {
