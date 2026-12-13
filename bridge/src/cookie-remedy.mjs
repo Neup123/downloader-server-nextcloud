@@ -22,7 +22,7 @@ export function appendCookieRemedy(host, job, generateUrl) {
   host.append(link);
 }
 
-export function appendManifestCookieHint(host, source, generateUrl) {
+export function appendCookieRequirementHint(host, source, generateUrl) {
   const link = document.createElement('a');
   link.href = cookieVaultHref(source, generateUrl);
   link.textContent = t('downloader_bridge', 'here');

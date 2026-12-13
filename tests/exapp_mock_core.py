@@ -152,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(422, {"detail": "Unsupported preview fixture",
                                    "reason_code": "could_not_check"})
             return
-        if self.path == "/api/v1/manifest-cookie-remedy":
+        if self.path == "/api/v1/cookie-remedy":
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 8192:
@@ -161,9 +161,14 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 self.respond(422, {"detail": "Invalid remedy fixture"})
                 return
-            if (data.get("owner_id") == "alice" and set(data) == {"owner_id", "url"}
-                    and data.get("url") in {"https://example.org/fixture.mpd", "https://example.org/fixture-protected.mpd"}):
-                self.respond(200, {"required": data["url"].endswith("fixture-protected.mpd")})
+            if (isinstance(data, dict) and data.get("owner_id") == "alice"
+                    and set(data) == {"owner_id", "url", "engine"}
+                    and (data.get("engine"), data.get("url")) in {
+                        ("n-m3u8dl-re", "https://example.org/fixture.mpd"),
+                        ("n-m3u8dl-re", "https://example.org/fixture-protected.mpd"),
+                        ("auto", "https://example.org/fixture-protected-video"),
+                    }):
+                self.respond(200, {"required": data["url"] != "https://example.org/fixture.mpd"})
             else:
                 self.respond(422, {"detail": "Unsupported remedy fixture"})
             return

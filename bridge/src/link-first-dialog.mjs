@@ -1,4 +1,4 @@
-import {appendManifestCookieHint} from './cookie-remedy.mjs';
+import {appendCookieRequirementHint} from './cookie-remedy.mjs';
 import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
 import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
@@ -393,6 +393,12 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   const close=()=>{closed=true;generation++;clearTimeout(timer);observation?.disconnect();dialog.remove();};
   dialog.addEventListener('close',close,{once:true});
   const message=(text)=>{status.textContent=text;status.hidden=!text;};
+  function showCookieRequirement(value) {
+    const generateUrl=path=>window.OC?.generateUrl ? window.OC.generateUrl(path) : path;
+    status.replaceChildren();
+    appendCookieRequirementHint(status,value,generateUrl);
+    status.hidden=false;
+  }
   const identityGallery=()=>kind==='gallery'&&preview?.extractor==='gallery-dl';
   const available=()=>!busy && !headBusy && filesConnection==='ready' && kind!=='unsupported' && (kind!=='torrent'||torrentSource==='magnet') && !(kind==='manga' && cbz?.checked);
   function refreshSubmit(){
@@ -1047,15 +1053,12 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
           // A positive remedy is based on this owner's actual previous
           // authentication failure. Unknown/old Core remains compatible.
           let remedy=null;
-          try { remedy=await api('/manifest-cookie-remedy','POST',{url:value}); }
+          try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'n-m3u8dl-re'}); }
           catch { /* no evidence; keep the existing detection path */ }
           if(token!==generation||closed)return;
           spinner.hidden=true;
           if(remedy?.required===true){
-            const generateUrl=path=>window.OC?.generateUrl ? window.OC.generateUrl(path) : path;
-            status.replaceChildren();
-            appendManifestCookieHint(status,value,generateUrl);
-            status.hidden=false;
+            showCookieRequirement(value);
             return;
           }
           await render('video',{kind:'video',manifest_engine:'n-m3u8dl-re'});
@@ -1097,6 +1100,20 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       }catch{ /* preserve the original diagnosis; older Core is compatible */ }
     }
     if(token!==generation||closed)return;
+    // Do not override a successful media/gallery/direct preview, nor a
+    // definite deleted/nonmedia result. Only the unresolved path can use
+    // an exact previous typed authentication failure as additional evidence.
+    if(detected==='unsupported'&&failure==='could_not_check'){
+      let remedy=null;
+      try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'auto'}); }
+      catch { /* an unrecognized or older server gives no positive hint */ }
+      if(token!==generation||closed)return;
+      if(remedy?.required===true){
+        spinner.hidden=true;
+        showCookieRequirement(value);
+        return;
+      }
+    }
     spinner.hidden=true;
     await render(detected,original,failure);
   }

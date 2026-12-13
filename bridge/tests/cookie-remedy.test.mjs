@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendCookieRemedy, appendManifestCookieHint} from '../src/cookie-remedy.mjs';
+import {appendCookieRemedy, appendCookieRequirementHint} from '../src/cookie-remedy.mjs';
 
 test('only a failed typed cookie-auth outcome links to the user cookie vault', () => {
   const original = globalThis.document;
@@ -36,7 +36,7 @@ test('manifest hint uses the same safe hostname-only deep link', () => {
   globalThis.document={createElement:()=>({}),createTextNode:text=>text};
   try {
     const children=[];
-    appendManifestCookieHint({append:(...items)=>children.push(...items)},
+    appendCookieRequirementHint({append:(...items)=>children.push(...items)},
       'https://example.org/private.mpd?signature=synthetic-secret', path=>'/nextcloud'+path);
     assert.equal(children[0], 'This link needs valid site cookies. Add or update them ');
     assert.equal(children[1].href, '/nextcloud/settings/user/downloader?cookie_site=example.org#downloader-site-cookies');
