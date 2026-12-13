@@ -464,7 +464,7 @@ class UserUnitTests(TestCase):
             {"filename": "old.txt", "size_bytes": 102},
             {"filename": "unknown.txt", "size_bytes": 103},
         ])
-        self.assertEqual(bob, [{"filename": "site.txt", "size_bytes": 101}])
+        self.assertEqual(bob, [{"filename": "site.txt", "size_bytes": 101, "authentication_status": "valid"}])
 
     def test_failed_delivery_has_direct_remedy(self):
         for error, snippet in (
