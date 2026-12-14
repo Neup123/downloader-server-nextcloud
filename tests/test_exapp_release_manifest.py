@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from xml.etree import ElementTree as ET
 
-from scripts.exapp_release_manifest import render_release
+from scripts.exapp_release_manifest import render_commit_manifest, render_release
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = (ROOT / "appinfo/info.xml").read_bytes()
@@ -41,6 +41,14 @@ class ExAppReleaseManifestTests(unittest.TestCase):
             for r in root.findall("./external-app/routes/route")
             if (r.findtext("url") or "").startswith("^/api/v1/")
         ))
+
+    def test_local_ci_and_published_manifest_are_identical(self):
+        local = render_commit_manifest(TEMPLATE, SHA)
+        published, record = render_release(TEMPLATE, SHA, DIGEST)
+        self.assertEqual(local, published)
+        self.assertEqual(record["appapi_manifest_sha256"], hashlib.sha256(local).hexdigest())
+        with self.assertRaises(ValueError):
+            render_commit_manifest(TEMPLATE, "invalid")
 
     def test_invalid_source_sha_and_digest_fail_closed(self):
         for source in ("abcd", "A" * 40, "x" * 40, "a" * 41, "a" * 39, "a" * 40 + "\n"):

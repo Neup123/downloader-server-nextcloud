@@ -68,6 +68,63 @@ class FakeNc:
 
 
 class UserUnitTests(TestCase):
+
+    def test_chapter_directory_redacts_and_rejects_bad_windows(self):
+        from nextcloud_exapp.user import chapter_directory_response
+        source = "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
+        row = {"index": 2, "title": "Chapter 2", "chapter_source": source,
+               "chapter_page_count": 3, "private_marker": "hidden"}
+        result = {"kind": "chapters", "extractor": "gallery-dl", "title": "Synthetic",
+                  "offset": 0, "max_entries": 2, "has_more": True, "next_offset": 2,
+                  "entries": [row], "private_marker": "hidden"}
+        safe = chapter_directory_response(result, offset=0, count=2)
+        self.assertEqual(safe["entries"], [{k: v for k, v in row.items() if k != "private_marker"}])
+        self.assertNotIn("hidden", json.dumps(safe))
+        dated = {**result, "entries": [{**row, "timestamp": 1797228000}]}
+        self.assertEqual(chapter_directory_response(dated, offset=0, count=2)["entries"][0]["timestamp"], 1797228000)
+        for changed in (
+            {"entries": [{**row, "timestamp": True}]},
+            {"entries": [{**row, "timestamp": "secret"}]},
+            {"kind": "playlist"}, {"offset": False}, {"max_entries": 3},
+            {"next_offset": 1}, {"has_more": 1},
+            {"entries": [{**row, "index": 3}]},
+            {"entries": [{**row, "chapter_source": source + "?secret=1"}]},
+            {"entries": [{**row, "chapter_page_count": True}]},
+            {"entries": [{**row, "selection_id": "a"*64}]},
+            {"entries": [{**row, "index": 1}, row]},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(HTTPException) as failure:
+                chapter_directory_response({**result, **changed}, offset=0, count=2)
+            self.assertEqual(failure.exception.status_code, 502)
+
+
+    def test_selected_chapter_cbz_owner_scope_and_destination(self):
+        nc = FakeNc("alice", users="alice")
+        nc.preferences_ex.saved["dav_app_password"] = "synthetic-only"
+        ctx = UserContext("alice", nc)
+        body = {"url": "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef",
+                "engine": "gallery-dl", "content_type": "manga",
+                "overrides": {"gallery_item_ids": ["b"*64, "a"*64], "gallery_pack_cbz": True}}
+        job = asyncio.run(job_submission(ctx, body))
+        self.assertEqual(job["owner_id"], "alice")
+        self.assertEqual(job["delivery"]["folder"], "Downloads/Manga")
+        self.assertEqual(job["overrides"], {"gallery_item_ids": ["a"*64, "b"*64], "gallery_pack_cbz": True})
+        unpacked = asyncio.run(job_submission(ctx, {**body, "overrides": {"gallery_item_ids": ["a"*64]}}))
+        self.assertEqual(unpacked["overrides"], {"gallery_item_ids": ["a"*64]})
+        for changed in (
+            {"url": "https://example.org/chapter/123"},
+            {"url": body["url"] + "?q=1"},
+            {"content_type": "images"},
+            {"engine": "yt-dlp"},
+            {"overrides": {"gallery_pack_cbz": True}},
+            {"overrides": {**body["overrides"], "gallery_pack_cbz": "true"}},
+            {"overrides": {**body["overrides"], "cookies_file": "other.txt"}},
+            {"overrides": {**body["overrides"], "gallery_item_ids": ["a"*64, "a"*64]}},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(HTTPException) as failure:
+                asyncio.run(job_submission(ctx, {**body, **changed}))
+            self.assertEqual(failure.exception.status_code, 422)
+
     def test_signed_identity_and_missing_user(self):
         scope = {"type": "http", "headers": [], "username": "alice"}
         self.assertEqual(signed_user(Request(scope)), "alice")
@@ -111,7 +168,7 @@ class UserUnitTests(TestCase):
     def test_all_privileged_exapp_handlers_require_admin_in_backend(self):
         from nextcloud_exapp.main import APP
         protected = {"/", "/api-reference", "/api/v1/{path:path}",
-                     "/admin/api/entitlements", "/admin/api/tracker-health"}
+                     "/admin/api/entitlements", "/admin/api/entitlement-directory", "/admin/api/tracker-health"}
         matches = [route for route in APP.routes if getattr(route, "path", None) in protected]
         self.assertEqual({route.path for route in matches}, protected)
         self.assertTrue(all(
@@ -135,6 +192,85 @@ class UserUnitTests(TestCase):
             asyncio.run(admin_write_entitlements(request, UserContext("alice", nc)))
         self.assertEqual(rejected.exception.status_code, 422)
         nc.appconfig_ex.set_value.assert_not_awaited()
+
+    def test_signed_entitlement_save_checks_exact_user_and_group_ids_before_writing(self):
+        from nextcloud_exapp.main import admin_write_entitlements
+        from unittest.mock import AsyncMock
+        nc = FakeNc("admin", users="alice", groups="staff", user_groups=("admin",))
+        nc.users.get_list = AsyncMock(return_value=["alice", "bob"])
+        nc.users_groups = SimpleNamespace(get_list=AsyncMock(return_value=["staff", "volunteers"]))
+        nc.appconfig_ex.set_value = AsyncMock(wraps=nc.appconfig_ex.set_value)
+        request = Request({"type": "http", "headers": [], "username": "admin"})
+        original = dict(nc.appconfig_ex.saved)
+        for payload, missing in (
+            ({"allowed_users": "Alice", "allowed_groups": "volunteers"}, "user IDs: Alice"),
+            ({"allowed_users": "bob", "allowed_groups": "staff, typo"}, "group IDs: typo"),
+        ):
+            with self.subTest(payload=payload), self.assertRaises(HTTPException) as rejected:
+                request._json = payload
+                asyncio.run(admin_write_entitlements(request, UserContext("admin", nc)))
+            self.assertEqual(rejected.exception.status_code, 422)
+            self.assertIn(missing, rejected.exception.detail)
+            self.assertEqual(nc.appconfig_ex.saved, original)
+            nc.appconfig_ex.set_value.assert_not_awaited()
+        request._json = {"allowed_users": "alice, bob", "allowed_groups": "volunteers"}
+        result = asyncio.run(admin_write_entitlements(request, UserContext("admin", nc)))
+        self.assertEqual(result, request._json)
+
+    def test_signed_entitlement_directory_search_is_bounded_and_read_only(self):
+        from nextcloud_exapp.main import admin_entitlement_directory
+        from unittest.mock import AsyncMock
+        nc = FakeNc("admin", users="Alice", groups="staff", user_groups=("admin",))
+        nc.users.get_list = AsyncMock(return_value=["alice-2", "bob", "Alice", "Alice"])
+        nc.users_groups = SimpleNamespace(get_list=AsyncMock(return_value=["staff", "Support"]))
+        nc.appconfig_ex.set_value = AsyncMock(wraps=nc.appconfig_ex.set_value)
+        admin = UserContext("admin", nc)
+        self.assertEqual(asyncio.run(admin_entitlement_directory("user", "ALICE", 0, 1, admin)),
+                         {"items": ["Alice"], "has_more": True})
+        self.assertEqual(asyncio.run(admin_entitlement_directory("user", "alice", 1, 1, admin)),
+                         {"items": ["alice-2"], "has_more": False})
+        self.assertEqual(asyncio.run(admin_entitlement_directory("group", "SUP", 0, 30, admin)),
+                         {"items": ["Support"], "has_more": False})
+        for kind, q, offset, limit in (
+            ("other", "", 0, 30), ("user", "x" * 257, 0, 30),
+            ("user", "", -1, 30), ("user", "", 0, 51),
+        ):
+            with self.assertRaises(HTTPException) as rejected:
+                asyncio.run(admin_entitlement_directory(kind, q, offset, limit, admin))
+            self.assertEqual(rejected.exception.status_code, 422)
+        nc.users.get_list.return_value = {"users": ["Alice"]}
+        with self.assertRaises(HTTPException) as rejected:
+            asyncio.run(admin_entitlement_directory("user", admin=admin))
+        self.assertEqual(rejected.exception.status_code, 503)
+        nc.appconfig_ex.set_value.assert_not_awaited()
+
+    def test_entitlement_directory_failure_or_bad_shape_cannot_save_grants(self):
+        from nextcloud_exapp.main import admin_write_entitlements
+        from unittest.mock import AsyncMock
+        nc = FakeNc("admin", users="alice", groups="staff", user_groups=("admin",))
+        nc.users.get_list = AsyncMock(return_value=["alice", "bob"])
+        nc.users_groups = SimpleNamespace(get_list=AsyncMock())
+        nc.appconfig_ex.set_value = AsyncMock(wraps=nc.appconfig_ex.set_value)
+        request = Request({"type": "http", "headers": [], "username": "admin"})
+        request._json = {"allowed_users": "bob", "allowed_groups": "staff"}
+        original = dict(nc.appconfig_ex.saved)
+        for value in (None, {"groups": ["staff"]}, [123], RuntimeError("directory down")):
+            with self.subTest(value=value):
+                nc.users_groups.get_list.side_effect = value if isinstance(value, Exception) else None
+                nc.users_groups.get_list.return_value = value
+                with self.assertRaises(HTTPException) as rejected:
+                    asyncio.run(admin_write_entitlements(request, UserContext("admin", nc)))
+                self.assertEqual(rejected.exception.status_code, 503)
+                self.assertEqual(nc.appconfig_ex.saved, original)
+                nc.appconfig_ex.set_value.assert_not_awaited()
+        nc.users.get_list.side_effect = RuntimeError("directory down")
+        nc.users.get_list.reset_mock()
+        nc.users_groups.get_list.reset_mock()
+        request._json = {"allowed_users": "", "allowed_groups": ""}
+        result = asyncio.run(admin_write_entitlements(request, UserContext("admin", nc)))
+        self.assertEqual(result, request._json)
+        nc.users.get_list.assert_not_awaited()
+        nc.users_groups.get_list.assert_not_awaited()
 
     def test_personal_webdav_password_is_sensitive_and_never_returned(self):
         ctx = UserContext("alice", FakeNc("alice"))
@@ -257,6 +393,25 @@ class UserUnitTests(TestCase):
         with self.assertRaises(HTTPException) as exc:
             own_job({"id": "someone-elses-job", "owner_id": "bob"}, "alice")
         self.assertEqual(exc.exception.status_code, 404)
+
+    def test_telegram_explicit_candidate_keeps_signed_owner_and_no_overrides(self):
+        nc = FakeNc("alice")
+        nc.preferences_ex.saved["dav_app_password"] = "synthetic-dav-password"
+        nc.preferences_ex.saved["engine_settings"] = json.dumps({"telegram": {"filename": "old"}})
+        ctx = UserContext("alice", nc)
+        body = {"url": "https://t.me/fixture_channel/123", "engine": "telegram", "folder": "Existing"}
+        job = asyncio.run(job_submission(ctx, body))
+        self.assertEqual(job["engine"], "telegram")
+        self.assertEqual(job["owner_id"], "alice")
+        self.assertEqual(job["overrides"], {})
+        self.assertEqual(job["delivery"]["username"], "alice")
+        self.assertEqual(job["delivery"]["folder"], "Existing")
+        for changed in (
+            {"owner_id": "bob"}, {"overrides": {"cookies_file": "bob.txt"}},
+            {"audio_only": True}, {"quality": "best"}, {"folder": "NotHere"},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(HTTPException):
+                asyncio.run(job_submission(ctx, {**body, **changed}))
 
     def test_public_https_origin_override_keeps_webdav_out_of_private_appapi(self):
         import os
@@ -412,7 +567,7 @@ class UserUnitTests(TestCase):
             {"filename": "old.txt", "size_bytes": 102},
             {"filename": "unknown.txt", "size_bytes": 103},
         ])
-        self.assertEqual(bob, [{"filename": "site.txt", "size_bytes": 101}])
+        self.assertEqual(bob, [{"filename": "site.txt", "size_bytes": 101, "authentication_status": "valid"}])
 
     def test_failed_delivery_has_direct_remedy(self):
         for error, snippet in (
@@ -454,6 +609,11 @@ class UserUnitTests(TestCase):
 
 
 class TrackingTests(TestCase):
+    def setUp(self):
+        env = patch.dict("os.environ", {"NEXTCLOUD_URL": "https://cloud.test"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_tracker_uses_nextcloud_persistent_volume_without_unwritable_home(self):
         import os
         with tempfile.TemporaryDirectory() as temp:
@@ -500,6 +660,82 @@ class TrackingTests(TestCase):
                     self.assertEqual(created[-1][0], "alice")
         asyncio.run(run())
 
+
+    def test_wait_notification_is_owner_scoped_durable_and_independent_of_completion(self):
+        import time
+        async def run():
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "notices.sqlite"
+                tracker = JobTracker(path)
+                tracker.add("a", "alice")
+                tracker.add("b", "bob")
+                state = {"id": "a", "owner_id": "alice", "engine": "pyload",
+                         "status": "captcha-waiting", "url": "https://private.invalid/secret",
+                         "progress": {"verification_expires_at": time.time() + 120,
+                                      "image_base64": "private-image", "verification_id": "private-token"}}
+                async def core(identifier):
+                    # The forged second lookup belongs to Alice, never Bob.
+                    return dict(state)
+                created = []
+                class FakeNotifications:
+                    def __init__(self, uid):
+                        self.uid = uid
+                    async def create(self, subject, message, link):
+                        created.append((self.uid, subject, message, link))
+                def fake_nextcloud(user):
+                    return SimpleNamespace(notifications=FakeNotifications(user), preferences_ex=Pref())
+                with patch("nextcloud_exapp.tracking.AsyncNextcloudApp", fake_nextcloud):
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 1)
+                    self.assertEqual(created[0][0:2], ("alice", "Download needs verification"))
+                    self.assertEqual(created[0][3], "https://cloud.test/apps/downloader_bridge/library?job=a")
+                    self.assertNotIn("private", str(created))
+                    self.assertEqual(tracker.flags("a"), (False, False))
+                    tracker = JobTracker(path)
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 1)
+                    state["status"] = "downloading"
+                    await tracker.tick(core)
+                    state["status"] = "captcha-waiting"
+                    state["progress"]["verification_expires_at"] = time.time() - 1
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 1)
+                    state["progress"]["verification_expires_at"] = time.time() + 120
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 2)
+                    state["status"] = "completed"
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 3)
+                    self.assertEqual(created[-1][1], "Download complete")
+                    self.assertEqual(tracker.flags("a"), (True, True))
+                    self.assertEqual(tracker.flags("b"), (False, False))
+        asyncio.run(run())
+
+    def test_wait_notification_retries_failed_native_delivery(self):
+        import time
+        async def run():
+            with tempfile.TemporaryDirectory() as temp:
+                tracker = JobTracker(Path(temp) / "notices.sqlite")
+                tracker.add("a", "alice")
+                async def core(identifier):
+                    return {"id": identifier, "owner_id": "alice", "engine": "pyload",
+                            "status": "captcha-waiting", "progress": {
+                                "verification_expires_at": time.time() + 60}}
+                sent = []
+                class Notifications:
+                    async def create(self, **kwargs):
+                        sent.append(kwargs)
+                        if len(sent) == 1:
+                            raise RuntimeError("private diagnostic")
+                with patch("nextcloud_exapp.tracking.AsyncNextcloudApp",
+                           lambda user: SimpleNamespace(notifications=Notifications())):
+                    await tracker.tick(core)
+                    self.assertEqual(tracker.health()["consecutive_failures"]["notification"], 1)
+                    await tracker.tick(core)
+                    await tracker.tick(core)
+                    self.assertEqual(len(sent), 2)
+                    self.assertEqual(tracker.flags("a"), (False, False))
+        asyncio.run(run())
 
     def test_tracker_failure_health_is_redacted_rate_limited_and_recovers_after_restart(self):
         import logging

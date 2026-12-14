@@ -53,7 +53,7 @@ async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> 
       throw failure;
     }
     const detail = (body as {detail?: string} | null)?.detail;
-    throw new Error(detail || t('downloader_bridge', 'Downloader request failed ({status})', {status:res.status}));
+    throw Object.assign(new Error(detail || t('downloader_bridge', 'Downloader request failed ({status})', {status:res.status})),{httpStatus:res.status});
   }
   return body as T;
 }
@@ -753,6 +753,10 @@ function styles() {
     '.dl-playlist-item .dl-entry-caption{position:static;background:none;color:inherit;padding:0}',
     '.dl-entry-details{display:grid;gap:2px;font-size:12px}',
     '.dl-load-sentinel{grid-column:1/-1;text-align:center;padding:8px;font-size:12px}',
+    '.dl-series-card{display:grid;gap:4px;min-width:0;align-content:start}',
+    '.dl-series-card>button{min-height:36px;justify-self:start}',
+    '.dl-series-pages{max-width:100%;min-width:0}',
+    '.dl-series-page-list{max-height:180px;overflow:auto;display:grid;gap:4px;padding:4px}',
     '.dl-live-badge{display:inline-block;margin-inline-start:7px;color:var(--color-primary,#377bd1);',
     'font-size:11px;font-weight:700;text-transform:uppercase}',
     '.dl-entry-live-badge{position:absolute;top:5px;inset-inline-end:5px;z-index:2;padding:2px 5px;',

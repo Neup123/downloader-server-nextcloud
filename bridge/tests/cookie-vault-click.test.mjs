@@ -68,7 +68,7 @@ function renderWithDom(document){
     ['function iconButton(name:string,label:string):HTMLButtonElement','function iconButton(name,label)'],
     ['function utf8Base64(content:Uint8Array):string','function utf8Base64(content)'],
     ['function safeSite(value:string):string|null','function safeSite(value)'],
-    ['export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null):void','function renderCookieVault(host,api,targetSite=null)'],
+    ['export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null,provided=false):void','function renderCookieVault(host,api,targetSite=null,provided=false)'],
     ["pendingSite!.endsWith", "pendingSite.endsWith"],
     ['function wrap(text:string,input:HTMLElement)','function wrap(text,input)'],
     ['let records:CookieRecord[]=[]','let records=[]'],
@@ -79,6 +79,7 @@ function renderWithDom(document){
     ["api<CookieRecord[]>('/cookies')","api('/cookies')"],
     ['function move(offset:number)','function move(offset)'],
     ['function setWorking(value:boolean)','function setWorking(value)'],
+    ['api<{result:string}>','api'],
   ];
   let javascript=source;
   for(const [from,to] of replacements){
@@ -87,10 +88,10 @@ function renderWithDom(document){
     javascript=javascript.replace(from,to);
   }
   return runInNewContext(`${javascript}\nrenderCookieVault`,{
-    document,TextEncoder,TextDecoder,Uint8Array,btoa,t,
+    document,TextEncoder,TextDecoder,Uint8Array,btoa,t,URL,
   });
 }
-function mount(initial=[],targetSite=null,beforeGet=null){
+function mount(initial=[],targetSite=null,beforeGet=null,provided=false){
   const document={activeElement:null};
   document.createElement=tag=>new ElementStub(tag,document);
   document.createTextNode=text=>{const el=new ElementStub('#text',document);el.textContent=text;return el;};
@@ -102,6 +103,15 @@ function mount(initial=[],targetSite=null,beforeGet=null){
     if(path==='/cookies'&&method==='GET'){
       if(beforeGet)await beforeGet;
       return saved.map(entry=>({...entry}));
+    }
+    const probe=/^\/cookies\/(.+\.txt)\/test$/.exec(path);
+    if(probe&&method==='POST'){
+      const filename=decodeURIComponent(probe[1]);
+      const entry=saved.find(item=>item.filename===filename);
+      assert.ok(entry);
+      assert.equal(payload.url,'https://'+filename.slice(0,-4)+'/protected');
+      entry.authentication_status='valid';
+      return {result:'valid'};
     }
     const match=/^\/cookies\/(.+\.txt)$/.exec(path);
     if(!match)throw Error(`Unexpected API call: ${method} ${path}`);
@@ -120,7 +130,7 @@ function mount(initial=[],targetSite=null,beforeGet=null){
     }
     throw Error(`Unexpected API call: ${method} ${path}`);
   };
-  renderWithDom(document)(host,api,targetSite);
+  renderWithDom(document)(host,api,targetSite,provided);
   const find=predicate=>descendants(host).find(predicate);
   const button=name=>find(el=>el.tagName==='BUTTON'&&el.getAttribute('aria-label')===name);
   const row=name=>button('Select site cookies for '+name);
@@ -269,4 +279,41 @@ test('only explicit current-generation negative evidence changes the row, replac
   view.button('Save site cookies').click();await tick();
   assert.match(view.row('example.com').textContent,/Saved · validity not tested/);
   assert.doesNotMatch(view.row('example.com').textContent,/Expired or invalid/);
+});
+
+
+test('Test is owner-site scoped, separate from Save, and refreshes the evidence row',async()=>{
+  const view=mount(['example.com','other.com']);await tick();
+  const button=view.button('Test selected site cookies');
+  assert.equal(button.disabled,true);
+  view.row('example.com').click();
+  assert.equal(button.disabled,false);
+  const input=view.find(el=>el.tagName==='INPUT'&&el.type==='url');
+  input.value='https://other.com/protected';button.click();
+  assert.equal(view.calls.filter(c=>c.method==='POST').length,0);
+  input.value='https://example.com/protected';button.click();await tick();
+  assert.equal(view.calls.filter(c=>c.method==='POST').length,1);
+  assert.equal(view.calls.filter(c=>c.method==='PUT').length,0);
+  assert.match(view.row('example.com').textContent,/Valid · tested link only/);
+  assert.match(view.row('other.com').textContent,/Saved · validity not tested/);
+  assert.equal(input.value,'');
+});
+
+
+test('provided vault is hidden until signed inventory succeeds, and has no bulk reset or personal Test',async()=>{
+  let complete;
+  const wait=new Promise(resolve=>{complete=resolve;});
+  const view=mount(['example.com'],null,wait,true);
+  const section=view.host.childNodes[0];
+  assert.equal(section.hidden,true);
+  complete();await tick();
+  assert.equal(section.hidden,false);
+  assert.match(section.textContent,/Rate limits and account suspension risk are yours/);
+  assert.match(view.row('example.com').textContent,/Provided · validity not tested/);
+  assert.equal(view.button('Test selected site cookies'),undefined);
+  assert.equal(view.button('Move selected site cookies up'),undefined);
+  assert.doesNotMatch(section.textContent,/Reset cookies to default/);
+  const denied=mount([],null,Promise.reject(Error('denied')),true);
+  await tick();
+  assert.equal(denied.host.childNodes[0].hidden,true);
 });

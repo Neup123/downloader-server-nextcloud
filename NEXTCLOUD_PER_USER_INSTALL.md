@@ -211,6 +211,25 @@ on the operator's actual Nextcloud deployment.
 
 ## Limits
 
+### Manual verification candidate
+
+The signed ExApp API can query `POST /user/api/pyload/manual/waiting` with
+an empty JSON object. The server derives the owner from the AppAPI identity
+and returns only live job IDs and remaining seconds. The matching
+`task` and `answer` actions require the job ID; the answer additionally
+requires the current opaque verification ID and human-entered response.
+Never send a Core API key or owner ID from the browser. Refresh the task
+before use, since the wait can expire. These routes fail closed unless the
+Core isolated candidate is available. The existing durable notification tracker alerts the signed owner on an observed
+live verification wait, once per waiting interval, independently of finished/failed
+preferences. The current notification link opens the owner-checked job details;
+the dedicated solve view still requires visual approval and implementation. Polling
+may miss an interval entirely between samples; a crash between native delivery and
+recording can repeat an alert. The native solve UI, external provider and production
+admission are not yet enabled or accepted.
+See the [Core candidate guide](https://github.com/Neup123/Media-Downloader-server/blob/main/docs/pyload-candidate.md).
+
+
 The Nextcloud 0.5.3 integration includes per-user jobs, personal settings,
 Files/+New/Viewer and progress UI, failure notifications, provenance details,
 Dashboard, unified search, native Activity entries, and the opt-in Talk 35

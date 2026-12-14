@@ -36,13 +36,13 @@ async function api<T>(url: string, method = 'GET', data?: object): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null) as {detail?: unknown} | null;
     const detail = typeof body?.detail === 'string' ? body.detail : t('downloader_bridge', 'Downloader is unavailable. Retry in a moment.');
-    throw new Error(detail);
+    throw Object.assign(new Error(detail),{httpStatus:response.status});
   }
   return await response.json() as T;
 }
 /** Core JobCard structure, styled with native Nextcloud colors and focus cues. */
 const CARD_STYLE = `
-.downloader-dashboard-content{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;max-height:100%;max-width:100%;box-sizing:border-box;overflow:hidden;color:var(--color-main-text,#222)}
+.downloader-dashboard-content{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;max-height:100%;max-width:100%;box-sizing:border-box;overflow:hidden;color:var(--color-main-text,#222)}
 .downloader-dashboard-content .job-list{display:grid;gap:0;flex:1 1 0;min-height:0;max-height:380px;overflow-y:auto;overflow-x:hidden;margin-top:8px}
 .downloader-dashboard-content .job-row{display:flex;gap:6px;align-items:center;min-width:0;padding:2px 0;border-bottom:1px solid var(--color-border,#ddd)}
 .downloader-dashboard-content .job-card-icon{width:24px;height:24px;flex:0 0 24px;display:grid;place-items:center;border-radius:6px;background:var(--color-background-dark,#eee);font-size:15px}
@@ -130,21 +130,21 @@ function renderDashboard(element: HTMLElement) {
     panel.style.boxSizing = 'border-box';
     panel.style.overflow = 'hidden';
   }
-  // Nextcloud's .panel--content is display:block. Make the ancestor a
-  // shrinkable flex column before giving its child a zero flex basis:
-  // otherwise the child has no definite available height and collapses to 0.
+  // Nextcloud 35 sets height:424px on .panel--content, not .panel;
+  // mobile uses auto height. Preserve that intrinsic basis: a zero basis
+  // on the content or mount collapses a solitary auto-height panel.
   const panelContent = element.closest<HTMLElement>('.panel--content');
   if (panelContent && panel) {
     panelContent.style.display = 'flex';
     panelContent.style.flexDirection = 'column';
-    panelContent.style.flex = '1 1 0';
+    panelContent.style.flex = '1 1 auto';
     panelContent.style.minHeight = '0';
     panelContent.style.minWidth = '0';
     panelContent.style.overflow = 'hidden';
   }
   element.style.display = 'flex';
   element.style.flexDirection = 'column';
-  element.style.flex = '1 1 0';
+  element.style.flex = '1 1 auto';
   element.style.minHeight = '0';
   element.style.maxHeight = '100%';
   element.style.boxSizing = 'border-box';
@@ -197,6 +197,15 @@ function renderDashboard(element: HTMLElement) {
     actions.append(close); dialog.append(actions);
     document.body.append(dialog);
     dialog.addEventListener('close', () => dialog.remove(), {once: true});
+    // The host Dashboard can consume Escape before the browser's implicit
+    // dialog cancel action. Handle it locally while this modal owns focus.
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && dialog.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        dialog.close();
+      }
+    });
     dialog.showModal();
   }
   function rowFor(job: Job) {

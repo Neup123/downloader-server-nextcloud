@@ -17,18 +17,22 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Depends
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from nc_py_api.ex_app import AppAPIAuthMiddleware, run_app, set_handlers
 from nc_py_api.nextcloud import AsyncNextcloudApp
 
 from nextcloud_exapp.user import (
     UserContext, require_user, require_admin, admin_files_connection_status,
+    validate_entitlement_patch, entitlement_directory,
     read_user_preferences, write_user_preferences, validate_folder,
     job_submission, own_job, own_job_provenance, scoped_cookie_filename,
-    unscoped_cookie_filename,
+    unscoped_cookie_filename, mangadex_chapter_source, mangadex_source_id,
+    CHAPTER_CBZ_CAPABILITY, chapter_directory_response, remote_torrent_source, torrent_metadata_digest,
 )
 from nextcloud_exapp.tracking import JobTracker
+from nextcloud_exapp.telegram import telegram_payload, telegram_response
+from nextcloud_exapp.pyload_manual import NO_STORE as MANUAL_NO_STORE, manual_payload, manual_response
 from nextcloud_exapp.search_index import update_index
 from nextcloud_exapp.onboarding import reconcile_first_verified
 from nextcloud_exapp.proxy import (
@@ -50,31 +54,13 @@ def config() -> ProxySettings:
 
 
 async def enabled_handler(enabled: bool, nc: AsyncNextcloudApp) -> str:
-    """Remove obsolete raw personal form; native PHP bridge hosts it instead.
-
-    The administrator-only entitlement form remains declarative. The per-user
-    settings API is still authoritative and exclusively signed by AppAPI.
-    """
-    try:
-        await nc.ui.settings.unregister_form("downloader_user_preferences")
-    except Exception:
-        # The old form may never have been registered on a fresh install.
-        pass
-    admin_form = {
-        "id": "downloader_admin_access", "section_type": "admin",
-        "section_id": "declarative_settings", "title": "Downloader access",
-        "description": "Assign entitlement by Nextcloud user IDs and/or group IDs; leave blank to deny.",
-        "fields": [
-            {"id": "allowed_users", "title": "Entitled user IDs (comma separated)",
-             "type": "text", "default": ""},
-            {"id": "allowed_groups", "title": "Entitled group IDs (comma separated)",
-             "type": "text", "default": ""},
-        ],
-    }
-    if enabled:
-        await nc.ui.settings.register_form(admin_form)
-    else:
-        await nc.ui.settings.unregister_form(admin_form["id"])
+    """Retire both raw declarative forms; the native bridge owns access UI."""
+    for form_id in ("downloader_user_preferences", "downloader_admin_access"):
+        try:
+            await nc.ui.settings.unregister_form(form_id)
+        except Exception:
+            # A form may never have been registered on a fresh install.
+            pass
     return ""
 
 
@@ -120,7 +106,7 @@ async def dashboard(_admin: UserContext = Depends(require_admin)):
     # Administer service access in Nextcloud, never a standalone Core UI.
     # Core URL and token are installed in AppAPI configuration server-side.
     return RedirectResponse(
-        url="/settings/admin/declarative_settings", status_code=303,
+        url="/settings/admin/downloader", status_code=303,
         headers={"Cache-Control": "no-store"},
     )
 
@@ -129,7 +115,7 @@ async def dashboard(_admin: UserContext = Depends(require_admin)):
 async def reference(_admin: UserContext = Depends(require_admin)):
     # Legacy HTML API-reference entry must not open a separate raw UI.
     return RedirectResponse(
-        url="/settings/admin/declarative_settings", status_code=303,
+        url="/settings/admin/downloader", status_code=303,
         headers={"Cache-Control": "no-store"},
     )
 
@@ -199,7 +185,7 @@ def scoped_core_path(identifier: str) -> str:
 
 PREVIEW_REASON_CODES = frozenset({
     "malformed_link", "unsupported_domain", "item_not_found",
-    "not_media", "could_not_check",
+    "not_media", "could_not_check", "cookie_auth_required",
 })
 
 
@@ -235,6 +221,10 @@ async def core_json(method: str, path: str, *, payload: dict | None = None,
                     status_code=response.status_code,
                     detail={"message": "Media preview check failed", "reason_code": reason},
                 )
+        # Cookie uploads contain credentials. Never reflect arbitrary upstream
+        # validation inputs or diagnostics back to the browser.
+        if path == "cookies" or path.startswith("cookies/"):
+            raise HTTPException(status_code=response.status_code, detail="Site cookie request failed")
         detail = body.get("detail", "Downloader request failed") if isinstance(body, dict) else "Downloader request failed"
         # Legacy string detail remains unchanged for other endpoints, and for
         # old Core versions with no recognized preview reason code.
@@ -336,23 +326,72 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
     body = await request.json()
     if (not isinstance(body, dict) or
             not {"url", "max_entries"}.issubset(body) or
-            set(body) - {"url", "max_entries", "offset", "engine"}):
+            set(body) - {"url", "max_entries", "offset", "engine", "allow_original_fallback", "allow_chapter_listing"}):
         raise HTTPException(status_code=422, detail="Invalid media inspection request")
     url, count = body["url"], body["max_entries"]
     offset = body.get("offset", 0)
     engine = body.get("engine", "yt-dlp")
+    allow_original = body.get("allow_original_fallback", False)
+    allow_chapters = body.get("allow_chapter_listing", False)
+    if type(allow_chapters) is not bool:
+        raise HTTPException(status_code=422, detail="Invalid chapter directory capability")
+    if type(allow_original) is not bool:
+        raise HTTPException(status_code=422, detail="Invalid original preview capability")
     if (not isinstance(engine, str) or engine not in {"yt-dlp", "gallery-dl"}):
         raise HTTPException(status_code=422, detail="Invalid preview extractor")
     if (not isinstance(url, str) or not 8 <= len(url) <= 4096
             or type(count) is not int or not 1 <= count <= 100
             or type(offset) is not int or not 0 <= offset <= 100_000):
         raise HTTPException(status_code=422, detail="Invalid media inspection parameters")
+    if allow_chapters and (engine != "gallery-dl" or allow_original or offset > 1000
+                           or not mangadex_source_id(url, chapter=False)):
+        raise HTTPException(status_code=422, detail="Invalid chapter directory request")
     payload = {"url": url, "max_entries": count}
+    if allow_chapters:
+        payload["allow_chapter_listing"] = True
     if "offset" in body:
         payload["offset"] = offset
     if "engine" in body:
         payload["engine"] = engine
+    if engine == "yt-dlp":
+        # The signed identity and existing owner selection are the only
+        # credential inputs; neither is accepted from a browser preview body.
+        selection = {"url": url, "engine": engine}
+        try:
+            await attach_owner_cookie(context, selection)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise HTTPException(status_code=exc.status_code, detail="Could not check site cookies") from None
+        payload["owner_id"] = context.user_id
+        selected = selection.get("overrides", {}).get("cookies_file")
+        if selected:
+            payload["cookies_file"] = selected
+        if allow_original and offset == 0:
+            # Core may resolve a selected owner cookie only with its isolated
+            # process generation; older Core rejects this additive opt-in.
+            # Never downgrade custom formats or an unavailable preference read.
+            try:
+                prefs = await read_user_preferences(context)
+                if (not prefs["engine_settings"].get("yt-dlp")
+                        and prefs["default_video_quality"] == "best"):
+                    payload["allow_original_fallback"] = True
+            except Exception:
+                pass
     result = await core_json("POST", "preview", payload=payload, preview_reason_code=True)
+    if allow_chapters:
+        return chapter_directory_response(result, offset=offset, count=count)
+    if isinstance(result, dict) and result.get("kind") == "chapters":
+        raise HTTPException(status_code=502, detail="Unexpected chapter directory response")
+    if isinstance(result, dict) and result.get("kind") == "original":
+        items = result.get("original_item_count")
+        if (payload.get("allow_original_fallback") is not True
+                or result.get("extractor") != "cobalt" or type(items) is not int
+                or not 1 <= items <= 20 or result.get("entries") != []
+                or result.get("formats") != [] or result.get("has_more") is not False):
+            raise HTTPException(status_code=502, detail="Invalid original attachment preview")
+        # Browser needs only the validated count, not the underlying resolver,
+        # its metadata or transport details.
+        return {"kind": "original", "original_item_count": items}
     # Older Core versions may ignore the additive engine selector and return
     # yt-dlp data. Never pass it off as a gallery listing or enable submission.
     if engine == "gallery-dl" and (
@@ -360,7 +399,60 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
         or result.get("kind") != "playlist"
     ):
         raise HTTPException(status_code=502, detail="Gallery preview is unavailable on the download server")
+    if engine == "gallery-dl":
+        # Never trust a provider-supplied marker. The signed gateway only
+        # enables the existing chapter toggle on the exact supported route
+        # and when the running Core explicitly advertises its job capability.
+        result.pop("chapter_cbz", None)
+        if mangadex_chapter_source(url):
+            try:
+                options = await core_json("GET", "engines/gallery-dl/options")
+            except HTTPException:
+                options = None
+            capabilities = options.get("capabilities") if isinstance(options, dict) else None
+            if isinstance(capabilities, list) and CHAPTER_CBZ_CAPABILITY in capabilities:
+                result["chapter_cbz"] = True
     return result
+
+
+@APP.post("/user/api/cookie-remedy")
+async def user_cookie_remedy(request: Request, context: UserContext = Depends(require_user)):
+    """Read-only exact-link remedy; caller cannot select another owner or cookie."""
+    try:
+        data = await request.json()
+        if not isinstance(data, dict) or "url" not in data or set(data) - {"url", "engine"}:
+            raise ValueError("Invalid request")
+        url = data["url"]
+        engine = data.get("engine", "auto")
+        if not isinstance(engine, str) or engine not in {"auto", "n-m3u8dl-re", "streamlink", "yt-dlp"}:
+            raise ValueError("Invalid engine")
+        if not isinstance(url, str) or not 8 <= len(url) <= 4096:
+            raise ValueError("Invalid URL")
+        parsed = urlsplit(url)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or (engine == "n-m3u8dl-re" and not parsed.path.lower().endswith((".m3u8", ".mpd")))):
+            raise ValueError("Invalid source")
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Invalid cookie remedy request") from None
+    submission = {"engine": engine, "url": url}
+    try:
+        # Exactly the same automatic selection as the actual submission.
+        await attach_owner_cookie(context, submission)
+        payload = {"owner_id": context.user_id, "url": url, "engine": engine}
+        selected = submission.get("overrides", {}).get("cookies_file")
+        if selected:
+            payload["cookies_file"] = selected
+        result = await core_json("POST", "cookie-remedy", payload=payload)
+    except HTTPException as exc:
+        # Old Core versions do not have this optional check. Do not infer
+        # authentication state from an unavailable or unrecognized response.
+        if exc.status_code == 404:
+            return {"required": False}
+        raise HTTPException(status_code=exc.status_code, detail="Could not check site cookie requirement") from None
+    if not isinstance(result, dict) or type(result.get("required")) is not bool:
+        raise HTTPException(status_code=502, detail="Could not check site cookie requirement")
+    return {"required": result["required"]}
 
 
 @APP.post("/user/api/direct-metadata")
@@ -378,17 +470,16 @@ async def user_direct_metadata(request: Request, context: UserContext = Depends(
 
 @APP.post("/user/api/torrent-manifest")
 async def user_torrent_manifest(request: Request, context: UserContext = Depends(require_user)):
-    """Forward only a magnet or validated uploaded torrent bytes to Core.
-
-    In particular, never fetch a remote HTTP .torrent URL from the ExApp.
-    """
+    """Forward torrent metadata requests; remote bytes are fetched only by Core."""
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Invalid torrent manifest request")
+    remote = False
     if set(body) == {"url"}:
         value = body["url"]
-        if not isinstance(value, str) or not 8 <= len(value) <= 4096 or not value.lower().startswith("magnet:?"):
-            raise HTTPException(status_code=422, detail="Remote .torrent URLs are unsupported; use a magnet link or upload .torrent bytes")
+        remote = remote_torrent_source(value)
+        if not isinstance(value, str) or not 8 <= len(value) <= 4096 or not (value.lower().startswith("magnet:?") or remote):
+            raise HTTPException(status_code=422, detail="Provide a magnet link or HTTP(S) .torrent URL")
     elif set(body) == {"torrent_base64"}:
         value = body["torrent_base64"]
         if not isinstance(value, str) or not 4 <= len(value) <= 2_800_000:
@@ -401,7 +492,10 @@ async def user_torrent_manifest(request: Request, context: UserContext = Depends
             raise HTTPException(status_code=422, detail=".torrent file must be between 20 bytes and 2 MB")
     else:
         raise HTTPException(status_code=422, detail="Provide either a magnet link or uploaded .torrent bytes")
-    return await core_json("POST", "torrent/manifest", payload=body)
+    result = await core_json("POST", "torrent/manifest", payload=body)
+    if remote and (not isinstance(result, dict) or not torrent_metadata_digest(result.get("torrent_metadata_sha256"))):
+        raise HTTPException(status_code=502, detail="Download server did not verify torrent metadata")
+    return result
 
 
 @APP.get("/user/api/engines")
@@ -697,6 +791,8 @@ async def user_job_action(job_id: str, action: str, request: Request,
 @APP.get("/user/api/cookies")
 async def user_cookies(context: UserContext = Depends(require_user)):
     files = await core_json("GET", "cookies")
+    if not isinstance(files, list):
+        raise HTTPException(status_code=502, detail="Invalid site cookie response")
     rows = []
     for cookie in files:
         if not isinstance(cookie, dict):
@@ -708,29 +804,186 @@ async def user_cookies(context: UserContext = Depends(require_user)):
         row = {"filename": visible, "size_bytes": size}
         # Older Core versions omit evidence; unknown status is never "valid".
         # Do not proxy arbitrary Core fields into a regular user's vault.
-        if cookie.get("authentication_status") == "expired_or_invalid":
-            row["authentication_status"] = "expired_or_invalid"
+        status = cookie.get("authentication_status")
+        if status in ("expired_or_invalid", "valid"):
+            row["authentication_status"] = status
         rows.append(row)
     return rows
+
+
+@APP.post("/user/api/cookies/{filename}/test")
+async def user_cookie_test(filename: str, request: Request,
+                           context: UserContext = Depends(require_user)):
+    """Test only the signed caller's selected site; return no source diagnostics."""
+    name = scoped_cookie_filename(context.user_id, filename)
+    try:
+        data = await request.json()
+        if not isinstance(data, dict) or set(data) != {"url"}:
+            raise ValueError("Invalid request")
+        url = data["url"]
+        if not isinstance(url, str) or not 8 <= len(url) <= 4096:
+            raise ValueError("Invalid URL")
+        parsed = urlsplit(url)
+        domain = filename[:-4].lower() if filename.endswith(".txt") else ""
+        host = (parsed.hostname or "").rstrip(".").lower()
+        if (parsed.scheme != "https" or not domain or not host
+                or parsed.username is not None or parsed.password is not None
+                or not (host == domain or host.endswith("." + domain))):
+            raise ValueError("Invalid source")
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Invalid site cookie test request") from None
+    try:
+        reply = await core_json("POST", "cookies/" + name + "/test",
+                                payload={"owner_id": context.user_id, "url": url})
+    except HTTPException as exc:
+        raise HTTPException(status_code=exc.status_code, detail="Site cookie test failed") from None
+    if not isinstance(reply, dict) or reply.get("result") not in ("valid", "expired_or_invalid", "inconclusive"):
+        raise HTTPException(status_code=502, detail="Invalid site cookie test response")
+    return {"result": reply["result"]}
 
 
 @APP.put("/user/api/cookies/{filename}")
 async def user_cookie_upload(filename: str, request: Request,
                              context: UserContext = Depends(require_user)):
     name = scoped_cookie_filename(context.user_id, filename)
-    data = await request.json()
-    if not isinstance(data, dict) or not isinstance(data.get("content_base64"), str):
+    try:
+        data = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid cookie file content") from None
+    if (not isinstance(data, dict) or set(data) != {"content_base64"}
+            or type(data["content_base64"]) is not str or not data["content_base64"]):
         raise HTTPException(status_code=422, detail="Invalid cookie file content")
     if len(data["content_base64"]) > 1_400_000:
         raise HTTPException(status_code=413, detail="Cookie file is too large")
     response = await core_json("PUT", "cookies/" + name, payload={"content_base64": data["content_base64"]})
-    return {**response, "filename": filename}
+    if (not isinstance(response, dict) or response.get("filename") != name
+            or response.get("stored") is not True or type(response.get("size_bytes")) is not int
+            or not 0 <= response["size_bytes"] <= 1_000_000):
+        raise HTTPException(status_code=502, detail="Invalid site cookie response")
+    return {"filename": filename, "stored": True, "size_bytes": response["size_bytes"]}
 
 
 @APP.delete("/user/api/cookies/{filename}")
 async def user_cookie_delete(filename: str, context: UserContext = Depends(require_user)):
     name = scoped_cookie_filename(context.user_id, filename)
-    return await core_json("DELETE", "cookies/" + name)
+    response = await core_json("DELETE", "cookies/" + name)
+    if (not isinstance(response, dict) or response.get("filename") != name
+            or response.get("deleted") is not True):
+        raise HTTPException(status_code=502, detail="Invalid site cookie response")
+    return {"filename": filename, "deleted": True}
+
+
+# Administrator provisioning uses the existing Core vault writer. The gateway
+# validates route safety and response shape; Core owns full DNS/export policy.
+def _provided_cookie_segment(value: str) -> str:
+    if type(value) is not str or not value or len(value) > 253 or value != value.strip():
+        raise HTTPException(status_code=422, detail="Provide an exact site hostname")
+    try:
+        host = value.rstrip(".").encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        raise HTTPException(status_code=422, detail="Provide an exact site hostname") from None
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
+        raise HTTPException(status_code=422, detail="Provide an exact site hostname")
+    return host
+
+
+async def _provided_cookie_request(method: str, host: str | None = None, payload: dict | None = None):
+    path = "provided-cookies" + ("/" + host if host is not None else "")
+    try:
+        return await core_json(method, path, **({"payload": payload} if payload is not None else {}))
+    except HTTPException as exc:
+        # The supplied export is a credential. Never echo a Core error/body.
+        raise HTTPException(status_code=exc.status_code,
+                            detail="Provided cookie request failed") from None
+
+
+def _provided_cookie_view(reply, field: str, expected: str | None = None):
+    if not isinstance(reply, dict) or reply.get(field) is not True:
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    host = reply.get("hostname")
+    try:
+        canonical = _provided_cookie_segment(host)
+    except HTTPException:
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response") from None
+    if host != canonical or (expected is not None and host != expected):
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    return {"hostname": canonical, field: True}
+
+
+@APP.get("/admin/api/provided-cookies")
+async def admin_provided_cookies(admin: UserContext = Depends(require_admin)):
+    reply = await _provided_cookie_request("GET")
+    if not isinstance(reply, list):
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    rows = [_provided_cookie_view(row, "stored") for row in reply]
+    if len({row["hostname"] for row in rows}) != len(rows):
+        raise HTTPException(status_code=502, detail="Invalid provided cookie response")
+    return rows
+
+
+@APP.put("/admin/api/provided-cookies/{hostname}")
+async def admin_provided_cookie_upload(hostname: str, request: Request,
+                                       admin: UserContext = Depends(require_admin)):
+    host = _provided_cookie_segment(hostname)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid cookie export") from None
+    if (not isinstance(body, dict) or set(body) != {"content_base64"}
+            or type(body["content_base64"]) is not str or not body["content_base64"]):
+        raise HTTPException(status_code=422, detail="Invalid cookie export")
+    if len(body["content_base64"]) > 1_400_000:
+        raise HTTPException(status_code=413, detail="Cookie file is too large")
+    reply = await _provided_cookie_request("PUT", host, {"content_base64": body["content_base64"]})
+    return _provided_cookie_view(reply, "stored", host)
+
+
+@APP.delete("/admin/api/provided-cookies/{hostname}")
+async def admin_provided_cookie_delete(hostname: str, admin: UserContext = Depends(require_admin)):
+    host = _provided_cookie_segment(hostname)
+    reply = await _provided_cookie_request("DELETE", host)
+    return _provided_cookie_view(reply, "deleted", host)
+
+
+async def _telegram_connection(action: str, request: Request, owner_id: str | None):
+    body = await telegram_payload(request, action)
+    try:
+        reply = await core_json("POST", "telegram/connection/" + action,
+                                payload={**body, "owner_id": owner_id})
+    except HTTPException as exc:
+        # Never reflect upstream credential validation input or diagnostics.
+        code = exc.status_code if exc.status_code in {404, 422, 503} else 502
+        message = ("Telegram connection is not available" if code == 404 else
+                   "Telegram connection request failed; check the current connection step")
+        raise HTTPException(code, detail=message) from None
+    return telegram_response(action, reply)
+
+
+@APP.post("/user/api/telegram/connection/{action}")
+async def user_telegram_connection(action: str, request: Request,
+                                   context: UserContext = Depends(require_user)):
+    return await _telegram_connection(action, request, context.user_id)
+
+
+@APP.post("/admin/api/telegram/connection/{action}")
+async def admin_telegram_connection(action: str, request: Request,
+                                    admin: UserContext = Depends(require_admin)):
+    return await _telegram_connection(action, request, None)
+
+
+@APP.post("/user/api/pyload/manual/{action}")
+async def user_pyload_manual(action: str, request: Request,
+                             context: UserContext = Depends(require_user)):
+    # Do not accept owner identity or native package/task identifiers from
+    # the browser. The Core candidate rechecks the canonical owner and live lease.
+    body = await manual_payload(request, action)
+    try:
+        reply = await core_json("POST", "pyload/manual/" + action,
+                                payload={**body, "owner_id": context.user_id})
+    except HTTPException as exc:
+        status = exc.status_code if exc.status_code in {404, 422, 503} else 502
+        raise HTTPException(status, "Manual challenge unavailable", headers=MANUAL_NO_STORE) from None
+    return JSONResponse(manual_response(action, reply), headers=MANUAL_NO_STORE)
 
 
 # Explicitly scoped administration of Core-owned background service modes.
@@ -832,6 +1085,24 @@ async def admin_read_files_connections(admin: UserContext = Depends(require_admi
     return await admin_files_connection_status(admin)
 
 
+@APP.get("/admin/api/entitlement-directory")
+async def admin_entitlement_directory(
+    kind: str, q: str = "", offset: int = 0, limit: int = 30,
+    admin: UserContext = Depends(require_admin),
+):
+    """Bounded administrator-only directory search; no grants are changed."""
+    if len(q) > 256 or not 0 <= offset <= 100000 or not 1 <= limit <= 50:
+        raise HTTPException(status_code=422, detail="Invalid directory search")
+    directory = await entitlement_directory(admin, kind)
+    needle = q.strip().casefold()
+    matches = sorted(
+        (identity for identity in directory if needle in identity.casefold()),
+        key=lambda identity: (identity.casefold(), identity),
+    )
+    return {"items": matches[offset:offset + limit],
+            "has_more": offset + limit < len(matches)}
+
+
 @APP.get("/admin/api/entitlements")
 async def admin_read_entitlements(admin: UserContext = Depends(require_admin)):
     nc = admin.nc
@@ -850,6 +1121,7 @@ async def admin_write_entitlements(request: Request,
     # Validate the entire patch before modifying any administrator settings.
     if any(not isinstance(value, str) or len(value) > 10000 for value in body.values()):
         raise HTTPException(status_code=422, detail="Invalid entitlement list")
+    await validate_entitlement_patch(admin, body)
     for key in ("allowed_users", "allowed_groups"):
         if key in body:
             await admin.nc.appconfig_ex.set_value(key, body[key])

@@ -36,9 +36,10 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         for required in (
             'tag="sha-$SOURCE_SHA"',
-            "docker manifest inspect",
+            "registry_tag_exists",
+            "verify_published_identity",
             "refusing to overwrite it",
-            'docker push "$IMAGE_REPO:$IMAGE_TAG"',
+            'docker push "$image"',
             'docker pull "$IMAGE_REPO:$IMAGE_TAG"',
             'docker pull "$digest_ref"',
             'IMAGE_REPO"] + "@" + os.environ["PUBLISHED_DIGEST"]',
@@ -95,6 +96,8 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
         build = (ROOT / ".github/workflows/nextcloud-exapp-build.yml").read_text()
         for source in (workflow, build):
+            self.assertIn('"scripts/exapp_registry_guard.sh"', source)
+            self.assertIn('"tests/test_nextcloud_registry_guard.py"', source)
             self.assertIn('"scripts/exapp_build_inputs.py"', source)
             self.assertIn('"tests/test_exapp_build_inputs.py"', source)
             self.assertIn('".github/workflows/publish-exapp-commit-image.yml"', source)

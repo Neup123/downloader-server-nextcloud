@@ -68,7 +68,8 @@ def test_tracker_marks_first_verified_completion_and_search_without_history_get(
             async def core(job_id):
                 assert job_id == "job-1"
                 return delivered()
-            with patch("nextcloud_exapp.tracking.AsyncNextcloudApp", return_value=owner):
+            with patch("nextcloud_exapp.tracking.AsyncNextcloudApp", return_value=owner), \
+                 patch.dict("os.environ", {"NEXTCLOUD_URL": "https://cloud.test"}):
                 await tracker.tick(core)
                 assert tracker.pending() == []
                 assert tracker.flags("job-1") == (True, True)
@@ -99,7 +100,8 @@ def test_failed_index_retries_after_notification_without_duplicate_delivery():
                     raise RuntimeError("Preference storage unavailable")
                 return await real_update(nc, uid, jobs)
             with patch("nextcloud_exapp.tracking.AsyncNextcloudApp", return_value=owner), \
-                 patch("nextcloud_exapp.tracking.update_index", side_effect=fragile_update):
+                 patch("nextcloud_exapp.tracking.update_index", side_effect=fragile_update), \
+                 patch.dict("os.environ", {"NEXTCLOUD_URL": "https://cloud.test"}):
                 await tracker.tick(core)
                 assert tracker.flags("job-1") == (True, False)
                 assert tracker.pending() == [("job-1", "alice")]

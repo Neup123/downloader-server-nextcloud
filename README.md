@@ -131,12 +131,41 @@ browser. **Who can download** manages individual Nextcloud user and group IDs in
 the same AppAPI entitlement storage enforced independently on each per-user
 request. Without a grant, ordinary users cannot use the downloader.
 
+The administrator-only directory endpoint
+`GET /admin/api/entitlement-directory?kind=user&q=alice&offset=0&limit=30`
+(or `kind=group`) returns exact matching IDs and a `has_more` flag. Search
+is case-insensitive, while grant validation uses exact IDs. The response is
+bounded to 50 entries; Nextcloud's existing provisioning list is read
+server-side and filtered in memory. It does not expose directory data to
+regular users or write grants. The native picker and removal of the raw
+declarative form remain separate work under #191.
+
 Do not open the standalone Core administrator website through Nextcloud.
 Administrators manage service credentials only at ExApp installation time,
 and entitlement is administered in Nextcloud settings. Regular users see
 neither the service origin nor any service API-key screen. Acceptance on the
 operator's actual Nextcloud instance remains tracked in issue #19.
 
+
+### Shared site cookies (administrator)
+
+In native administrator settings, open **Provide for all users**, select a site,
+and paste or upload its Netscape-format cookie export. Only administrators can
+list, replace, or remove provisioned sites; saved cookie values are never
+returned to the browser. The matching personal vault entry takes precedence;
+otherwise an entitled user's request can use the administrator's provisioned
+cookies. Rate limits and account suspension risk are borne by the administrator.
+Remove the site to revoke its use for future downloads; an already-running
+engine may retain an acquired session. This controls site cookies only, not
+Telegram identity.
+
+For acceptance, use a matching Core build supporting the administrator cookie
+inventory and signed gateway, then use an isolated Nextcloud administrator to
+add, reload, and remove a synthetic site entry. Verify a regular user cannot
+access the provisioning controls or inventory, and that personal vault behavior
+is unchanged. The installed browser fixture and gateway tests exercise these
+boundaries without authenticating to an actual media provider. Production
+account access is not established by this fixture.
 
 ## Licensing of the two Nextcloud components
 
@@ -162,3 +191,38 @@ AGPL. The ExApp's `appinfo/info.xml` declares `BUSL-1.1`; it is not
 a declaration of licensing for the separate native bridge.
 All other third-party packages retain their respective licenses.
 Prior distributed versions retain their applicable earlier license terms.
+
+
+### Guarded Telegram connection candidate
+
+The signed Nextcloud gateway exposes the five connection actions under
+`/user/api/telegram/connection/{action}` and
+`/admin/api/telegram/connection/{action}`. A user must be entitled and
+the administrator route independently verifies administrator membership.
+Owner scope is derived exclusively from the signed identity (explicit
+null for the trusted administrator scope). Caller-supplied owner IDs
+are rejected. Request bodies are bounded, credentials are never echoed,
+and Core replies are reduced to their documented secret-free fields.
+
+This is a backend contract for Core's guarded Telegram candidate
+(PR 317), not a new active native settings form. A disabled or old
+Core returns unavailable. Do not enter real credentials in the
+review-only prototype or test fixture. Real account authorization,
+engine admission, active-job cancellation, native UI approval, and
+target deployment are not verified. The installed AppAPI fixture
+exercises signed scope and response redaction against a stateless
+synthetic Core, not a Telegram account.
+
+
+The guarded Telegram candidate also supports the signed
+`/user/api/telegram/connection/eligibility` request with only a post URL.
+The gateway supplies the signed owner ID; the response contains only
+the Core's `required` boolean. An older or disabled Core remains
+unavailable. The existing signed jobs endpoint can submit an explicit
+`engine: telegram` candidate with no download overrides; destination
+and credentials are constructed by the existing per-user Files mapping.
+Core remains authoritative for link parsing, guarded admission,
+credential precedence and execution-time revocation. No native engine
+picker or automatic Telegram detection is introduced by this backend
+slice. A connection requirement result does not verify live media
+availability.

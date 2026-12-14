@@ -73,3 +73,36 @@ administrators, and core API tokens must remain server-side.
 
 If digest publication fails, preserve the previous image by digest; never
 silently republish a different binary under a previously issued SHA tag.
+
+
+## Independent repeat-build acceptance
+
+The opt-in `exapp-repeat-build.yml` workflow uses native GitHub-hosted
+amd64 and arm64 Linux runners, builds the same checkout twice per platform
+with `--no-cache --pull`, then inspects each actual image without network
+access or a writable root filesystem. The existing build-input audit
+records the source and OCI/Python/npm lock digests. The additional
+fingerprint covers the ExApp Python source, built frontend assets and
+installed Python site-packages: relative names, file modes, symlink
+targets, content SHA-256, installed distribution names/versions and the
+two retained Python locks. Generated Python bytecode and timestamps are
+excluded. Local image configuration IDs are recorded independently;
+payload equality does not imply equality of OCI image IDs or layers.
+
+Download the per-architecture `exapp-rebuild-evidence-*` artifacts to
+compare results. This check is not a registry publication, cross-platform
+byte equality, native AppAPI digest support, whole-rootfs reproducibility
+or verification of the deployed target. Use the existing publisher digest
+attestation and target acceptance procedures separately.
+
+## Disposable AppAPI source-tag readback
+
+The installed AppAPI acceptance uses `render_commit_manifest`, the same
+renderer as the publisher, to deploy the checkout's source-SHA tag via
+the existing disposable local-registry mapping. It records Nextcloud and
+AppAPI versions, exact manifest SHA-256, source-revision label and the
+running container's local image configuration ID. The latter must equal
+the ID built from that checkout. These are local install/readback facts,
+not a remote registry OCI manifest digest or a production target readback.
+The artifact explicitly records that neither native digest addressing nor
+registry digest verification has been established by this test.

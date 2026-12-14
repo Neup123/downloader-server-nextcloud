@@ -7,6 +7,7 @@ or production Nextcloud is contacted. Failures retain redacted page screenshots.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright, expect
@@ -160,6 +161,60 @@ def check_settings(page) -> None:
     # independently, so 404 alone cannot certify this route's existence.
     assert denied_service.value.status in (401, 403, 404), denied_service.value.status
     expect(advanced.locator(".downloader-service-panel")).to_be_hidden()
+    expect(advanced.locator("#downloader-provided-cookies")).to_be_hidden()
+    # Stateful fixture: real browser -> signed AppAPI -> scoped Core test origin.
+    # These are deliberately synthetic values, not a real Telegram account.
+    telegram = advanced.locator("#downloader-telegram-personal")
+    expect(telegram).to_be_visible(timeout=30_000)
+    expect(advanced.locator("#downloader-telegram-admin")).to_be_hidden()
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    expect(telegram.get_by_role("link", name="Telegram API development tools")).to_have_attribute("href", "https://my.telegram.org/")
+    capture(page, "telegram-personal-disconnected.png")
+
+    def start_fixture_login():
+        telegram.locator("input[name=api_id]").fill("1")
+        telegram.locator("input[name=api_hash]").fill("0"*32)
+        telegram.locator("input[name=phone]").fill("+10000000000")
+        with page.expect_response(lambda r: "/user/api/telegram/connection/start" in r.url) as started:
+            telegram.get_by_role("button", name="Request login code").click()
+        assert started.value.status == 200 and started.value.json() == {"phase": "code_required"}
+        expect(telegram.get_by_text("Login code requested", exact=True)).to_be_visible()
+        expect(telegram.locator("input[name=api_hash]")).to_have_value("")
+
+    start_fixture_login()
+    telegram.get_by_role("button", name="Cancel", exact=True).click()
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    start_fixture_login()
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    expect(telegram.get_by_text("Login code requested", exact=True)).to_be_visible(timeout=30_000)
+    telegram.locator("input[name=code]").fill("00000")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/complete" in r.url) as coded:
+        telegram.get_by_role("button", name="Verify code").click()
+    assert coded.value.status == 200 and coded.value.json() == {"phase": "password_required"}
+    expect(telegram.get_by_text("Second step required", exact=True)).to_be_visible()
+    expect(telegram.locator("input[name=code]")).to_have_value("")
+    telegram.locator("input[name=password]").fill("dummy")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/complete" in r.url) as connected:
+        telegram.get_by_role("button", name="Connect account").click()
+    assert connected.value.status == 200 and connected.value.json() == {"phase": "connected"}
+    expect(telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
+    expect(telegram.locator("input[name=password]")).to_have_value("")
+    capture(page, "telegram-personal-connected.png")
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    expect(telegram.get_by_text("Connection saved", exact=True)).to_be_visible(timeout=30_000)
+    telegram.get_by_role("button", name="Disconnect account").click()
+    telegram.get_by_role("button", name="Keep connection").click()
+    expect(telegram.get_by_role("button", name="Disconnect account")).to_be_visible()
+    telegram.get_by_role("button", name="Disconnect account").click()
+    with page.expect_response(lambda r: "/user/api/telegram/connection/disconnect" in r.url) as disconnected:
+        telegram.get_by_role("button", name="Disconnect", exact=True).click()
+    assert disconnected.value.status == 200 and disconnected.value.json() == {"removed": True, "remote_revoked": True}
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    print("Real Chromium: signed Telegram login, cancel, reload, two-step confirmation, disconnect PASS (synthetic provider)", flush=True)
     vault = root.locator("#downloader-site-cookies")
     expect(vault).to_be_visible()
     expect(vault.get_by_role("listbox", name="Saved site cookies")).to_be_visible()
@@ -198,6 +253,13 @@ def check_settings(page) -> None:
     rows.nth(1).click()
     expect(site).to_have_value("beta.example")
     expect(paste).to_have_value("")
+    vault.get_by_label("Protected media link (HTTPS)").fill("https://beta.example/protected")
+    with page.expect_response(lambda response: response.url.endswith("/user/api/cookies/beta.example.txt/test")) as verified:
+        vault.get_by_role("button", name="Test selected site cookies").click()
+    assert verified.value.status == 200 and verified.value.json() == {"result": "valid"}
+    expect(rows.nth(1)).to_contain_text("Valid · tested link only")
+    expect(rows.nth(0)).to_contain_text("Saved · validity not tested")
+    print("Signed cookie test result and isolated vault status PASS", flush=True)
     vault.get_by_role("button", name="Move selected site cookies up").click()
     expect(rows.nth(0)).to_contain_text("beta.example")
     vault.get_by_role("button", name="Move selected site cookies down").click()
@@ -258,8 +320,68 @@ def check_settings(page) -> None:
 
 
 
-def check_admin_background_services(page) -> None:
-    """Actual browser -> signed AppAPI -> isolated mock Core, not real daemons."""
+def personal_coverage_snapshot(page) -> tuple[str, str]:
+    """Reload the ordinary user's native settings through the signed gateway."""
+    page.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
+    root = page.locator("#downloader-settings-app")
+    advanced = root.locator("details.downloader-advanced")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    vault = root.locator("#downloader-site-cookies")
+    telegram = root.locator("#downloader-telegram-personal")
+    expect(vault.get_by_text("Not set — no site cookies saved.", exact=True)).to_be_visible(timeout=30_000)
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible(timeout=30_000)
+    expect(root.locator("#downloader-provided-cookies")).to_be_hidden()
+    expect(root.locator("#downloader-telegram-admin")).to_be_hidden()
+    expect(root.locator(".downloader-service-panel")).to_be_hidden()
+    return vault.inner_text(), telegram.inner_text()
+
+
+def covered_cookie_offer(page, available: bool) -> None:
+    """The identical native response must work with shared or personal coverage."""
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+    expect(trigger).to_be_visible(timeout=30_000)
+    trigger.click()
+    page.locator("#downloader-header-popover .dl-popover-add").click()
+    dialog = page.locator("dialog.dl-link-dialog")
+    with page.expect_response(lambda r: "/user/api/media-preview" in r.url
+                              and r.request.post_data_json.get("engine", "yt-dlp") == "yt-dlp") as reply:
+        dialog.get_by_role("textbox", name="Source link").fill("https://provided-fixture.example/media")
+    if available:
+        assert reply.value.status == 200 and reply.value.json()["title"] == "Synthetic covered clip"
+        expect(dialog.get_by_text("Synthetic covered clip", exact=False)).to_be_visible()
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    else:
+        assert reply.value.status == 422
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        expect(dialog.locator(".dl-detect-status").get_by_role("link", name="here")).to_be_visible()
+    page.keyboard.press("Escape")
+
+
+def public_telegram_offer(page, required: bool) -> None:
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+    expect(trigger).to_be_visible(timeout=30_000)
+    trigger.click()
+    page.locator("#downloader-header-popover .dl-popover-add").click()
+    dialog = page.locator("dialog.dl-link-dialog")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/eligibility" in r.url) as reply:
+        dialog.get_by_role("textbox", name="Source link").fill("https://t.me/fixture_channel/123")
+    assert reply.value.status == 200 and reply.value.json() == {"required": required}
+    if required:
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        expect(dialog.locator(".dl-detect-status").get_by_role("link", name="here")).to_be_visible()
+    else:
+        expect(dialog.get_by_text("Telegram post", exact=True)).to_be_visible()
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+
+
+def check_admin_background_services(page, ordinary) -> None:
+    """Actual two-browser sessions -> signed AppAPI -> isolated mock Core."""
+    login(ordinary)
+    baseline = personal_coverage_snapshot(ordinary)
     login(page, "admin")
     page.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     root = page.locator("#downloader-settings-app")
@@ -304,6 +426,105 @@ def check_admin_background_services(page) -> None:
     capture(page, "02b-admin-background-services.png")
     print("Signed native administrator service modes and unavailable activation: PASS", flush=True)
 
+    # Read-only native Telegram status must respect the two existing signed
+    # scopes. The disposable fixture advertises a shared account but never
+    # exposes a provider identity or any connection material to Alice.
+    admin_telegram = root.locator("#downloader-telegram-admin")
+    expect(admin_telegram).to_be_visible(timeout=30_000)
+    expect(admin_telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
+    expect(admin_telegram.get_by_text("Cover public Telegram posts for other users. Optional.", exact=True)).to_be_visible()
+    capture(page, "telegram-admin-status.png")
+    print("Real Chromium: signed administrator Telegram status PASS (read-only fixture)", flush=True)
+
+    provided = root.locator("#downloader-provided-cookies")
+    expect(provided).to_be_visible(timeout=30_000)
+    expect(provided.get_by_text("Provide for all users", exact=True)).to_be_visible()
+    expect(provided.get_by_text("Rate limits and account suspension risk are yours.", exact=False)).to_be_visible()
+    host = "provided-fixture.example"
+    provided.get_by_role("button", name="Add site cookies").click()
+    provided.get_by_placeholder("example.com").fill(host)
+    provided.get_by_placeholder("# Netscape HTTP Cookie File").fill(
+        "# Netscape HTTP Cookie File\n" + host + "\tFALSE\t/\tFALSE\t0\tfixture\tSYNTHETIC_ONLY")
+    with page.expect_response(lambda response: "/admin/api/provided-cookies/" in response.url
+                              and response.request.method == "PUT") as provision:
+        provided.get_by_role("button", name="Save site cookies").click()
+    assert provision.value.status == 200 and provision.value.json() == {"hostname": host, "stored": True}
+    row = provided.get_by_role("option", name="Select site cookies for " + host)
+    expect(row).to_contain_text("Provided · validity not tested")
+    expect(root.locator("#downloader-site-cookies").get_by_role("option", name="Select site cookies for " + host)).to_have_count(0)
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    expect(row).to_be_visible(timeout=30_000)
+    capture(page, "02c-admin-provided-cookies.png")
+
+    # Administrator coverage is invisible in a different authenticated browser.
+    assert personal_coverage_snapshot(ordinary) == baseline
+    covered_cookie_offer(ordinary, available=True)
+    assert personal_coverage_snapshot(ordinary) == baseline
+    personal = ordinary.locator("#downloader-site-cookies")
+    personal.get_by_role("button", name="Add site cookies").click()
+    personal.get_by_placeholder("example.com").fill(host)
+    personal.get_by_placeholder("# Netscape HTTP Cookie File").fill(
+        "# Netscape HTTP Cookie File\\n" + host + "\\tFALSE\\t/\\tFALSE\\t0\\tfixture\\tPERSONAL_SYNTHETIC")
+    with ordinary.expect_response(lambda r: "/user/api/cookies/" in r.url and r.request.method == "PUT") as saved:
+        personal.get_by_role("button", name="Save site cookies").click()
+    assert saved.value.status == 200
+    own_row = personal.get_by_role("option", name="Select site cookies for " + host)
+    expect(own_row).to_contain_text("Saved · validity not tested")
+    expect(personal.get_by_text("Provided · validity not tested", exact=False)).to_have_count(0)
+    capture(ordinary, "personal-same-site-cookie.png")
+    covered_cookie_offer(ordinary, available=True)
+
+    row.click()
+    with page.expect_response(lambda response: "/admin/api/provided-cookies/" in response.url
+                              and response.request.method == "DELETE") as revoked:
+        provided.get_by_role("button", name="Remove selected site cookies").click()
+    assert revoked.value.status == 200 and revoked.value.json() == {"hostname": host, "deleted": True}
+    expect(row).to_have_count(0)
+    print("Signed native administrator provision, isolated inventory, reload, revoke: PASS", flush=True)
+
+    # Revoking shared coverage must not delete the user's own credential or
+    # change its visible status. Reload both scopes, not just cached DOM.
+    covered_cookie_offer(ordinary, available=True)
+    ordinary.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
+    expect(ordinary.locator("details.downloader-advanced")).to_be_visible(timeout=30_000)
+    ordinary.locator("details.downloader-advanced summary").first.click()
+    expect(own_row).to_contain_text("Saved · validity not tested", timeout=30_000)
+    own_row.click()
+    with ordinary.expect_response(lambda r: "/user/api/cookies/" in r.url and r.request.method == "DELETE") as removed:
+        personal.get_by_role("button", name="Remove selected site cookies").click()
+    assert removed.value.status == 200
+    assert personal_coverage_snapshot(ordinary) == baseline
+    covered_cookie_offer(ordinary, available=False)
+
+    # Shared public Telegram admission disappears on administrator revocation,
+    # but no new administrator metadata appears in the personal settings.
+    public_telegram_offer(ordinary, required=False)
+    admin_telegram.get_by_role("button", name="Disconnect account").click()
+    with page.expect_response(lambda r: "/admin/api/telegram/connection/disconnect" in r.url) as disconnected:
+        admin_telegram.get_by_role("button", name="Disconnect", exact=True).click()
+    assert disconnected.value.status == 200 and disconnected.value.json() == {"removed": True, "remote_revoked": True}
+    expect(admin_telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    assert personal_coverage_snapshot(ordinary) == baseline
+    public_telegram_offer(ordinary, required=True)
+
+    # Restore the disposable fixture through its real signed native admin UI.
+    admin_telegram.locator("input[name=api_id]").fill("1")
+    admin_telegram.locator("input[name=api_hash]").fill("0"*32)
+    admin_telegram.locator("input[name=phone]").fill("+10000000000")
+    admin_telegram.get_by_role("button", name="Request login code").click()
+    expect(admin_telegram.get_by_text("Login code requested", exact=True)).to_be_visible()
+    admin_telegram.locator("input[name=code]").fill("00000")
+    admin_telegram.get_by_role("button", name="Verify code").click()
+    expect(admin_telegram.get_by_text("Second step required", exact=True)).to_be_visible()
+    admin_telegram.locator("input[name=password]").fill("dummy")
+    admin_telegram.get_by_role("button", name="Connect account").click()
+    expect(admin_telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
+    assert personal_coverage_snapshot(ordinary) == baseline
+    public_telegram_offer(ordinary, required=False)
+    print("Real Chromium: two signed sessions, transparent shared coverage/revocation, independent same-site cookie and public Telegram admission PASS (synthetic provider)", flush=True)
+
 
 def check_header_and_dialog(page) -> None:
     page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
@@ -336,6 +557,53 @@ def check_header_and_dialog(page) -> None:
     expect(popover).to_be_hidden()
     expect(trigger).to_be_focused()
 
+
+
+def check_telegram_link_admission(page) -> None:
+    """Installed native dialog -> real signed AppAPI -> existing Core fixture.
+
+    Read-only eligibility; no actual provider connection or download.
+    The separate signed submission workflow covers the queue boundary.
+    """
+    header = page.locator("#downloader-topbar-progress")
+    expect(header.locator("button.dl-trigger")).to_be_visible(timeout=30_000)
+    header.locator("button.dl-trigger").click()
+    page.locator("#downloader-header-popover .dl-popover-add").click()
+    dialog = page.locator("dialog.dl-link-dialog")
+    source = dialog.get_by_role("textbox", name="Source link")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/eligibility" in r.url) as public:
+        source.fill("https://t.me/fixture_channel/123")
+    assert public.value.status == 200 and public.value.json() == {"required": False}
+    expect(dialog.get_by_text("Telegram post", exact=True)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    expect(dialog.locator(".dl-options")).to_have_count(0)
+    capture(page, "telegram-original-attachment.png")
+    with page.expect_response(lambda r: "/user/api/media-preview" in r.url
+                              and r.request.post_data_json.get("allow_original_fallback") is True) as original:
+        source.fill("https://www.instagram.com/p/ABC_123/")
+    assert original.value.status == 200 and original.value.json() == {"kind": "original", "original_item_count": 2}
+    expect(dialog.get_by_text("Original attachments", exact=True)).to_be_visible(timeout=30_000)
+    expect(dialog.get_by_text("All 2 items in this post will be downloaded.", exact=True)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    expect(dialog.locator(".dl-options")).to_have_count(0)
+    capture(page, "original-post-attachment.png")
+    print("Real Chromium: negotiated original attachment preview without engine/format controls PASS", flush=True)
+    with page.expect_response(lambda r: "/user/api/telegram/connection/eligibility" in r.url) as private:
+        source.fill("https://t.me/c/123456789/123")
+    assert private.value.status == 200 and private.value.json() == {"required": True}
+    expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+    link = dialog.locator(".dl-detect-status").get_by_role("link", name="here")
+    expect(link).to_be_visible()
+    expect(link).to_have_attribute("href", re.compile(r"/settings/user/downloader#downloader-telegram-personal$"))
+    capture(page, "telegram-connection-required.png")
+    link.click()
+    panel = page.locator("#downloader-telegram-personal")
+    expect(panel).to_be_visible(timeout=30_000)
+    expect(panel.get_by_text("Not connected", exact=True)).to_be_visible()
+    expect(page.locator("#downloader-telegram-admin")).to_be_hidden()
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    expect(header.locator("button.dl-trigger")).to_be_visible(timeout=30_000)
+    print("Real Chromium: signed Telegram eligibility, original attachment, requirement deep link and hidden admin scope PASS", flush=True)
 
 
 def check_subtitle_layout(page) -> None:
@@ -443,8 +711,21 @@ def check_live_recording_controls(page) -> None:
         trigger.click()
         page.locator("#downloader-header-popover .dl-popover-add").click()
         dialog = page.locator("dialog.dl-link-dialog")
-        dialog.get_by_role("textbox", name="Source link").fill(source_url)
+        source = dialog.get_by_role("textbox", name="Source link")
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill("https://www.twitch.tv/synthetic_auth_fixture")
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": True}
+        hint = dialog.locator(".dl-detect-status")
+        expect(hint).to_contain_text("This link needs valid site cookies")
+        expect(hint.get_by_role("link", name="here", exact=True)).to_have_attribute(
+            "href", re.compile(r"/settings/user/downloader\?cookie_site=www\.twitch\.tv#downloader-site-cookies$"))
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill(source_url)
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": False}
+        expect(hint).to_be_hidden()
         expect(dialog.locator(".dl-live-badge")).to_have_text("Live", timeout=20_000)
+        print("Signed recording re-paste credential remedy and ordinary live path PASS", flush=True)
         expect(dialog.get_by_text("Audio only", exact=True)).to_have_count(0)
         expect(dialog.get_by_text("Advanced", exact=True)).to_have_count(0)
         dialog.get_by_label("Quality").select_option("720")
@@ -484,7 +765,8 @@ def check_live_recording_controls(page) -> None:
 
 
 def check_raw_manifest_controls(page) -> None:
-    """Installed native dialog, Core capability and submission fixtures only."""
+    """Installed native dialog, real signed remedy route, synthetic Core data."""
+    import re
     submissions = []
     source_url = "https://example.org/fixture.mpd"
     inventory = [{"name": "n-m3u8dl-re", "installed": True,
@@ -509,8 +791,31 @@ def check_raw_manifest_controls(page) -> None:
         trigger.click()
         page.locator("#downloader-header-popover .dl-popover-add").click()
         dialog = page.locator("dialog.dl-link-dialog")
-        dialog.get_by_role("textbox", name="Source link").fill(source_url)
+        source = dialog.get_by_role("textbox", name="Source link")
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill("https://example.org/fixture-protected.mpd")
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": True}
+        hint = dialog.locator(".dl-detect-status")
+        expect(hint).to_contain_text("This link needs valid site cookies")
+        expect(hint.get_by_role("link", name="here", exact=True)).to_have_attribute(
+            "href", re.compile(r"/settings/user/downloader\?cookie_site=example\.org#downloader-site-cookies$"))
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill("https://example.org/fixture-protected-video")
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": True}
+        expect(hint).to_contain_text("This link needs valid site cookies")
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        with page.expect_response(lambda response: response.url.endswith("/user/api/media-preview") and response.status == 422) as initial:
+            source.fill("https://example.org/fixture-first-auth")
+        assert initial.value.json()["detail"]["reason_code"] == "cookie_auth_required"
+        expect(hint).to_contain_text("This link needs valid site cookies")
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        with page.expect_response(lambda response: response.url.endswith("/user/api/cookie-remedy")) as remedy:
+            source.fill(source_url)
+        assert remedy.value.status == 200 and remedy.value.json() == {"required": False}
+        expect(hint).to_be_hidden()
         expect(dialog.get_by_role("heading", name="Stream manifest")).to_be_visible(timeout=20_000)
+        print("Real signed manifest and unresolved media re-paste hint, silent normal path PASS", flush=True)
         expect(dialog.get_by_text("Audio only", exact=True)).to_have_count(0)
         expect(dialog.get_by_text("Advanced", exact=True)).to_have_count(0)
         dialog.get_by_label("Quality").select_option("720")
@@ -741,6 +1046,131 @@ def check_gallery_identity_selector(page) -> None:
         page.unroute("**/user/api/jobs", submit)
 
 
+def check_chapter_cbz(page) -> None:
+    """Installed signed preview plus real UI mapping; job capture is synthetic."""
+    chapter = "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
+    submissions = []
+
+    def submit(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=422, json={"detail": "Fixture submission captured"})
+
+    page.route("**/user/api/jobs", submit)
+    try:
+        page.locator("#downloader-topbar-progress button.dl-trigger").click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        with page.expect_response(lambda r: r.url.endswith("/user/api/media-preview")
+                                  and r.request.post_data_json.get("engine") == "gallery-dl") as preview:
+            dialog.get_by_role("textbox", name="Source link").fill(chapter)
+        assert preview.value.status == 200 and preview.value.json()["chapter_cbz"] is True
+        expect(dialog.get_by_text("Manga / comics · Synthetic chapter", exact=True)).to_be_visible()
+        grid = dialog.locator(".dl-gallery-grid")
+        checks = grid.locator("input[type='checkbox']")
+        expect(checks).to_have_count(2)
+        download = dialog.get_by_role("button", name="Download", exact=True)
+        expect(download).to_be_disabled()
+        dialog.locator("details.dl-options summary").click()
+        pack = dialog.get_by_role("checkbox", name="Pack as a single CBZ file")
+        expect(pack).to_be_checked()
+        expect(dialog.get_by_text("Audio only", exact=True)).to_have_count(0)
+        expect(dialog.get_by_placeholder("Page selection is not available yet")).to_have_count(0)
+        checks.nth(1).check()
+        expect(download).to_be_enabled()
+        capture(page, "18b-chapter-cbz-selection.png")
+        with page.expect_response(lambda r: r.url.endswith("/user/api/jobs") and r.request.method == "POST"):
+            download.click()
+        assert submissions[-1]["engine"] == "gallery-dl"
+        assert submissions[-1]["content_type"] == "manga"
+        assert submissions[-1]["overrides"] == {"gallery_item_ids": ["b"*64], "gallery_pack_cbz": True}
+        expect(download).to_be_enabled()
+        pack.uncheck()
+        with page.expect_response(lambda r: r.url.endswith("/user/api/jobs") and r.request.method == "POST"):
+            download.click()
+        assert submissions[-1]["overrides"] == {"gallery_item_ids": ["b"*64]}
+        assert submissions[-1]["submission_id"] != submissions[-2]["submission_id"]
+        # The intercepted 422 deliberately leaves the dialog open. Restore
+        # focus from any Nextcloud toast, then exercise native Escape closing.
+        dialog.get_by_role("textbox", name="Source link").focus()
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        print("Real Chromium: signed chapter capability, default CBZ, optional individual pages and exact selection PASS (synthetic source)", flush=True)
+    finally:
+        page.unroute("**/user/api/jobs", submit)
+        # Isolate this fixture from the following torrent test even on failure.
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        expect(page.locator("dialog.dl-link-dialog")).to_have_count(0)
+
+
+def check_manga_series_picker(page) -> None:
+    """Real installed signed directory/page previews; synthetic queue receipts."""
+    title = "https://mangadex.org/title/01234567-89ab-cdef-0123-456789abcdef"
+    submissions = []
+
+    def submit(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        # Confirm one job, fail the next once, then confirm idempotent retry.
+        if len(submissions) == 2:
+            route.fulfill(status=422, json={"detail": "Synthetic failure"})
+        else:
+            route.fulfill(status=200, json={"id": f"synthetic-series-{len(submissions)}"})
+
+    page.route("**/user/api/jobs", submit)
+    try:
+        page.locator("#downloader-topbar-progress button.dl-trigger").click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        dialog.get_by_role("textbox", name="Source link").fill(title)
+        picker = dialog.locator(".dl-series-picker")
+        expect(picker).to_be_visible(timeout=30_000)
+        first = picker.get_by_role("checkbox", name="Chapter 1", exact=True)
+        second = picker.get_by_role("checkbox", name="Chapter 3", exact=True)
+        expect(first).to_be_visible()
+        # The real IntersectionObserver may finish paging between a locator
+        # count and click, replacing the sentinel and detaching its button.
+        # Bring the sentinel into view if still present, then assert the
+        # actual observable result rather than racing an obsolete control.
+        picker.evaluate("""root => {
+            const sentinel = root.querySelector('.dl-load-sentinel');
+            if (sentinel) sentinel.scrollIntoView({block: 'nearest'});
+        }""")
+        expect(second).to_be_visible(timeout=30_000)
+        expect(picker.get_by_role("button", name="Load next batch")).to_have_count(0)
+        download = dialog.get_by_role("button", name="Download", exact=True)
+        expect(download).to_be_disabled()
+        first.check()
+        second.check()
+        picker.get_by_role("button", name="Pages for Chapter 3").click()
+        pack = picker.get_by_role("checkbox", name="Pack each selected chapter as a CBZ file")
+        expect(pack).to_be_checked()
+        page2 = picker.get_by_role("checkbox", name="Page 2", exact=True)
+        expect(page2).to_be_checked(timeout=30_000)
+        page2.uncheck()
+        expect(picker.get_by_text("2 chapters · 6 pages · Size unknown", exact=True)).to_be_visible()
+        capture(page, "18c-manga-series-partial-selection.png")
+        download.click()
+        expect(download).to_be_enabled(timeout=30_000)
+        assert len(submissions) == 2, submissions
+        assert submissions[0]["url"].endswith("001")
+        assert submissions[0]["overrides"] == {"gallery_item_ids": ["a"*64, "b"*64, "c"*64], "gallery_pack_cbz": True}
+        assert submissions[1]["url"].endswith("003")
+        assert submissions[1]["overrides"] == {"gallery_item_ids": ["0"*64, "d"*64, "f"*64], "gallery_pack_cbz": True}
+        expect(first).not_to_be_checked()
+        download.click()
+        expect(dialog).to_have_count(0, timeout=30_000)
+        assert len(submissions) == 3 and submissions[1] == submissions[2], submissions
+        print("Real Chromium: signed chapter directory, paging, partial page identity, one CBZ per chapter and partial retry PASS", flush=True)
+    finally:
+        page.unroute("**/user/api/jobs", submit)
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+
+
 def assert_compact_torrent_folder_totals(picker) -> None:
     # Check real layout, not a CSS source substring. Works in either direction.
     for row in picker.locator("details.dl-torrent-folder > summary").all():
@@ -889,6 +1319,14 @@ def check_torrent_selector(page) -> None:
     in_viewport(page, "dialog.dl-link-dialog button.dl-primary")
     assert_compact_torrent_folder_totals(picker)
     capture(page, "12-torrent-selector-mobile.png")
+    # A remote manifest is usable only with the verified Core identity.
+    source.fill("https://example.org/fixture.torrent")
+    expect(dialog.get_by_text("Could not verify the torrent file list.", exact=True)).to_be_visible(timeout=20_000)
+    expect(submit).to_be_hidden()
+    manifest["torrent_metadata_sha256"] = "a" * 64
+    source.fill("https://example.org/verified.torrent")
+    expect(picker).to_be_visible(timeout=20_000)
+    expect(submit).to_be_enabled()
     fail_manifest = True
     source.fill("magnet:?xt=urn:btih:1123456789012345678901234567890123456789")
     expect(dialog.get_by_text("Could not load the torrent file list. Check the magnet link.",
@@ -1068,6 +1506,97 @@ def check_progress_localization(page) -> None:
         assert occ("--default-value=__missing__") == prior
     page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
     print("Real Chromium: four language/locale combinations, localized progress/bytes and picker totals, preference restored PASS", flush=True)
+
+
+def check_installed_dashboard_numbers(page) -> None:
+    """Installed Dashboard registration and regional rendering; read-only job fixtures."""
+    import re
+    import subprocess
+
+    # Use Nextcloud's supported per-user Dashboard layout, not a fake JS
+    # registration. Restore both settings even when a browser assertion fails.
+    # https://docs.nextcloud.com/server/stable/admin_manual/configuration_server/dashboard_configuration.html
+    command = ["docker", "exec", "--user", "www-data", "downloader-appapi-nextcloud",
+               "php", "occ", "user:setting", "alice"]
+
+    def occ(app, key, *args):
+        return subprocess.run(command + [app, key, *args], capture_output=True,
+                              text=True, check=True, timeout=35).stdout.strip()
+
+    prior_locale = occ("core", "locale", "--default-value=__missing__")
+    prior_layout = occ("dashboard", "layout", "--default-value=__missing__")
+    pattern = re.compile(r"/user/api/jobs\?limit=50(?:&|$)")
+    active = {
+        "id": "fixture-dashboard-active", "url": "https://example.org/progress.mp4",
+        "status": "downloading", "engine": "yt-dlp", "output_files": [],
+        "progress": {"percent": 62.2, "speed_bytes_per_second": 3145728},
+    }
+    complete = {
+        "id": "fixture-dashboard-complete", "url": "https://example.org/complete.mp4",
+        "status": "completed", "engine": "generic",
+        "output_files": [{"filename": "complete.mp4", "size_bytes": 1572864, "verified": True}],
+    }
+
+    def fixture(route):
+        if route.request.method != "GET":
+            raise AssertionError("Dashboard localization must not mutate jobs")
+        route.fulfill(json=[active, complete])
+
+    page.route(pattern, fixture)
+    try:
+        occ("dashboard", "layout", "downloader_bridge")
+        assert occ("dashboard", "layout") == "downloader_bridge"
+        cases = (
+            ("en", "en_US", "Downloading 62% · 3.0 MB/s", "1.5 MB"),
+            ("he", "en_US", "בהורדה 62% · 3.0 מ״ב לשנייה", "1.5 מ״ב"),
+            ("en", "de_DE", "Downloading 62\u00a0% · 3,0 MB/s", "1,5 MB"),
+            ("en", "ar_EG", "Downloading ٦٢٪\u061c · ٣٫٠ MB/s", "١٫٥ MB"),
+        )
+        for language, locale, expected_status, expected_size in cases:
+            occ("core", "locale", locale)
+            response = page.goto(BASE + "/index.php/apps/dashboard/?forceLanguage=" + language,
+                                 wait_until="domcontentloaded")
+            assert response and response.status == 200
+            observed = page.evaluate("() => OC.getLocale()")
+            assert observed.replace("-", "_") == locale, (observed, locale)
+            widget = page.locator(".downloader-dashboard-content")
+            expect(widget).to_be_attached(timeout=30_000)
+            geometry = widget.evaluate("""element => {
+                const selectors = [element, element.parentElement,
+                    element.closest('.panel--content'), element.closest('.panel')];
+                return selectors.map(node => node ? {
+                    height: node.getBoundingClientRect().height,
+                    display: getComputedStyle(node).display,
+                    flexBasis: getComputedStyle(node).flexBasis,
+                } : null);
+            }""")
+            print("Installed Dashboard geometry:", geometry, flush=True)
+            expect(widget).to_be_visible(timeout=30_000)
+            row = widget.locator('[data-job-id="fixture-dashboard-active"] .job-card-state')
+            expect(row).to_have_text(expected_status, timeout=25_000)
+            expect(row).to_have_attribute("title", expected_status)
+            title = widget.locator('[data-job-id="fixture-dashboard-complete"] .job-card-title')
+            expect(title).to_be_visible()
+            title.focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("dialog.downloader-widget-dialog")
+            expect(dialog).to_be_visible()
+            expect(dialog.locator("p").filter(has_text="complete.mp4 · " + expected_size)).to_be_visible()
+            capture(page, "dashboard-localization-" + language + "-" + locale + ".png")
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+            print("Real installed Dashboard numeric rendering:", language, locale,
+                  expected_status, expected_size, "PASS", flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+        for app, key, previous in (("dashboard", "layout", prior_layout),
+                                   ("core", "locale", prior_locale)):
+            if previous == "__missing__":
+                occ(app, key, "--delete")
+            else:
+                occ(app, key, previous)
+            assert occ(app, key, "--default-value=__missing__") == previous
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
 
 
 def fixture_core_transition(action: str) -> None:
@@ -1643,6 +2172,38 @@ def check_library_action_localization(page) -> None:
 
 
 
+def check_native_entitlement_picker(page, ordinary) -> None:
+    url = BASE + "/index.php/settings/admin/downloader"
+    page.goto(url, wait_until="domcontentloaded")
+    root = page.locator("#downloader-admin-entitlements")
+    expect(root.get_by_text("No unsaved changes", exact=True)).to_be_visible(timeout=30_000)
+    search = root.get_by_role("searchbox", name="Search directory")
+    search.fill("bob")
+    bob = root.get_by_role("checkbox", name="bob", exact=True)
+    expect(bob).to_be_visible(timeout=30_000)
+    expect(bob).not_to_be_checked()
+    bob.check()
+    expect(root.get_by_text("Unsaved access changes", exact=True)).to_be_visible()
+    root.get_by_role("button", name="Discard changes").click()
+    expect(bob).not_to_be_checked()
+    bob.check()
+    root.get_by_role("button", name="Save access changes").click()
+    expect(root.get_by_text("Access changes saved", exact=True)).to_be_visible(timeout=30_000)
+    page.reload(wait_until="domcontentloaded")
+    expect(root.get_by_text("No unsaved changes", exact=True)).to_be_visible(timeout=30_000)
+    search.fill("bob")
+    expect(bob).to_be_checked(timeout=30_000)
+    bob.uncheck()
+    root.get_by_role("button", name="Save access changes").click()
+    expect(root.get_by_text("Access changes saved", exact=True)).to_be_visible(timeout=30_000)
+    root.get_by_role("combobox", name="Directory type").select_option("group")
+    search.fill("downloader-allowed")
+    expect(root.get_by_role("checkbox", name="downloader-allowed", exact=True)).to_be_checked(timeout=30_000)
+    ordinary.goto(url, wait_until="domcontentloaded")
+    expect(ordinary.locator("#downloader-admin-entitlements")).to_have_count(0)
+    capture(page, "native-admin-entitlements.png")
+
+
 def main() -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
@@ -1655,15 +2216,19 @@ def main() -> None:
             check_settings(page)
             check_cookie_failure_remedy(page)
             check_header_and_dialog(page)
+            check_telegram_link_admission(page)
             check_subtitle_layout(page)
             check_live_recording_controls(page)
             check_raw_manifest_controls(page)
             check_bbdown_playlist_picker(page)
             check_preview_metadata_localization(page)
             check_gallery_identity_selector(page)
+            check_chapter_cbz(page)
+            check_manga_series_picker(page)
             check_torrent_selector(page)
             check_torrent_regional_order(page)
             check_progress_localization(page)
+            check_installed_dashboard_numbers(page)
             check_library_refresh_pagination(page)
             check_library_action_localization(page)
             file_id = check_real_native_job_journey(page)
@@ -1671,12 +2236,16 @@ def main() -> None:
             check_mobile_rtl_and_theme(page)
             admin_context = browser.new_context(viewport={"width": 1360, "height": 900})
             admin_page = admin_context.new_page()
+            ordinary_context = browser.new_context(viewport={"width": 1360, "height": 900})
+            ordinary_page = ordinary_context.new_page()
             try:
-                check_admin_background_services(admin_page)
+                check_admin_background_services(admin_page, ordinary_page)
+                check_native_entitlement_picker(admin_page, ordinary_page)
             except Exception:
                 capture(admin_page, "failure-admin-background-services.png")
                 raise
             finally:
+                ordinary_context.close()
                 admin_context.close()
         except Exception:
             capture(page, "failure-last-page.png")

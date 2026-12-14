@@ -1,7 +1,7 @@
 import {t} from './download-labels.mjs';
-/** Owner-scoped cookie vault. Never rehydrate or log saved cookie values. */
+/** Shared personal and administrator cookie-vault controls. Never rehydrate or log cookie values. */
 type Api = <T>(path:string,method?:string,payload?:unknown)=>Promise<T>;
-type CookieRecord={filename:string;size_bytes:number;authentication_status?:'expired_or_invalid'};
+type CookieRecord={filename:string;size_bytes?:number;authentication_status?:'expired_or_invalid'|'valid'};
 const EXTENSION='https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc';
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,copy=''):HTMLElementTagNameMap[K]{
   const el=document.createElement(tag);el.textContent=copy;return el;
@@ -24,9 +24,12 @@ function safeSite(value:string):string|null{
     return input;
   }catch{return null;}
 }
-export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null):void{
+export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|null=null,provided=false):void{
   const area=node('section');area.className='downloader-vault';
-  area.id='downloader-site-cookies';area.append(node('h3',t('downloader_bridge', 'Site cookies')));
+  area.id=provided?'downloader-provided-cookies':'downloader-site-cookies';
+  area.hidden=provided;
+  area.append(node('h3',provided?t('downloader_bridge', 'Provide for all users'):t('downloader_bridge', 'Site cookies')));
+  if(provided)area.append(node('p',t('downloader_bridge', 'If an entitled user has no personal cookies for a matching site, downloads use your account. Rate limits and account suspension risk are yours. Cookies are encrypted; revoke access for future downloads by removing the site. Already-running downloads may retain their session.')));
   const help=node('p',t('downloader_bridge', 'To connect a website: log in to that website in your browser, install '));
   const ext=node('a','Get cookies.txt LOCALLY');ext.href=EXTENSION;ext.target='_blank';
   ext.rel='noopener noreferrer';
@@ -43,14 +46,18 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
   const toolbar=node('div');toolbar.className='downloader-vault-toolbar';
   const left=node('div');left.className='downloader-vault-toolbar-group';left.append(add,remove);
   const right=node('div');right.className='downloader-vault-toolbar-group';right.append(up,down);
-  toolbar.append(left,right);
+  toolbar.append(left);if(!provided)toolbar.append(right);
   const reset=node('button',t('downloader_bridge', 'Reset cookies to default'));reset.type='button';reset.className='downloader-vault-reset';
   const site=node('input');site.type='text';site.placeholder='example.com';site.autocomplete='off';
   const paste=node('textarea');paste.rows=4;paste.placeholder='# Netscape HTTP Cookie File';paste.autocomplete='off';
   const upload=node('input');upload.type='file';upload.accept='.txt,.cookies,text/plain';
   const submit=iconButton(t('downloader_bridge', 'Save site cookies'),t('downloader_bridge', 'Save cookies'));submit.type='submit';submit.classList.add('primary');
   const form=node('form');form.append(wrap(t('downloader_bridge', 'Website'),site),wrap(t('downloader_bridge', 'Paste cookies.txt'),paste),wrap(t('downloader_bridge', 'Or upload cookies.txt'),upload),submit);
-  area.append(help,warning,rows,toolbar,reset,form,feedback);host.append(area);
+  const testLink=node('input');testLink.type='url';testLink.autocomplete='off';testLink.required=true;
+  const testButton=iconButton(t('downloader_bridge', 'Test selected site cookies'),t('downloader_bridge', 'Test cookies'));testButton.type='submit';
+  const testForm=node('form');testForm.className='downloader-vault-test';testForm.hidden=true;
+  testForm.append(wrap(t('downloader_bridge', 'Protected media link (HTTPS)'),testLink),testButton);
+  area.append(help,warning,rows,toolbar);if(!provided)area.append(testForm,reset);area.append(form,feedback);host.append(area);
   function wrap(text:string,input:HTMLElement){const el=node('label',text);el.append(input);return el;}
   let records:CookieRecord[]=[];
   let selected:string|null=null;
@@ -68,6 +75,7 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
     add.disabled=working;remove.disabled=working||index<0;
     up.disabled=working||index<=0;down.disabled=working||index<0||index===records.length-1;
     reset.disabled=working||records.length===0;
+    testForm.hidden=index<0;testLink.disabled=working;testButton.disabled=working||index<0;
   }
   function setWorking(value:boolean){
     working=value;site.disabled=value;paste.disabled=value;upload.disabled=value;submit.disabled=value;
@@ -81,9 +89,11 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
       const row=iconButton(t('downloader_bridge', 'Select site cookies for {site}', {site:name}),'');row.className='downloader-vault-site';
       row.setAttribute('role','option');
       const title=node('span',name);title.className='downloader-vault-site-name';
-      const status=node('span',entry.authentication_status==='expired_or_invalid'
+      const status=node('span',provided?t('downloader_bridge', 'Provided · validity not tested'):entry.authentication_status==='expired_or_invalid'
         ? t('downloader_bridge', 'Expired or invalid · replace cookies')
-        : t('downloader_bridge', 'Saved · validity not tested'));status.className='downloader-vault-site-status';
+        : entry.authentication_status==='valid'
+          ? t('downloader_bridge', 'Valid · tested link only')
+          : t('downloader_bridge', 'Saved · validity not tested'));status.className='downloader-vault-site-status';
       row.append(title,status);
       row.addEventListener('click',()=>selectEntry(entry.filename));
       rowButtons.set(entry.filename,row);rows.append(row);
@@ -94,7 +104,7 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
     pendingSite=null;
     selected=filename;
     site.value=filename?filename.slice(0,-4):'';
-    paste.value='';upload.value='';syncSelection();
+    paste.value='';upload.value='';testLink.value='';syncSelection();
   }
   // A slow listing must not overwrite anything the user has already typed.
   site.addEventListener('input',()=>{pendingSite=null;});
@@ -119,8 +129,8 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
         else site.value=pendingSite;
         pendingSite=null;
       }
-      draw();return true;
-    }catch{feedback.textContent=t('downloader_bridge', 'Could not load saved site cookie status.');return false;}
+      draw();area.hidden=false;return true;
+    }catch{if(provided){area.hidden=true;records=[];selectEntry(null);draw();}feedback.textContent=t('downloader_bridge', 'Could not load saved site cookie status.');return false;}
   }
   function move(offset:number){
     const index=records.findIndex(entry=>entry.filename===selected);
@@ -144,12 +154,12 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
         if(await refresh()){
           selectEntry(selected);feedback.textContent=t('downloader_bridge', 'Cookies removed for {site}', {site:entry.filename.slice(0,-4)});
         }
-      }catch{feedback.textContent=t('downloader_bridge', 'Could not remove those cookies.');}
+      }catch{feedback.textContent=t('downloader_bridge', 'Could not remove those cookies.');if(provided)await refresh();}
       finally{setWorking(false);}
     })();
   });
   reset.addEventListener('click',()=>{
-    if(working||!records.length)return;
+    if(provided||working||!records.length)return;
     setWorking(true);
     void (async()=>{
       try{
@@ -163,11 +173,36 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
       }finally{setWorking(false);}
     })();
   });
+  testForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(provided||working||!selected)return;
+    const filename=selected;
+    const url=testLink.value.trim();
+    try{
+      const parsed=new URL(url);
+      const domain=filename.slice(0,-4).toLowerCase();
+      if(parsed.protocol!=='https:'||parsed.username||parsed.password||
+          !(parsed.hostname===domain||parsed.hostname.endsWith('.'+domain)))throw Error();
+    }catch{feedback.textContent=t('downloader_bridge', 'Enter a protected HTTPS media link from the selected site.');return;}
+    setWorking(true);feedback.textContent=t('downloader_bridge', 'Testing saved cookies…');
+    void (async()=>{
+      try{
+        const result=await api<{result:string}>('/cookies/'+encodeURIComponent(filename)+'/test','POST',{url});
+        await refresh();
+        feedback.textContent=result.result==='valid'
+          ? t('downloader_bridge', 'Cookies worked for this link.')
+          : result.result==='expired_or_invalid'
+            ? t('downloader_bridge', 'Cookies were rejected. Replace them and try again.')
+            : t('downloader_bridge', 'Could not verify cookies. Try a link that requires sign-in.');
+      }catch{feedback.textContent=t('downloader_bridge', 'Could not test cookies. Check the link and try again.');}
+      finally{testLink.value='';setWorking(false);}
+    })();
+  });
   form.addEventListener('submit',event=>{
     event.preventDefault();
     if(working)return;
     const domain=safeSite(site.value);
-    if(!domain){feedback.textContent=t('downloader_bridge', 'Enter a valid site domain (for example example.com).');return;}
+    if(!domain||(provided&&site.value.trim().toLowerCase()!==domain)){feedback.textContent=t('downloader_bridge', 'Enter a valid site domain (for example example.com).');return;}
     setWorking(true);
     void (async()=>{
       try{
@@ -180,7 +215,7 @@ export function renderCookieVault(host:HTMLElement,api:Api,targetSite:string|nul
         await api('/cookies/'+encodeURIComponent(domain+'.txt'),'PUT',{content_base64:utf8Base64(bytes)});
         paste.value='';upload.value='';feedback.textContent=t('downloader_bridge', 'Cookies stored for {site}.', {site:domain});
         selected=domain+'.txt';await refresh();
-      }catch(error){feedback.textContent=error instanceof Error?error.message:t('downloader_bridge', 'Could not save cookies.');}
+      }catch(error){feedback.textContent=error instanceof Error?error.message:t('downloader_bridge', 'Could not save cookies.');if(provided)await refresh();}
       finally{setWorking(false);}
     })();
   });

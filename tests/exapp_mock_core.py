@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
@@ -21,8 +22,14 @@ _STATE_LOCK = Lock()
 _TEST_JOB: dict | None = None
 _COOKIE_RECORDS: dict[str, dict] = {}
 _COOKIE_PREFIX = 'nc-' + hashlib.sha256(b'alice').hexdigest()[:24] + '-'
-_COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example')}
+_COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example', 'provided-fixture.example')}
 _SERVICE_MODES = {"pyload": "off", "cobalt": "off"}
+# Disposable per-scope state, written only by the fixture connection route.
+_TELEGRAM_CONNECTIONS = {"alice": {"configured": False, "pending": None},
+                         None: {"configured": True, "pending": None}}
+_PROVIDED_COOKIE_HOST = "provided-fixture.example"
+_PROVIDED_COOKIE_ROUTE = "/api/v1/provided-cookies/" + _PROVIDED_COOKIE_HOST
+_PROVIDED_COOKIE_RECORDS: set[str] = set()
 _SERVICE_ROUTES = {f"/api/v1/engines/{name}/settings": name for name in _SERVICE_MODES}
 
 
@@ -65,10 +72,21 @@ class Handler(BaseHTTPRequestHandler):
             with _STATE_LOCK:
                 rows = [dict(record) for record in _COOKIE_RECORDS.values()]
             self.respond(200, rows)
+        elif self.path == "/api/v1/provided-cookies":
+            with _STATE_LOCK:
+                rows = [{"hostname": host, "stored": True}
+                        for host in sorted(_PROVIDED_COOKIE_RECORDS)]
+            self.respond(200, rows)
         elif target.path in _SERVICE_ROUTES and not target.query:
             with _STATE_LOCK:
                 reply = service_fixture(_SERVICE_ROUTES[target.path])
             self.respond(200, reply)
+        elif self.path == "/api/v1/engines/n-m3u8dl-re/options":
+            self.respond(200, {"capabilities": ["origin-scoped-cookies-v1"]})
+        elif self.path == "/api/v1/engines/gallery-dl/options":
+            self.respond(200, {"capabilities": ["selected-chapter-cbz-v1"]})
+        elif self.path == "/api/v1/engines/streamlink/options":
+            self.respond(200, {"capabilities": ["domain-scoped-cookie-file-v1"]})
         elif self.path == "/api/v1/engines":
             self.respond(200, [{"name": "generic", "installed": True}])
         else:
@@ -84,6 +102,101 @@ class Handler(BaseHTTPRequestHandler):
         )):
             self.respond(400, {"detail": "Browser credentials reached core"})
             return
+        if self.path.startswith("/api/v1/pyload/manual/"):
+            # Disposable wire fixture only. Real ownership, expiry and replay
+            # enforcement belong to Core, not this mock origin.
+            action = self.path.rsplit("/", 1)[-1]
+            scope = {"job_id": "f341a7e6-97dc-4fb9-91d2-8d61c9f39c87", "owner_id": "alice"}
+            token = "c" * 32
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                if action == "waiting" and data == {"owner_id": "alice"}:
+                    result = [{"job_id": scope["job_id"], "seconds_remaining": 60,
+                               "task_id": 41, "verification_id": token}]
+                elif action == "task" and data == scope:
+                    result = {"verification_id": token, "image_mime": "image/png",
+                              "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
+                              "seconds_remaining": 60, "task_id": 41}
+                elif action == "answer" and data == {**scope, "verification_id": token, "answer": "fixture"}:
+                    result = {"accepted": True, "task_id": 41}
+                else:
+                    self.respond(404, {"detail": "synthetic-private-upstream-marker"})
+                    return
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "Invalid manual fixture"})
+                return
+            self.respond(200, result)
+            return
+        if self.path.startswith("/api/v1/telegram/connection/"):
+            # Disposable stateful contract fixture; the actual Core coordinator owns login state.
+            action = self.path.rsplit("/", 1)[-1]
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict) or "owner_id" not in data:
+                    raise ValueError()
+                owner = data.pop("owner_id")
+                if owner not in ("alice", None):
+                    raise ValueError()
+                with _STATE_LOCK:
+                    view = _TELEGRAM_CONNECTIONS[owner]
+                    if action == "status" and not data:
+                        result = dict(view)
+                    elif action == "eligibility" and owner == "alice" and data in (
+                        {"url": "https://t.me/fixture_channel/123"},
+                        {"url": "https://t.me/c/123456789/123"},
+                    ):
+                        result = {"required": not view["configured"] and (
+                            "/c/" in data["url"] or not _TELEGRAM_CONNECTIONS[None]["configured"])}
+                    elif action == "start" and not view["configured"] and view["pending"] is None and data == {
+                        "api_id": 1, "api_hash": "0"*32, "phone": "+10000000000",
+                    }:
+                        view["pending"] = "code_required"
+                        result = {"phase": "code_required"}
+                    elif action == "complete" and view["pending"] == "code_required" and data == {"code": "00000"}:
+                        view["pending"] = "password_required"
+                        result = {"phase": "password_required"}
+                    elif action == "complete" and view["pending"] == "password_required" and data == {"password": "dummy"}:
+                        view.update(configured=True, pending=None)
+                        result = {"phase": "connected"}
+                    elif action == "cancel" and not data:
+                        view["pending"] = None
+                        result = {"cancelled": True}
+                    elif action == "disconnect" and not data:
+                        removed = view["configured"]
+                        view.update(configured=False, pending=None)
+                        result = {"removed": removed, "remote_revoked": True if removed else None}
+                    else:
+                        raise ValueError()
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "synthetic-private-upstream-marker"})
+                return
+            self.respond(200, {**result, "private_marker": "synthetic-private-upstream-marker"})
+            return
+        if self.path.startswith("/api/v1/cookies/") and self.path.endswith("/test"):
+            name = self.path[len("/api/v1/cookies/"):-len("/test")]
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192 or name not in _COOKIE_NAMES:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                domain = name[len(_COOKIE_PREFIX):-4]
+                if data != {"owner_id": "alice", "url": "https://" + domain + "/protected"}:
+                    raise ValueError()
+                with _STATE_LOCK:
+                    if name not in _COOKIE_RECORDS:
+                        raise ValueError()
+                    _COOKIE_RECORDS[name]["authentication_status"] = "valid"
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "Invalid test fixture"})
+                return
+            self.respond(200, {"result": "valid"})
+            return
         if self.path == "/fixture/mark-delivering":
             # An explicit test-only transition makes the native UI prove that
             # real signed AppAPI polling observes queued -> delivering.
@@ -96,6 +209,27 @@ class Handler(BaseHTTPRequestHandler):
                     "progress": {"state": "delivering", "percent": 85},
                 }
             self.respond(200, {"fixture_delivering": True})
+            return
+        if self.path in ("/fixture/verification-wait", "/fixture/verification-resume"):
+            # Only the disposable fixture control can synthesize this state.
+            # The earlier signed submission registers the job with the real
+            # ExApp tracker. No provider, real challenge or production engine.
+            with _STATE_LOCK:
+                if _TEST_JOB is None or _TEST_JOB.get("owner_id") != "alice":
+                    self.respond(409, {"detail": "No owner fixture job"})
+                    return
+                waiting = self.path == "/fixture/verification-wait"
+                if (waiting and _TEST_JOB.get("status") != "queued"
+                        or not waiting and _TEST_JOB.get("status") != "captcha-waiting"):
+                    self.respond(409, {"detail": "Unexpected fixture state"})
+                    return
+                _TEST_JOB = {**_TEST_JOB,
+                             "engine": "pyload" if waiting else "telegram",
+                             "status": "captcha-waiting" if waiting else "queued",
+                             "progress": {"state": "captcha-waiting",
+                                          "verification_expires_at": time.time() + 120}
+                                          if waiting else {"state": "queued"}}
+            self.respond(200, {"fixture_waiting": waiting})
             return
         if self.path == "/fixture/complete-after-dav-readback":
             # The runner calls this **only after** uploading into disposable
@@ -127,7 +261,52 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 self.respond(422, {"detail": "Invalid preview fixture"})
                 return
-            if data == {"url": "https://example.test/album", "engine": "gallery-dl",
+            if (isinstance(data, dict) and data.get("url") == "https://mangadex.org/title/01234567-89ab-cdef-0123-456789abcdef"
+                    and data.get("engine") == "gallery-dl" and data.get("allow_chapter_listing") is True
+                    and data.get("max_entries") == 2 and data.get("offset") in (0, 2)
+                    and set(data) == {"url", "engine", "max_entries", "offset", "allow_chapter_listing"}):
+                offset = data["offset"]
+                if offset == 0:
+                    entries = [{"index": 1, "title": "Chapter 1", "chapter_page_count": 3,
+                                "chapter_source": "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000001",
+                                "private_marker": "synthetic-media-must-not-leak"}]
+                else:
+                    entries = [{"index": 3, "title": "Chapter 3", "chapter_page_count": 4,
+                                "chapter_source": "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000003"}]
+                self.respond(200, {"extractor": "gallery-dl", "kind": "chapters", "title": "Synthetic series",
+                                   "entries": entries, "offset": offset, "max_entries": 2,
+                                   "has_more": offset == 0, "next_offset": 2 if offset == 0 else None,
+                                   "private_marker": "synthetic-root-must-not-leak"})
+            elif (isinstance(data, dict) and data.get("url") == "https://mangadex.org/title/01234567-89ab-cdef-0123-456789abcdef"
+                    and data.get("engine") == "gallery-dl" and data.get("allow_chapter_listing") is True
+                    and data.get("max_entries") == 24 and data.get("offset") in (0, 24)
+                    and set(data) == {"url", "engine", "max_entries", "offset", "allow_chapter_listing"}):
+                first = data["offset"] == 0
+                suffix = 1 if first else 3
+                self.respond(200, {"extractor": "gallery-dl", "kind": "chapters", "title": "Synthetic series",
+                                   "entries": [{"index": 1 if first else 25, "title": f"Chapter {suffix}",
+                                                "chapter_page_count": 3 if first else 4,
+                                                "chapter_source": f"https://mangadex.org/chapter/00000000-0000-4000-8000-{suffix:012d}"}],
+                                   "offset": data["offset"], "max_entries": 24,
+                                   "has_more": first, "next_offset": 24 if first else None})
+            elif (isinstance(data, dict) and data.get("url") in (
+                    "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000001",
+                    "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000003")
+                    and data.get("engine") == "gallery-dl" and data.get("offset") == 0
+                    and data.get("max_entries") == 24 and set(data) == {"url", "engine", "max_entries", "offset"}):
+                letters = "abc" if data["url"].endswith("001") else "def0"
+                self.respond(200, {"extractor": "gallery-dl", "kind": "playlist", "title": "Synthetic chapter",
+                                   "entries": [{"index": i + 1, "title": f"Page {i + 1}", "selection_id": letter * 64}
+                                               for i, letter in enumerate(letters)],
+                                   "offset": 0, "has_more": False, "next_offset": None})
+            elif (isinstance(data, dict) and data.get("url") == "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
+                    and data.get("engine") == "gallery-dl" and data.get("offset") == 0
+                    and data.get("max_entries") == 24 and set(data) == {"url", "engine", "max_entries", "offset"}):
+                self.respond(200, {"extractor": "gallery-dl", "kind": "playlist", "title": "Synthetic chapter",
+                                   "entries": [{"index": 1, "title": "Page 1", "selection_id": "a"*64},
+                                               {"index": 2, "title": "Page 2", "selection_id": "b"*64}],
+                                   "offset": 0, "has_more": False, "next_offset": None})
+            elif data == {"url": "https://example.test/album", "engine": "gallery-dl",
                         "max_entries": 2, "offset": 100}:
                 self.respond(200, {"extractor": "gallery-dl", "kind": "playlist",
                                    "entries": [{"index": 101, "title": "First"},
@@ -136,11 +315,69 @@ class Handler(BaseHTTPRequestHandler):
             elif data == {"url": "https://example.test/old-core", "engine": "gallery-dl",
                           "max_entries": 2}:
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
-            elif data == {"url": "https://example.test/video", "max_entries": 2}:
+            elif data == {"url": "https://example.test/video", "max_entries": 2, "owner_id": "alice"}:
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
+            elif (isinstance(data, dict) and data.get("url") == "https://provided-fixture.example/media"
+                  and data.get("owner_id") == "alice" and data.get("engine", "yt-dlp") == "yt-dlp"):
+                # The native gateway must select the matching personal cookie
+                # if present, without revealing administrator coverage.
+                personal = _COOKIE_PREFIX + _PROVIDED_COOKIE_HOST + ".txt"
+                with _STATE_LOCK:
+                    has_personal = personal in _COOKIE_RECORDS
+                    has_shared = _PROVIDED_COOKIE_HOST in _PROVIDED_COOKIE_RECORDS
+                # The additive opt-in may now accompany a correctly scoped personal cookie.
+                # This generic fixture must still return its normal video result.
+                correct = (data.get("cookies_file") == personal) if has_personal else "cookies_file" not in data
+                correct = correct and type(data.get("allow_original_fallback", False)) is bool
+                if not correct:
+                    self.respond(422, {"detail": "Incorrect synthetic credential selection",
+                                       "reason_code": "could_not_check"})
+                elif has_personal or has_shared:
+                    self.respond(200, {"kind": "video", "extractor": "Generic", "title": "Synthetic covered clip",
+                                       "entries": [], "subtitle_languages": [],
+                                       "formats": [{"format_id": "fixture", "vcodec": "h264", "acodec": "aac"}]})
+                else:
+                    self.respond(422, {"detail": "Synthetic protected source",
+                                       "reason_code": "cookie_auth_required"})
+            elif (isinstance(data, dict) and set(data) == {"url", "owner_id", "max_entries", "offset", "allow_original_fallback"}
+                  and data.get("owner_id") == "alice"
+                  and data.get("url") == "https://www.instagram.com/p/ABC_123/"
+                  and data.get("offset") == 0 and data.get("allow_original_fallback") is True
+                  and data.get("max_entries") in (2, 24)):
+                self.respond(200, {"kind": "original", "extractor": "cobalt",
+                                   "original_item_count": 2, "entries": [], "formats": [],
+                                   "has_more": False, "private_marker": "synthetic-transport-must-not-leak"})
+            elif (isinstance(data, dict) and data.get("owner_id") == "alice"
+                  and data.get("url") == "https://example.org/fixture-first-auth"
+                  and data.get("engine", "yt-dlp") == "yt-dlp"):
+                self.respond(422, {"detail": "Synthetic exact-source 401",
+                                   "reason_code": "cookie_auth_required"})
             else:
                 self.respond(422, {"detail": "Unsupported preview fixture",
                                    "reason_code": "could_not_check"})
+            return
+        if self.path == "/api/v1/cookie-remedy":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192:
+                    raise ValueError("Invalid length")
+                data = json.loads(self.rfile.read(size))
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "Invalid remedy fixture"})
+                return
+            if (isinstance(data, dict) and data.get("owner_id") == "alice"
+                    and set(data) == {"owner_id", "url", "engine"}
+                    and (data.get("engine"), data.get("url")) in {
+                        ("n-m3u8dl-re", "https://example.org/fixture.mpd"),
+                        ("n-m3u8dl-re", "https://example.org/fixture-protected.mpd"),
+                        ("yt-dlp", "https://example.org/fixture-protected-video"),
+                        ("streamlink", "https://www.twitch.tv/synthetic_fixture"),
+                        ("streamlink", "https://www.twitch.tv/synthetic_auth_fixture"),
+                    }):
+                self.respond(200, {"required": data["url"] not in {
+                    "https://example.org/fixture.mpd", "https://www.twitch.tv/synthetic_fixture"}})
+            else:
+                self.respond(422, {"detail": "Unsupported remedy fixture"})
             return
         if self.path == "/api/v1/direct-metadata":
             # Signed gateway fixture only. Never perform external HTTP here.
@@ -173,6 +410,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Unscoped job")
             if not data.get("delivery", {}).get("app_password"):
                 raise ValueError("Missing WebDAV password")
+            if data.get("engine") == "telegram":
+                delivery = data["delivery"]
+                if (data.get("url") != "https://t.me/fixture_channel/123"
+                        or data.get("submission_id") != "8f07d4f4-e52a-4b70-892b-ced96dd9d000"
+                        or data.get("overrides") != {}
+                        or delivery.get("mode") != "webdav"
+                        or delivery.get("username") != "alice"
+                        or delivery.get("folder") != "Downloads"
+                        or not str(delivery.get("webdav_url", "")).endswith("/remote.php/dav/files/alice")):
+                    raise ValueError("Invalid signed Telegram fixture submission")
         except (ValueError, AttributeError, TypeError):
             self.respond(422, {"detail": "Invalid user-scoped test job"})
             return
@@ -205,7 +452,45 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.path[len(prefix):]
 
+    def _provided_cookie_fixture_mutation(self, method):
+        if self.headers.get("X-API-Key") != os.environ["MOCK_CORE_TOKEN"]:
+            self.respond(401, {"detail": "Not authenticated"})
+            return
+        if any(self.headers.get(header) for header in (
+            "Authorization", "Cookie", "AUTHORIZATION-APP-API",
+        )):
+            self.respond(400, {"detail": "Browser credentials reached core"})
+            return
+        if method == "PUT":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError
+                data = json.loads(self.rfile.read(size))
+                if set(data) != {"content_base64"}:
+                    raise ValueError
+                raw = base64.b64decode(data["content_base64"], validate=True)
+                if not raw.startswith(b"# Netscape HTTP Cookie File") or len(raw) > 2048:
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                self.respond(422, {"detail": "Invalid provision fixture"})
+                return
+            with _STATE_LOCK:
+                _PROVIDED_COOKIE_RECORDS.add(_PROVIDED_COOKIE_HOST)
+            self.respond(200, {"hostname": _PROVIDED_COOKIE_HOST, "stored": True})
+        else:
+            with _STATE_LOCK:
+                existed = _PROVIDED_COOKIE_HOST in _PROVIDED_COOKIE_RECORDS
+                _PROVIDED_COOKIE_RECORDS.discard(_PROVIDED_COOKIE_HOST)
+            if existed:
+                self.respond(200, {"hostname": _PROVIDED_COOKIE_HOST, "deleted": True})
+            else:
+                self.respond(404, {"detail": "No provision fixture"})
+
     def do_PUT(self) -> None:
+        if self.path == _PROVIDED_COOKIE_ROUTE:
+            self._provided_cookie_fixture_mutation("PUT")
+            return
         if self.path in _SERVICE_ROUTES:
             if self.headers.get("X-API-Key") != os.environ["MOCK_CORE_TOKEN"]:
                 self.respond(401, {"detail": "Not authenticated"})
@@ -254,15 +539,18 @@ class Handler(BaseHTTPRequestHandler):
         # Retain metadata only, never the supplied value.
         with _STATE_LOCK:
             _COOKIE_RECORDS[name] = record
-        self.respond(200, record)
+        self.respond(200, {**record, "stored": True})
 
     def do_DELETE(self) -> None:
+        if self.path == _PROVIDED_COOKIE_ROUTE:
+            self._provided_cookie_fixture_mutation("DELETE")
+            return
         name = self._cookie_fixture_name()
         if name is None:
             return
         with _STATE_LOCK:
             _COOKIE_RECORDS.pop(name, None)
-        self.respond(200, {"deleted": True})
+        self.respond(200, {"deleted": True, "filename": name})
 
     def respond(self, status: int, data: object) -> None:
         payload = json.dumps(data).encode()

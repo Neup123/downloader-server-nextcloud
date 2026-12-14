@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telegram connection — Downloader settings prototype</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+:root{color-scheme:light;--surface:#fff;--page:#f5f7f9;--ink:#202c35;--muted:#526878;--line:#d5dde5;--focus:#147ac3;--soft:#edf5fa}
+html[data-theme=dark]{color-scheme:dark;--surface:#202b34;--page:#131c23;--ink:#edf5fc;--muted:#b1c1cc;--line:#465866;--focus:#8fd8ff;--soft:#324755}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+.surface{background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.muted{color:var(--muted)}.notice{background:var(--soft);border-radius:8px;padding:.7rem 1rem}
+button,input,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.control{border:1px solid var(--line);border-radius:8px;padding:.55rem .7rem;min-height:44px;background:var(--surface);color:var(--ink);max-width:100%}
+.primary{min-height:44px;background:#00679e;color:#fff;padding:.6rem 1rem;border-radius:8px;font-weight:650}
+.row-field{display:grid;grid-template-columns:9rem minmax(0,20rem);align-items:center;gap:.65rem}
+[hidden]{display:none!important}
+@media(max-width:480px){.row-field{grid-template-columns:minmax(0,1fr);gap:.2rem}}
+</style>
+</head>
+<body>
+<header class="surface rounded-none">
+<div class="mx-auto max-w-4xl flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+<div><strong>Nextcloud</strong><div class="muted text-xs">Settings / Downloader</div></div>
+<div class="flex gap-2"><button class="control" id="direction" type="button" aria-label="Toggle right-to-left layout" title="Toggle right-to-left layout">LTR</button><button class="control" id="theme" type="button" aria-label="Switch light or dark theme" title="Switch light or dark theme">◐</button></div>
+</div></header>
+<main class="mx-auto max-w-4xl px-4 py-5 space-y-4">
+<div class="notice text-sm"><strong>Design preview.</strong> Use the example details only; no real connection is made.</div>
+<div class="flex flex-wrap gap-3 items-center">
+<label for="role" class="muted">Preview as</label>
+<select id="role" class="control"><option value="user">Regular user</option><option value="admin">Administrator</option></select>
+<label class="flex items-center gap-2 text-sm"><input id="require-2fa" type="checkbox" checked> Simulate two-step verification</label>
+</div>
+<section class="surface p-4 md:p-6 space-y-4" aria-labelledby="heading" id="connection">
+<div><h1 class="text-xl font-semibold" id="heading">Telegram connection</h1><p id="subtitle" class="muted mt-1">Download Telegram posts you have permission to access. Optional for other downloads.</p></div>
+<div id="admin-warning" class="notice text-sm" hidden>Your account covers public posts for users without a connection. Private posts require their own account. Telegram may limit or suspend your account for its activity.</div>
+<div id="feedback" role="status" aria-live="polite" class="text-sm muted">Not connected</div>
+<form id="credentials" class="space-y-3" autocomplete="off">
+<div class="space-y-1" id="credential-guide"><p class="font-medium">1. Get your Telegram app credentials</p><p class="text-sm">Sign in to <a id="telegram-portal" class="underline" href="https://my.telegram.org/" target="_blank" rel="noopener noreferrer">Telegram API development tools ↗</a>, open API development tools, and copy the API ID and API hash.</p><p class="font-medium pt-2">2. Enter your credentials and phone number</p></div>
+<div class="row-field"><label for="api-id">API ID</label><input id="api-id" class="control" value="12345" readonly aria-readonly="true"></div>
+<div class="row-field"><label for="api-hash">API hash</label><input id="api-hash" class="control" type="password" value="00000000000000000000000000000000" readonly aria-readonly="true"></div>
+<div class="row-field"><label for="phone">Phone number</label><input id="phone" class="control" type="tel" value="+10000000000" readonly aria-readonly="true"></div>
+<button class="primary" type="submit">Request login code</button>
+</form>
+<form id="code-step" class="space-y-3" hidden autocomplete="off">
+<p>3. Confirm your Telegram login</p>
+<div class="row-field"><label for="code">Login code</label><input id="code" class="control" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="00000" required></div>
+<p class="text-sm muted">Demo code: 00000</p>
+<div class="flex flex-wrap gap-2"><button class="primary" type="submit">Verify code</button><button type="button" class="control cancel">Cancel</button></div>
+</form>
+<form id="password-step" class="space-y-3" hidden autocomplete="off">
+<p>Two-step verification is enabled for this example account.</p>
+<div class="row-field"><label for="password">Demo password</label><input id="password" class="control" type="password" value="demo-only" readonly aria-readonly="true"></div>
+<div class="flex flex-wrap gap-2"><button class="primary" type="submit">Connect account</button><button type="button" class="control cancel">Cancel</button></div>
+</form>
+<div id="connected" class="space-y-2" hidden>
+<p><strong>Connection saved</strong> <span class="muted text-sm">— demo only</span></p>
+<p class="text-sm muted">The real account session is stored encrypted and is never displayed here.</p>
+<button type="button" class="control" id="disconnect">Disconnect account</button>
+</div>
+<div id="confirm" class="notice space-y-2" hidden>
+<p>Stop new downloads using this account? You can also revoke the session in Telegram Settings → Devices.</p>
+<div class="flex flex-wrap gap-2"><button type="button" class="primary" id="confirm-remove">Disconnect</button><button type="button" class="control" id="keep">Keep connection</button></div>
+</div>
+</section>
+</main>
+<aside class="mx-auto max-w-4xl px-4 pb-5" aria-label="Prototype review tools">
+<details id="review-tools" class="muted text-sm">
+<summary class="cursor-pointer py-2">Review only: test the download dialog</summary>
+<section class="surface p-4 md:p-6 space-y-3 mt-2" aria-labelledby="link-heading">
+<h2 class="text-lg font-semibold" id="link-heading">Simulated download dialog</h2>
+<p class="text-sm">This tests the effect of connecting an account. It is not part of Telegram settings.</p>
+<div class="row-field"><label for="link-kind">Example link</label><select class="control" id="link-kind"><option value="public">Telegram public post</option><option value="private">Telegram private channel post</option><option value="ordinary">Ordinary supported video</option></select></div>
+<p class="text-sm" id="hint"></p>
+<button class="primary" id="download" type="button">Download</button>
+<p class="muted text-sm" id="download-result" role="status"></p>
+</section>
+</details>
+</aside>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const demo={user:false,admin:false};
+let phase='idle',busy=false,requestGeneration=0;
+const role=()=>byId('role').value;
+const owns=()=>demo[role()];
+function render(){
+ const admin=role()==='admin';
+ byId('heading').textContent=admin?'Provide Telegram for all users':'Telegram connection';
+ byId('subtitle').textContent=admin?'Cover public Telegram posts for other users. Optional.':'Download Telegram posts you have permission to access. Optional for other downloads.';
+ byId('admin-warning').hidden=!admin;
+ byId('credentials').hidden=phase!=='idle'||owns();
+ byId('code-step').hidden=phase!=='code';
+ byId('password-step').hidden=phase!=='password';
+ byId('connected').hidden=phase!=='idle'||!owns();
+ byId('confirm').hidden=phase!=='confirm';
+ byId('credentials').querySelector('button').disabled=busy;
+ byId('role').disabled=busy;
+ if(busy)byId('feedback').textContent='Working…';
+ else if(phase==='idle')byId('feedback').textContent=owns()?'Connection saved':'Not connected';
+ else if(phase==='code')byId('feedback').textContent='Login code requested';
+ else if(phase==='password')byId('feedback').textContent='Second step required';
+ else byId('feedback').textContent='Confirm disconnect';
+ const kind=byId('link-kind').value;
+ const covered=kind==='ordinary'||owns()||(kind==='public'&&demo.admin);
+ byId('hint').replaceChildren();
+ byId('download').hidden=!covered;
+ if(!covered){
+  byId('hint').append(document.createTextNode(kind==='private'?'Private Telegram posts need your own connection — connect it ':'Telegram posts need a connected account — connect it '));
+  const link=document.createElement('a');link.textContent='here';link.href='#connection';link.className='underline';link.addEventListener('click',()=>byId('credentials').querySelector('button').focus());byId('hint').append(link,document.createTextNode('.'));
+ }else byId('hint').textContent='Ready to download the example.';
+}
+function reset(){requestGeneration++;busy=false;phase='idle';byId('code').value='';byId('download-result').textContent='';render();}
+byId('role').addEventListener('change',reset);
+byId('link-kind').addEventListener('change',()=>{byId('download-result').textContent='';render();});
+byId('credentials').addEventListener('submit',e=>{e.preventDefault();if(busy)return;busy=true;render();const generation=++requestGeneration;setTimeout(()=>{if(generation!==requestGeneration)return;busy=false;phase='code';render();byId('code').focus();},250);});
+byId('code-step').addEventListener('submit',e=>{e.preventDefault();const valid=byId('code').value==='00000';byId('code').value='';if(!valid){phase='idle';render();byId('feedback').textContent='Example code was not accepted. Request a new code.';return;}if(byId('require-2fa').checked){phase='password';render();byId('password').focus();}else{demo[role()]=true;reset();}});
+byId('password-step').addEventListener('submit',e=>{e.preventDefault();demo[role()]=true;reset();});
+document.querySelectorAll('.cancel').forEach(button=>button.addEventListener('click',reset));
+byId('disconnect').addEventListener('click',()=>{phase='confirm';render();byId('confirm-remove').focus();});
+byId('keep').addEventListener('click',reset);
+byId('confirm-remove').addEventListener('click',()=>{demo[role()]=false;reset();});
+byId('download').addEventListener('click',()=>{byId('download-result').textContent='Example download submitted (simulation only).';});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&phase!=='idle')reset();});
+byId('theme').addEventListener('click',()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';});
+byId('direction').addEventListener('click',()=>{document.documentElement.dir=document.documentElement.dir==='rtl'?'ltr':'rtl';byId('direction').textContent=document.documentElement.dir.toUpperCase();});
+render();
+</script>
+</body></html>

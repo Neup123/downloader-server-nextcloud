@@ -50,6 +50,81 @@ def _saved_destination_route_overrides(value: Any) -> dict[str, str]:
             continue
     return valid
 
+CHAPTER_CBZ_CAPABILITY = "selected-chapter-cbz-v1"
+
+
+def mangadex_source_id(url: str, *, chapter: bool) -> str | None:
+    # Gateway admission mirrors the narrow Core route; Core independently
+    # revalidates the exact source and saved engine settings.
+    if not isinstance(url, str):
+        return None
+    try:
+        source = urlsplit(url)
+        if (source.scheme != "https"
+                or source.netloc not in {"mangadex.org", "www.mangadex.org"}
+                or source.query or source.fragment):
+            return None
+        uuid_pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        pattern = (rf"/chapter/({uuid_pattern})/?" if chapter
+                   else rf"/(?:title|manga)/({uuid_pattern})(?:/[^/?#]+)?/?")
+        match = re.fullmatch(pattern, source.path)
+        return match.group(1) if match else None
+    except (ValueError, TypeError):
+        return None
+
+
+def mangadex_chapter_source(url: str) -> bool:
+    return mangadex_source_id(url, chapter=True) is not None
+
+
+def chapter_directory_response(result: Any, *, offset: int, count: int) -> dict:
+    """Expose only the unresolved public chapter contract from a trusted Core."""
+    def invalid():
+        return HTTPException(status_code=502, detail="Chapter directory is unavailable on the download server")
+
+    def label(value: Any) -> bool:
+        return (isinstance(value, str) and 0 < len(value) <= 500
+                and "://" not in value and not any(ord(ch) < 32 for ch in value))
+
+    if (not isinstance(result, dict) or result.get("kind") != "chapters"
+            or result.get("extractor") != "gallery-dl" or not label(result.get("title"))
+            or type(result.get("offset")) is not int or result["offset"] != offset
+            or type(result.get("max_entries")) is not int or result["max_entries"] != count
+            or type(result.get("has_more")) is not bool
+            or not isinstance(result.get("entries"), list) or len(result["entries"]) > count):
+        raise invalid()
+    expected_next = offset + count if result["has_more"] else None
+    if (result.get("next_offset") != expected_next
+            or (expected_next is not None and type(result["next_offset"]) is not int)):
+        raise invalid()
+    rows = []
+    previous = offset
+    seen = set()
+    for entry in result["entries"]:
+        if not isinstance(entry, dict):
+            raise invalid()
+        index, source, pages = entry.get("index"), entry.get("chapter_source"), entry.get("chapter_page_count")
+        child = mangadex_source_id(source, chapter=True)
+        if (type(index) is not int or not previous < index <= offset + count
+                or not child or child in seen or source != f"https://mangadex.org/chapter/{child}"
+                or type(pages) is not int or pages <= 0 or not label(entry.get("title"))
+                or entry.get("selection_id") is not None):
+            raise invalid()
+        seen.add(child)
+        previous = index
+        row = {"index": index, "title": entry["title"], "chapter_source": source,
+               "chapter_page_count": pages}
+        timestamp = entry.get("timestamp")
+        if timestamp is not None:
+            if type(timestamp) is not int or not 0 <= timestamp <= 253402300799:
+                raise invalid()
+            row["timestamp"] = timestamp
+        rows.append(row)
+    return {"kind": "chapters", "extractor": "gallery-dl", "title": result["title"],
+            "offset": offset, "max_entries": count, "entries": rows,
+            "has_more": result["has_more"], "next_offset": expected_next}
+
+
 ENGINES = frozenset({"yt-dlp", "aria2c", "gallery-dl", "generic", "you-get", "svtplay-dl", "get-sauce"})
 # Recording is an explicit preview-advertised capability, not a configurable engine preference.
 RECORDING_QUALITIES = frozenset({"best", "1080p", "720p", "480p"})
@@ -92,6 +167,47 @@ def validate_folder(folder: str) -> str:
 
 def parse_entitlements(value: str | None) -> set[str]:
     return {part.strip() for part in re.split(r"[,\n\r]+", value or "") if part.strip()}
+
+
+async def entitlement_directory(admin: UserContext, kind: str) -> set[str]:
+    """One exact-ID directory source for search and grant validation."""
+    if kind not in {"user", "group"}:
+        raise HTTPException(status_code=422, detail="Invalid directory kind")
+    try:
+        # nc_py_api 0.30.3 exposes these provisioning list methods in
+        # NextcloudApp mode; the default unpaginated request lists IDs.
+        directory = (await admin.nc.users.get_list() if kind == "user"
+                     else await admin.nc.users_groups.get_list())
+        if not isinstance(directory, list) or any(
+            not isinstance(identity, str) or not identity for identity in directory
+        ):
+            raise ValueError("Invalid directory response")
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not verify Nextcloud {kind} IDs. No changes saved; retry when the directory is available.",
+        ) from None
+    return set(directory)
+
+
+async def validate_entitlement_patch(admin: UserContext, patch: dict[str, str]) -> None:
+    """Verify every proposed grant against the signed administrator's directory.
+
+    Blank lists revoke grants and do not require a working directory. Exact
+    IDs, not case-insensitive matches or display names, are authoritative.
+    Never write either setting if the directory is unavailable or any ID is
+    unknown. The existing entitlement enforcement remains unchanged.
+    """
+    for key, kind in (("allowed_users", "user"), ("allowed_groups", "group")):
+        ids = parse_entitlements(patch.get(key))
+        if not ids:
+            continue
+        missing = sorted(ids.difference(await entitlement_directory(admin, kind)))
+        if missing:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown Nextcloud {kind} IDs: {', '.join(missing)}. No changes saved.",
+            )
 
 
 async def entitlement(nc: AsyncNextcloudApp, user_id: str) -> bool:
@@ -440,6 +556,22 @@ def nextcloud_webdav_base(nc: AsyncNextcloudApp) -> str:
     return origin.rstrip("/") + "/remote.php/dav"
 
 
+def remote_torrent_source(value: Any) -> bool:
+    if not isinstance(value, str) or not 8 <= len(value) <= 4096:
+        return False
+    try:
+        parts = urlsplit(value)
+        return bool(parts.scheme in ("http", "https") and parts.hostname and
+                    parts.username is None and parts.password is None and not parts.fragment and
+                    parts.path.lower().endswith(".torrent"))
+    except ValueError:
+        return False
+
+
+def torrent_metadata_digest(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
 async def job_submission(
     context: UserContext, data: dict[str, Any],
 ) -> dict[str, Any]:
@@ -475,11 +607,18 @@ async def job_submission(
                      else prefs["destination_folder"])
     folder = validate_folder(target_folder)
     engine = data.get("engine", "auto")
-    if engine not in ENGINES and engine not in {"auto", "streamlink", "n-m3u8dl-re", "bbdown"}:
+    if engine not in ENGINES and engine not in {"auto", "streamlink", "n-m3u8dl-re", "bbdown", "telegram"}:
         raise HTTPException(status_code=422, detail="Unsupported engine")
     options = data.get("overrides", {})
     if not isinstance(options, dict) or len(json.dumps(options)) > 16000:
         raise HTTPException(status_code=422, detail="Invalid engine overrides")
+    if "torrent_metadata_sha256" in options:
+        if (engine != "aria2c" or not remote_torrent_source(source)
+                or not torrent_metadata_digest(options["torrent_metadata_sha256"])):
+            raise HTTPException(status_code=422, detail="Invalid torrent metadata identity")
+    if engine == "telegram":
+        if options or "audio_only" in data or "quality" in data:
+            raise HTTPException(status_code=422, detail="Telegram posts do not accept download overrides")
     if engine == "streamlink":
         if (content_type != "video" or set(options) != {"quality"}
                 or not isinstance(options.get("quality"), str)
@@ -505,10 +644,15 @@ async def job_submission(
                 or "audio_only" in data or "quality" in data):
             raise HTTPException(status_code=422, detail="Invalid Bilibili part selection")
     gallery_identity_selection = "gallery_item_ids" in options
+    pack_cbz = "gallery_pack_cbz" in options
+    chapter = content_type == "manga" and mangadex_chapter_source(source)
+    if pack_cbz and (not gallery_identity_selection or not chapter or options["gallery_pack_cbz"] is not True):
+        raise HTTPException(status_code=422, detail="Invalid chapter archive selection")
     if gallery_identity_selection:
         identities = options["gallery_item_ids"]
-        if (engine != "gallery-dl" or content_type != "images"
-                or set(options) != {"gallery_item_ids"}
+        expected_keys = {"gallery_item_ids", "gallery_pack_cbz"} if pack_cbz else {"gallery_item_ids"}
+        if (engine != "gallery-dl" or (content_type != "images" and not chapter)
+                or set(options) != expected_keys
                 or not isinstance(identities, list) or not 1 <= len(identities) <= 200
                 or any(not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
                        for value in identities)
@@ -517,6 +661,8 @@ async def job_submission(
         # Identity preview is unauthenticated. Never mix saved settings,
         # site cookies, proxies or other extractor filters with its selection.
         options = {"gallery_item_ids": sorted(identities)}
+        if pack_cbz:
+            options["gallery_pack_cbz"] = True
     # The dialog's explicit mode/quality must be represented by the actual
     # yt-dlp format sent to Core, not cosmetic client-only controls. The
     # signed ExApp accepts mode metadata and validates it before stripping
@@ -539,8 +685,11 @@ async def job_submission(
     # newer Core versions reject ineffective settings instead of ignoring them.
     if engine == "auto" and source.lower().startswith("magnet:"):
         engine = "aria2c"
-    chosen = {} if gallery_identity_selection or engine in {"streamlink", "n-m3u8dl-re", "bbdown"} else prefs["engine_settings"].get(engine, {})
+    chosen = {} if gallery_identity_selection or engine in {"streamlink", "n-m3u8dl-re", "bbdown", "telegram"} else prefs["engine_settings"].get(engine, {})
     overrides = {**chosen, **options}
+    # Metadata identity is bound to an individual preview, never a saved preference.
+    if "torrent_metadata_sha256" not in options:
+        overrides.pop("torrent_metadata_sha256", None)
     if engine == "aria2c":
         saved_options = chosen.get("options", {})
         request_options = options.get("options", {})
@@ -558,6 +707,10 @@ async def job_submission(
             key: value for key, value in {**saved_options, **request_options}.items()
             if key not in ARIA2_LEGACY_MANAGED_OPTIONS
         }
+    if (engine == "aria2c" and remote_torrent_source(source)
+            and overrides.get("options", {}).get("select-file")
+            and not torrent_metadata_digest(overrides.get("torrent_metadata_sha256"))):
+        raise HTTPException(status_code=422, detail="Inspect the torrent file list before selecting files")
     # Replace user-visible cookie filenames with the own user's opaque core key.
     for option in ("cookies_file",):
         if overrides.get(option):

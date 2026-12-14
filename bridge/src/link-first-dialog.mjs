@@ -1,4 +1,7 @@
-import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
+import {isMangaTitle,directoryPage,createChapterPicker} from './chapter-picker.mjs';
+import {previewDay,filterLoadedRows} from './preview-filters.mjs';
+import {appendCookieRequirementHint} from './cookie-remedy.mjs';
+import {filesJobRequest, isTelegramSource, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION, mediaPlaylistIndices, torrentFileIndices, remoteTorrentSource} from './files-dialog-payload.mjs';
 import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
 const PAGE = 24;
@@ -29,6 +32,11 @@ export function rawManifestAvailable(inventory) {
   return Array.isArray(inventory)&&inventory.some(row=>row?.name==='n-m3u8dl-re'
     &&row.installed===true&&row.enabled===true&&row.available===true);
 }
+export function audioPlaylistPreview(preview) {
+  return preview?.kind==='playlist'&&preview.playlist_media_kind==='audio'&&
+    preview.offset===0&&preview.has_more===false&&Array.isArray(preview.entries)&&preview.entries.length>0&&
+    (preview.entry_count==null||preview.entry_count===preview.entries.length);
+}
 export function bbdownPlaylistPreview(preview) {
   return preview?.kind==='playlist' && preview.extractor==='BiliBili' &&
     preview.bbdown_engine==='bbdown' && Array.isArray(preview.entries) && preview.entries.length>0 &&
@@ -55,8 +63,10 @@ export function classifyPreview(url, preview) {
   if (looksLikeDirectFile(input)) return 'direct';
   if (!preview || typeof preview !== 'object') return 'unsupported';
   if (preview.kind === 'direct') return 'direct';
+  if (preview.kind === 'original') return Number.isInteger(preview.original_item_count)
+    && preview.original_item_count>=1 && preview.original_item_count<=20 ? 'original' : 'unsupported';
   if (preview.kind === 'playlist' && Array.isArray(preview.entries)) {
-    if(preview.extractor==='gallery-dl')return galleryPreviewIsSelectable(preview)?'gallery':'unsupported';
+    if(preview.extractor==='gallery-dl')return galleryPreviewIsSelectable(preview)?(preview.chapter_cbz===true?'manga':'gallery'):'unsupported';
     const path = new URL(input).pathname;
     if (MANGA.test(path)) return 'manga';
     if (GALLERY.test(path)) return 'gallery';
@@ -96,6 +106,7 @@ export function classifyLinkFailure(input, failure = null) {
     case 'unsupported_domain':
     case 'item_not_found':
     case 'not_media':
+    case 'cookie_auth_required':
     case 'could_not_check':
       return failure.reasonCode;
     default: return 'could_not_check';
@@ -356,12 +367,13 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
 
   let closed=false, generation=0, timer=0;
   let kind='unsupported', preview=null, choices=[], selected=new Set(), limit=Infinity;
-  let previewNextOffset=null, playlistAutoSelect=true, torrentSource='none', manifestFiles=[];
+  let previewNextOffset=null, playlistAutoSelect=true, torrentSource='none', torrentDigest, manifestFiles=[];
   let quality=null, audioOnly=null, subtitles=null, subtitleLanguage=null, container=null;
   let subtitleLanguagesAvailable=false;
-  let cbz=null, pageChoice=null, filter=null;
+  let cbz=null, pageChoice=null, filter=null, dateFrom=null, dateTo=null, dateFrame=null, bulkCheck=null, audioCollection=false;
   let observation=null, currentUrl='', busy=false, headBusy=false;
   let lastSubmissionPayload=null, lastSubmissionId=null;
+  let chapterPicker=null;const batchIds=new Map();
   let filesConnection='checking';
   function explainFilesConnection(text){
     connectionHelp.replaceChildren(e('p',text));
@@ -389,23 +401,53 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     return {default_video_quality:'best',default_audio_quality:'best'};
   });
-  const close=()=>{closed=true;generation++;clearTimeout(timer);observation?.disconnect();dialog.remove();};
+  const close=()=>{closed=true;generation++;clearTimeout(timer);observation?.disconnect();chapterPicker?.dispose();dialog.remove();};
   dialog.addEventListener('close',close,{once:true});
   const message=(text)=>{status.textContent=text;status.hidden=!text;};
-  const identityGallery=()=>kind==='gallery'&&preview?.extractor==='gallery-dl';
-  const available=()=>!busy && !headBusy && filesConnection==='ready' && kind!=='unsupported' && (kind!=='torrent'||torrentSource==='magnet') && !(kind==='manga' && cbz?.checked);
+  function showCookieRequirement(value) {
+    const generateUrl=path=>window.OC?.generateUrl ? window.OC.generateUrl(path) : path;
+    status.replaceChildren();
+    appendCookieRequirementHint(status,value,generateUrl);
+    status.hidden=false;
+  }
+  function showTelegramRequirement(){
+    const generateUrl=path=>globalThis.window?.OC?.generateUrl ? globalThis.window.OC.generateUrl(path) : path;
+    const link=e('a',t('downloader_bridge', 'here'));
+    link.href=generateUrl('/settings/user/downloader')+'#downloader-telegram-personal';
+    status.replaceChildren(document.createTextNode(t('downloader_bridge', 'This Telegram post needs a connected account. Connect it')+' '),link,document.createTextNode('.'));
+    status.hidden=false;
+  }
+  const identityGallery=()=>preview?.extractor==='gallery-dl'&&(kind==='gallery'||(kind==='manga'&&preview.chapter_cbz===true));
+  function wholePlaylistSelected(){
+    if(kind!=='playlist'||bbdownPlaylistPreview(preview)||!playlistAutoSelect||!choices.length||
+      !choices.every(row=>selected.has(row.index)))return false;
+    if(previewNextOffset!==null)return true;
+    try{mediaPlaylistIndices([...selected]);return false;}catch{return true;}
+  }
+  const available=()=>!busy && !headBusy && filesConnection==='ready' && kind!=='unsupported' && (kind!=='torrent'||torrentSource!=='none') && !(kind==='manga' && cbz?.checked&&!identityGallery());
   function refreshSubmit(){
     const count=details.querySelector('.dl-picker-count');
     let validIdentity=true;
     if(identityGallery()&&selected.size){
       try{selectedGalleryIdentities(choices,selected);}catch{validIdentity=false;}
     }
+    let validPlaylist=true;
+    if(!identityGallery()&&['playlist','channel','gallery','manga'].includes(kind)&&selected.size&&!wholePlaylistSelected()){
+      try{mediaPlaylistIndices([...selected]);}catch{validPlaylist=false;}
+    }
+    if(kind==='torrent'&&selected.size){
+      try{torrentFileIndices([...selected]);}catch{validPlaylist=false;}
+      if(count&&!validPlaylist)count.textContent+=' · '+t('downloader_bridge', 'Select fewer separate items.');
+    }
     if(count && kind!=='torrent'){
       count.textContent=previewSelectionSummary(choices,selected);
+      if(wholePlaylistSelected())count.textContent=t('downloader_bridge','All playlist items, including unloaded entries. Loaded selection: {summary}',{summary:count.textContent});
+      else if(kind==='playlist'&&previewNextOffset!==null&&!bbdownPlaylistPreview(preview))count.textContent=t('downloader_bridge','Selected loaded items only: {summary}',{summary:count.textContent});
+      if(!validPlaylist)count.textContent+=' · '+t('downloader_bridge','Select fewer separate items or choose the whole playlist.');
       if(!validIdentity)count.textContent+=' · '+t('downloader_bridge', 'Select up to {limit} distinct files.', {limit:localizedNumber(MAX_GALLERY_SELECTION)});
     }
-    download.disabled=!available() || !validIdentity || (['playlist','channel','gallery','manga','torrent'].includes(kind) && selected.size===0);
-    buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource!=='magnet');
+    download.disabled=!available() || !validIdentity || !validPlaylist || (kind==='manga-series'&&!chapterPicker?.canSubmit()) || (['playlist','channel','gallery','manga','torrent'].includes(kind) && selected.size===0);
+    buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource==='none');
   }
   function mediaControls(settingsValue, soundOnly=false, checkbox=true, recording=false) {
     const media=e('div','','dl-media-row');
@@ -485,16 +527,38 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     advanced.append(optionsRow);
     return advanced;
   }
+  function visibleRows(type){
+    return filterLoadedRows(choices,filter?.value||'',dateFrom?.value||'',dateTo?.value||'',limit,
+      {newestFirst:type==='channel'||type==='gallery'});
+  }
+  function updateBulk(type){
+    if(!bulkCheck)return;
+    const scope=type==='playlist'?choices:visibleRows(type);
+    const checked=scope.filter(row=>selected.has(row.index)).length;
+    const allLoaded=scope.length>0&&checked===scope.length;
+    // Manually rechecking visible rows does not opt into unseen playlist entries.
+    const loadedOnly=type==='playlist'&&!bbdownPlaylistPreview(preview)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded;
+    bulkCheck.checked=allLoaded&&!loadedOnly;
+    bulkCheck.indeterminate=loadedOnly||(checked>0&&checked<scope.length);
+  }
   function drawRows(containerNode, type) {
     observation?.disconnect();
     containerNode.replaceChildren();
-    const filterText=(filter?.value||'').toLowerCase();
-    const matching=choices.filter(row=>row.title.toLowerCase().includes(filterText)).slice(0,limit);
+    const matching=visibleRows(type);
+    if(dateFrame){
+      dateFrame.hidden=!choices.some(row=>previewDay(row));
+      dateFrame.style.display=dateFrame.hidden?'none':'';
+    }
+    updateBulk(type);
     if(!matching.length)containerNode.append(e('p',t('downloader_bridge', 'No entries match the current filter.'),'dl-muted'));
     for(const row of matching){
       const card=e('label','',type==='playlist'?'dl-playlist-item':'dl-grid-item');
       const check=e('input');check.type='checkbox';check.checked=selected.has(row.index);
-      check.addEventListener('change',()=>{check.checked?selected.add(row.index):selected.delete(row.index);refreshSubmit();});
+      check.addEventListener('change',()=>{
+        if(check.checked)selected.add(row.index);
+        else{selected.delete(row.index);if(type==='playlist')playlistAutoSelect=false;}
+        updateBulk(type);refreshSubmit();
+      });
       const media=e('span','','dl-entry-media');
       if(row.thumbnail){
         const img=e('img'); img.src=row.thumbnail; img.alt=''; img.loading='lazy';
@@ -515,7 +579,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       }
       containerNode.append(card);
     }
-    if(previewNextOffset!==null && previewNextOffset<=MAX_OFFSET && choices.length<limit) {
+    if(previewNextOffset!==null && previewNextOffset<=MAX_OFFSET && matching.length<limit) {
       const sentinel=e('div',t('downloader_bridge', 'Loading additional entries…'),'dl-load-sentinel');
       containerNode.append(sentinel);
       if(typeof IntersectionObserver!=='undefined'){
@@ -540,6 +604,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         ...(gallery?{engine:'gallery-dl'}:{})});
       if(token!==generation || urlAtStart!==currentUrl || closed)return;
       if(result.offset!==next || (gallery&&!galleryPreviewIsSelectable(result,true)) ||
+         (type==='manga'&&gallery&&result.chapter_cbz!==true) ||
          (bbdownPlaylistPreview(preview)&&!bbdownPlaylistPreview(result)))
         throw new Error('Preview page did not match requested extractor or offset');
       const page=appendPreviewPage(choices,result,next);
@@ -547,7 +612,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(type==='playlist' && playlistAutoSelect)for(const row of page.fresh)selected.add(row.index);
       preview=result;
       previewNextOffset=page.nextOffset;
-      drawRows(list,type);
+      busy=false;drawRows(list,type);
       message('');
     }catch(error){
       if(token===generation&&!closed)message(t('downloader_bridge', 'Could not load more items. Please try again.'));
@@ -557,7 +622,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     const picker=e('div','','dl-picker');
     const operations=e('div','','dl-picker-controls');
     const selectedLabel=e('span','', 'dl-muted dl-picker-count');
-    const selectAll=e('input');selectAll.type='checkbox';
+    const selectAll=e('input');selectAll.type='checkbox';bulkCheck=selectAll;
     selectAll.checked=type==='playlist';
     if(type==='playlist'){
       selectAll.addEventListener('change',()=>{
@@ -566,7 +631,9 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         drawRows(rows,type);refreshSubmit();
       });
       const action=e('label','','dl-audio-toggle');
-      action.append(selectAll,e('span',t('downloader_bridge', 'Select all / none (loaded entries)')));
+      action.append(selectAll,e('span',bbdownPlaylistPreview(preview)
+        ?t('downloader_bridge', 'Select all / none (loaded entries)')
+        :t('downloader_bridge','Select all / none (whole playlist)')));
       operations.append(action);
     }else{
       // The single Advanced section owns all search/filter controls.
@@ -575,6 +642,14 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       filter=e('input');filter.type='search';filter.placeholder=t('downloader_bridge', 'Filter loaded titles');
       filter.addEventListener('input',()=>{drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Filter loaded items'),filter));
+      if(type==='channel'||type==='gallery'){
+        dateFrame=e('fieldset','','dl-advanced-filters');
+        dateFrame.append(e('legend',t('downloader_bridge','Publication date (loaded items)')));
+        dateFrom=e('input');dateTo=e('input');dateFrom.type=dateTo.type='date';
+        dateFrom.addEventListener('change',()=>drawRows(rows,type));dateTo.addEventListener('change',()=>drawRows(rows,type));
+        dateFrame.append(labeled(t('downloader_bridge','Published from'),dateFrom),labeled(t('downloader_bridge','Published to'),dateTo));
+        filters.append(dateFrame);
+      }
       const count=pick([['all',t('downloader_bridge', 'All available')],...[25,50,100].map(value=>[String(value),localizedNumber(value)])], 'all');
       count.addEventListener('change',()=>{limit=count.value==='all'?Infinity:Number(count.value);drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Maximum visible items'),count));
@@ -582,7 +657,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       action.append(selectAll,e('span',t('downloader_bridge', 'Check / uncheck loaded items matching filter')));
       selectAll.checked=false;
       selectAll.addEventListener('change',()=>{
-        const matching=choices.filter(item=>item.title.toLowerCase().includes(filter.value.toLowerCase())).slice(0,limit);
+        const matching=visibleRows(type);
         selected=chooseFiltered(selected, matching, selectAll.checked);
         drawRows(rows,type);refreshSubmit();
       });
@@ -591,9 +666,12 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         cbz=e('input');cbz.type='checkbox';cbz.checked=true;
         const pack=e('label','','dl-audio-toggle');pack.append(cbz,e('span',t('downloader_bridge', 'Pack as a single CBZ file')));
         cbz.addEventListener('change',refreshSubmit);
-        filters.append(pack,e('p',t('downloader_bridge', 'Packing these pages into one comic book file is not available yet. Turn this off to download individual items.'),'dl-muted'));
-        pageChoice=e('input');pageChoice.placeholder=t('downloader_bridge', 'Page selection is not available yet');pageChoice.disabled=true;
-        filters.append(labeled(t('downloader_bridge', 'Pages'),pageChoice));
+        filters.append(pack);
+        if(!identityGallery()){
+          filters.append(e('p',t('downloader_bridge', 'Packing these pages into one comic book file is not available yet. Turn this off to download individual items.'),'dl-muted'));
+          pageChoice=e('input');pageChoice.placeholder=t('downloader_bridge', 'Page selection is not available yet');pageChoice.disabled=true;
+          filters.append(labeled(t('downloader_bridge', 'Pages'),pageChoice));
+        }
       }
       advanced.append(filters);
     }
@@ -878,7 +956,10 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   }
   function showTorrentManifest(manifest) {
     manifestFiles=torrentRows(manifest);
-    torrentSource=manifestFiles.length ? 'magnet' : 'none';
+    const remote=remoteTorrentSource(currentUrl);
+    torrentDigest=remote?manifest?.torrent_metadata_sha256:undefined;
+    if(remote&&!validGalleryIdentity(torrentDigest))throw new Error('Unverified torrent metadata');
+    torrentSource=manifestFiles.length ? (remote?'remote':'magnet') : 'none';
     selected=new Set(manifestFiles.map(item=>item.index));
     details.replaceChildren();
     if(!manifestFiles.length)details.append(e('p',t('downloader_bridge', 'No selectable files were reported for this torrent.'),'dl-muted'));
@@ -890,8 +971,8 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     kind=next;preview=result;details.replaceChildren();details.hidden=false;
     dialog.classList.toggle('dl-torrent-dialog',kind==='torrent');
     buttons.hidden=true;quality=null;audioOnly=null;subtitles=null;subtitleLanguage=null;
-    container=null;cbz=null;pageChoice=null;filter=null;selected=new Set();
-    playlistAutoSelect=true;limit=Infinity;torrentSource='none';manifestFiles=[];
+    container=null;cbz=null;pageChoice=null;filter=null;dateFrom=null;dateTo=null;dateFrame=null;bulkCheck=null;audioCollection=false;selected=new Set();
+    playlistAutoSelect=true;limit=Infinity;torrentSource='none';torrentDigest=undefined;manifestFiles=[];
     message('');
     if(kind==='unsupported'){
       // Exactly one explanation, in the status line; no unsupported heading
@@ -906,10 +987,23 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       message(linkFailureMessage(failure));
       return;
     }
+    if(kind==='manga-series'){
+      const token=generation,source=currentUrl;
+      details.append(e('h3',t('downloader_bridge', 'Manga / comics')+(result.title?' · '+result.title:'')));
+      chapterPicker=createChapterPicker({api,initial:result,source,folder,isCurrent:()=>!closed&&token===generation&&source===currentUrl,onChange:refreshSubmit});
+      details.append(chapterPicker.root);refreshSubmit();return;
+    }
+    if(kind==='telegram'||kind==='original'){
+      details.append(e('h3',kind==='telegram'?t('downloader_bridge', 'Telegram post'):t('downloader_bridge', 'Original attachments')));
+      if(kind==='original'&&preview.original_item_count>1)
+        details.append(e('p',t('downloader_bridge', 'All {count} items in this post will be downloaded.',{count:localizedNumber(preview.original_item_count)})));
+      details.append(e('p',t('downloader_bridge', 'Download the original attachment. Its type and size are checked when the download starts.'),'dl-muted'));
+      refreshSubmit();return;
+    }
     if(kind==='torrent'){
       const token=generation;
-      if(!/^magnet:\?/i.test(currentUrl)){
-        message(t('downloader_bridge', 'Direct .torrent URLs cannot be inspected or submitted.'));
+      if(!/^magnet:\?/i.test(currentUrl)&&!remoteTorrentSource(currentUrl)){
+        message(t('downloader_bridge', 'Invalid torrent link.'));
         return;
       }
       details.append(e('p',t('downloader_bridge', 'Loading torrent file list…'),'dl-muted'));
@@ -922,7 +1016,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       }catch(error){
         if(token!==generation||closed)return;
         details.replaceChildren();
-        message(t('downloader_bridge', 'Could not load the torrent file list. Check the magnet link.'));
+        message(remoteTorrentSource(currentUrl)?t('downloader_bridge', 'Could not verify the torrent file list.'):t('downloader_bridge', 'Could not load the torrent file list. Check the magnet link.'));
       }finally{busy=false;refreshSubmit();}
       return;
     }
@@ -994,7 +1088,8 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }else if(kind==='playlist' && bbdownPlaylistPreview(preview)){
       // Only automatic quality is exposed until owner-specific membership
       // requirements can be determined without guessing from the URL.
-    }else if(kind==='audio'){
+    }else if(kind==='audio'||(['playlist','channel'].includes(kind)&&audioPlaylistPreview(preview))){
+      audioCollection=kind!=='audio';
       const media=mediaControls(prefs,true,false);
       advanced=advancedVideo([],true);
       details.append(media,advanced);
@@ -1010,7 +1105,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(kind==='playlist'){
         for(const row of choices)selected.add(row.index);
       }else{
-        details.append(e('p',t('downloader_bridge', 'Items appear in the order received. Some previews may not include dates or pictures; more items can be loaded.'),'dl-muted'));
+        details.append(e('p',(['channel','gallery'].includes(kind)?t('downloader_bridge','Loaded items with known dates appear newest first. Other items keep source order; more can be loaded.'):t('downloader_bridge', 'Items appear in the order received. Some previews may not include dates or pictures; more items can be loaded.')),'dl-muted'));
       }
       details.append(itemPicker(kind,advanced));
     }
@@ -1018,7 +1113,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   }
   async function detect(input) {
     const token=++generation;
-    const value=input.trim();currentUrl=value;observation?.disconnect();
+    const value=input.trim();currentUrl=value;observation?.disconnect();chapterPicker?.dispose();chapterPicker=null;batchIds.clear();
     details.hidden=true;buttons.hidden=true;download.disabled=true;kind='unsupported';
     dialog.classList.remove('dl-torrent-dialog');
     details.replaceChildren();preview=null;previewNextOffset=null;choices=[];selected=new Set();
@@ -1033,6 +1128,24 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     if(magnet || (()=>{try{return TORRENT.test(new URL(value).pathname)}catch{return false}})()){
       await render('torrent',null);if(token===generation&&!closed)spinner.hidden=true;return;
     }
+    let telegramRequired=false;
+    if(isTelegramSource(value)){
+      // Only a positive signed eligibility response admits this candidate.
+      // A missing connection is not a reason to suppress another active
+      // extractor: retain the hint until ordinary detection is exhausted.
+      try{
+        const eligibility=await api('/telegram/connection/eligibility','POST',{url:value});
+        if(token!==generation||closed)return;
+        telegramRequired=eligibility?.required===true;
+        if(eligibility?.required===false){
+          spinner.hidden=true;
+          await render('telegram',null);return;
+        }
+      }catch{
+        if(token!==generation||closed)return;
+        // No affirmative requirement evidence. Continue ordinary detection.
+      }
+    }
     if(looksLikeDirectFile(value)){
       await render('direct',null);
       if(token===generation&&!closed)spinner.hidden=true;
@@ -1043,7 +1156,17 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         const inventory=await api('/engines');
         if(token!==generation||closed)return;
         if(rawManifestAvailable(inventory)){
+          // A positive remedy is based on this owner's actual previous
+          // authentication failure. Unknown/old Core remains compatible.
+          let remedy=null;
+          try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'n-m3u8dl-re'}); }
+          catch { /* no evidence; keep the existing detection path */ }
+          if(token!==generation||closed)return;
           spinner.hidden=true;
+          if(remedy?.required===true){
+            showCookieRequirement(value);
+            return;
+          }
           await render('video',{kind:'video',manifest_engine:'n-m3u8dl-re'});
           return;
         }
@@ -1054,7 +1177,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     let original=null, detected='unsupported', failure='could_not_check';
     try{
-      original=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0});
+      original=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0,allow_original_fallback:true});
       if(token!==generation||closed)return;
       if(bbdownPlaylistPreview(original)){
         try {
@@ -1067,27 +1190,72 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         }
       }
       detected=classifyPreview(value,original);
+      if(detected==='video'&&recordingPreview(original)){
+        // A live preview alone does not establish that the selected recording
+        // engine can authenticate. Reuse its exact prior failure evidence.
+        let remedy=null;
+        try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'streamlink'}); }
+        catch { /* older or unavailable Core does not provide evidence */ }
+        if(token!==generation||closed)return;
+        if(remedy?.required===true){
+          spinner.hidden=true;
+          showCookieRequirement(value);
+          return;
+        }
+      }
     }catch(error){
       if(token!==generation||closed)return;
       failure=classifyLinkFailure(value,error);
     }
     // Do not disturb a successful video/audio/list extractor. Only an
     // unsupported or unconfirmed direct guess gets the public gallery probe.
-    if((detected==='unsupported'||detected==='direct')&&failure!=='malformed'&&failure!=='item_not_found'){
+    if((detected==='unsupported'||detected==='direct'||detected==='original'||detected==='manga')&&failure!=='malformed'&&failure!=='item_not_found'){
       try{
         const gallery=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0,engine:'gallery-dl'});
         if(token!==generation||closed)return;
-        if(galleryPreviewIsSelectable(gallery)&&gallery.offset===0){
-          original=gallery;detected='gallery';
+        if(galleryPreviewIsSelectable(gallery)&&gallery.offset===0&&(detected!=='manga'||gallery.chapter_cbz===true)){
+          original=gallery;detected=classifyPreview(value,gallery);
         }
       }catch{ /* preserve the original diagnosis; older Core is compatible */ }
     }
     if(token!==generation||closed)return;
+    if(isMangaTitle(value)&&['unsupported','manga'].includes(detected)&&!['malformed','item_not_found'].includes(failure)){
+      try{
+        const directory=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0,engine:'gallery-dl',allow_chapter_listing:true});
+        if(token!==generation||closed)return;
+        directoryPage(directory,0);original=directory;detected='manga-series';
+      }catch{/* An old or unavailable Core retains the original diagnosis. */}
+    }
+    if(token!==generation||closed)return;
+    // Do not override a successful media/gallery/direct preview, nor a
+    // definite deleted/nonmedia result. Only the unresolved path can use
+    // an exact previous typed authentication failure as additional evidence.
+    if(detected==='unsupported'&&telegramRequired){
+      spinner.hidden=true;
+      showTelegramRequirement(value);
+      return;
+    }
+    if(detected==='unsupported'&&failure==='cookie_auth_required'){
+      spinner.hidden=true;
+      showCookieRequirement(value);
+      return;
+    }
+    if(detected==='unsupported'&&failure==='could_not_check'){
+      let remedy=null;
+      try { remedy=await api('/cookie-remedy','POST',{url:value,engine:'yt-dlp'}); }
+      catch { /* an unrecognized or older server gives no positive hint */ }
+      if(token!==generation||closed)return;
+      if(remedy?.required===true){
+        spinner.hidden=true;
+        showCookieRequirement(value);
+        return;
+      }
+    }
     spinner.hidden=true;
     await render(detected,original,failure);
   }
   function schedule(){
-    clearTimeout(timer);++generation;headBusy=false;spinner.hidden=true;details.hidden=true;buttons.hidden=true;
+    clearTimeout(timer);++generation;chapterPicker?.dispose();chapterPicker=null;headBusy=false;spinner.hidden=true;details.hidden=true;buttons.hidden=true;
     kind='unsupported';download.disabled=true;message('');
     timer=setTimeout(()=>{void detect(url.value);},220);
   }
@@ -1099,8 +1267,28 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     // A hidden submit button can still be the form's default on Enter.
     // Never submit stale detection results when the link has changed.
     if(details.hidden||currentUrl!==url.value.trim()||!available()||download.disabled)return;
+    if(kind==='manga-series'){
+      if(typeof globalThis.crypto?.randomUUID!=='function'){notify(t('downloader_bridge', 'A secure browser connection is required to start downloads.'));return;}
+      const picker=chapterPicker,token=generation;let completed=0;
+      busy=true;url.disabled=true;picker.lock(true);refreshSubmit();
+      try{
+        const jobs=await picker.resolveJobs();
+        for(const job of jobs){
+          if(closed||token!==generation)break;
+          const identity=JSON.stringify(job.body);
+          if(!batchIds.has(identity))batchIds.set(identity,globalThis.crypto.randomUUID());
+          const created=await api('/jobs','POST',{...job.body,submission_id:batchIds.get(identity)});
+          if(!created?.id)throw Error('Missing queued job confirmation');
+          completed++;picker.confirm(job.source);queued(created);
+        }
+        if(!closed&&token===generation){notify(t('downloader_bridge', 'Queued {count} chapters.',{count:localizedNumber(completed)}));dialog.close();}
+      }catch{
+        if(!closed)notify(t('downloader_bridge', 'Queued {count} chapters. Remaining selections were kept; check the link and try again.',{count:localizedNumber(completed)}));
+      }finally{busy=false;url.disabled=false;if(!closed&&token===generation){picker.lock(false);refreshSubmit();}}
+      return;
+    }
     const target=currentUrl;
-    const audio=kind==='audio'||Boolean(audioOnly?.checked);
+    const audio=kind==='audio'||audioCollection||Boolean(audioOnly?.checked);
     let body;
     try{
       body=filesJobRequest(target,folder,quality?.value||'best',audio,{
@@ -1111,7 +1299,9 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         subtitles:Boolean(subtitles?.checked),subtitleLanguage:subtitleLanguage?.value||
           (navigator.language||'en').split('-')[0].toLowerCase(),
         selectedIndices:[...selected],cbz:cbz?.checked,
-        ...(identityGallery()?{extractor:'gallery-dl',galleryItemIds:selectedGalleryIdentities(choices,selected)}:{}),
+        ...(torrentSource==='remote'?{torrentMetadataSha256:torrentDigest}:{}),
+        ...(wholePlaylistSelected()?{wholePlaylist:true}:{}),
+        ...(identityGallery()?{extractor:'gallery-dl',chapterCbz:preview.chapter_cbz===true,galleryItemIds:selectedGalleryIdentities(choices,selected)}:{}),
       });
     }catch(error){notify(t('downloader_bridge', 'Please review your download options and try again.'));return;}
     // Retry one unchanged action with the same key. New user choices

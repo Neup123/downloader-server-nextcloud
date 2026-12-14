@@ -31,7 +31,12 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
     def test_our_exapp_really_deploys_and_enforces_appapi_signing(self):
         source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
         required = (
-            "ghcr.io/neup123/downloader-server-nextcloud:0.5.3",
+            "ghcr.io/neup123/downloader-server-nextcloud:sha-$SOURCE_SHA",
+            "render_commit_manifest",
+            "REAL_APPAPI_SOURCE_TAG_LOCAL_IMAGE_READBACK=PASS",
+            'assert actual == os.environ["EXPECTED_ID"]',
+            '"published_registry_digest_verified": False',
+            "appapi-source-tag-installation-evidence",
             "app_api:daemon:registry:add downloader-ci-dsp",
             "--registry-from=ghcr.io --registry-to=local",
             "--info-xml /tmp/downloader-info.xml",
@@ -51,6 +56,27 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
         fixture = (ROOT / "tests/exapp_mock_core.py").read_text()
         for dangerous in ("Authorization", "Cookie", "AUTHORIZATION-APP-API"):
             self.assertIn(dangerous, fixture)
+
+    def test_installed_signed_telegram_job_contract_has_real_gateway_checks(self):
+        source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
+        fixture = (ROOT / "tests/exapp_mock_core.py").read_text()
+        for snippet in (
+            'REAL_SIGNED_TELEGRAM_JOB_PAYLOAD_FIXTURE_PASS',
+            'Rejected requests created jobs',
+            'Invalid signed Telegram job was accepted',
+            'assert created["engine"] == "telegram"',
+            'assert created["status"] == "queued"',
+            'assert response.status == 202',
+        ):
+            self.assertIn(snippet, source)
+        for snippet in (
+            'Invalid signed Telegram fixture submission',
+            'delivery.get("username") != "alice"',
+            'data.get("overrides") != {}',
+            '/remote.php/dav/files/alice',
+        ):
+            self.assertIn(snippet, fixture)
+        self.assertIn("verify_disposable_dav_fixture", (ROOT / "tests/native_browser_acceptance.py").read_text())
 
     def test_no_exapp_deployment_claim_on_unrelated_webdav_preflight(self):
         webdav = (ROOT / ".github/workflows/live-nextcloud-preflight.yml").read_text()

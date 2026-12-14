@@ -10,6 +10,8 @@ on:
       - "appinfo/info.xml"
       - "scripts/exapp_release_manifest.py"
       - "scripts/exapp_build_inputs.py"
+      - "scripts/exapp_registry_guard.sh"
+      - "tests/test_nextcloud_registry_guard.py"
       - "tests/test_exapp_build_inputs.py"
       - "tests/test_exapp_release_manifest.py"
       - "tests/test_exapp_publication_workflow.py"
@@ -153,10 +155,23 @@ jobs:
           echo "::add-mask::$token"
           echo "DOWNLOADER_TEST_CORE_TOKEN=$token" >> "$GITHUB_ENV"
 
-          # The public version tag in appinfo/info.xml must match exactly.
-          # Only the disposable runner has this image; no registry is published.
+          # Use the same source-commit XML renderer as publication. Local
+          # configuration IDs are not OCI manifest digests.
+          export SOURCE_SHA="$(git rev-parse HEAD)"
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$SOURCE_SHA"
+          mkdir -p appapi-image-evidence
+          python3 scripts/exapp_build_inputs.py --source-sha "$SOURCE_SHA" --output appapi-image-evidence/build-inputs.json
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.exapp_release_manifest import render_commit_manifest
+          Path("appapi-image-evidence/info.xml").write_bytes(
+              render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
+          PY
           docker build -f nextcloud_exapp/Dockerfile \
-            -t ghcr.io/neup123/downloader-server-nextcloud:0.5.3 .
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            -t "$image" .
+          expected_id="$(docker image inspect "$image" --format '{{.Id}}')"
 
           docker run --detach \
             --name downloader-test-core \
@@ -165,7 +180,7 @@ jobs:
             -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" \
             python:3.13-alpine python /fixture.py
 
-          docker cp appinfo/info.xml downloader-appapi-nextcloud:/tmp/downloader-info.xml
+          docker cp appapi-image-evidence/info.xml downloader-appapi-nextcloud:/tmp/downloader-info.xml
           # AppAPI explicitly supports a source-registry -> local mapping.
           # This bypasses a remote pull only on this disposable CI daemon.
           docker exec --user www-data downloader-appapi-nextcloud \
@@ -180,6 +195,53 @@ jobs:
             --wait-finish
           docker inspect nc_app_downloader-server-nextcloud \
             --format '{{.State.Running}}' | grep -Fx true
+          export EXPECTED_ID="$expected_id"
+          export ACTUAL_ID="$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Image}}')"
+          export ACTUAL_REF="$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Config.Image}}')"
+          export ACTUAL_REVISION="$(docker image inspect "$ACTUAL_ID" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          docker exec --user www-data downloader-appapi-nextcloud php occ app:list --output=json > appapi-image-evidence/apps.json
+          docker exec --user www-data downloader-appapi-nextcloud php occ status --output=json > appapi-image-evidence/status.json
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          root = Path("appapi-image-evidence")
+          source = os.environ["SOURCE_SHA"]
+          actual = os.environ["ACTUAL_ID"]
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}", actual)
+          assert actual == os.environ["EXPECTED_ID"]
+          assert os.environ["ACTUAL_REF"].endswith("/downloader-server-nextcloud:sha-" + source)
+          assert os.environ["ACTUAL_REVISION"] == source
+          version = json.loads((root / "apps.json").read_text())["enabled"]["app_api"]
+          nc = json.loads((root / "status.json").read_text())
+          assert nc["installed"] and isinstance(version, str) and version
+          evidence = {
+              "source_commit": source,
+              "appapi_version": version,
+              "nextcloud_version": nc["versionstring"],
+              "local_image_config_id": actual,
+              "running_container_config_id": actual,
+              "running_container_image_reference": os.environ["ACTUAL_REF"],
+              "manifest_sha256": hashlib.sha256((root / "info.xml").read_bytes()).hexdigest(),
+              "native_appapi_manifest_digest_pinned": False,
+              "published_registry_digest_verified": False,
+              "production_target_verified": False,
+          }
+          (root / "readback.json").write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
+          (root / "apps.json").unlink()
+          (root / "status.json").unlink()
+          print("REAL_APPAPI_SOURCE_TAG_LOCAL_IMAGE_READBACK=PASS")
+          PY
+
+      - name: Retain sanitized source-tag installation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: appapi-source-tag-installation-evidence
+          path: |
+            appapi-image-evidence/info.xml
+            appapi-image-evidence/build-inputs.json
+            appapi-image-evidence/readback.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Install native PHP bridge into real disposable Nextcloud Files and Dashboard
         shell: bash
@@ -303,7 +365,131 @@ jobs:
               payload={"allowed_users": "alice", "allowed_groups": "downloader-allowed"}
           ), timeout=45) as response:
               allowed = json.load(response)
-          assert "alice" in allowed["allowed_users"]
+          assert allowed == {"allowed_users": "alice", "allowed_groups": "downloader-allowed"}
+          # Verify exact live directory validation before either setting is written.
+          for identity, payload, status, message in (
+              ("admin", {"allowed_users": "missing-fixture-user", "allowed_groups": "downloader-allowed"},
+               422, "Unknown Nextcloud user IDs"),
+              ("admin", {"allowed_users": "bob", "allowed_groups": "missing-fixture-group"},
+               422, "Unknown Nextcloud group IDs"),
+              ("alice", {"allowed_users": "bob", "allowed_groups": "downloader-allowed"},
+               403, "administrator required"),
+          ):
+              try:
+                  urlopen(signed_request(identity, "/admin/api/entitlements", method="PUT",
+                                         payload=payload), timeout=45)
+              except HTTPError as exc:
+                  assert exc.code == status, (identity, exc.code, status)
+                  assert message in json.load(exc)["detail"], message
+              else:
+                  raise AssertionError("Unknown ID or non-admin entitlement write was accepted")
+              with urlopen(signed_request("admin", "/admin/api/entitlements"), timeout=30) as response:
+                  assert json.load(response) == allowed, "Rejected entitlement patch changed a setting"
+          print("Real AppAPI signed entitlement saves: exact directory IDs, no writes on invalid patch, non-admin denied PASS")
+
+          # Search uses the same real directory as the grant writer.
+          for kind, q, expected in (("user", "ALICE", "alice"),
+                                    ("group", "downloader-allowed", "downloader-allowed")):
+              path = f"/admin/api/entitlement-directory?kind={kind}&q={q}&limit=1"
+              with urlopen(signed_request("admin", path), timeout=30) as response:
+                  result = json.load(response)
+              assert result == {"items": [expected], "has_more": False}, result
+              try:
+                  urlopen(signed_request("alice", path), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == 403
+              else:
+                  raise AssertionError("Regular user could read administrator directory")
+          with urlopen(signed_request("admin", "/admin/api/entitlements"), timeout=30) as response:
+              assert json.load(response) == allowed
+          print("Real AppAPI signed entitlement directory search and non-admin denial PASS")
+
+          # Real signed AppAPI identity, with a stateful disposable Core fixture.
+          def telegram_call(identity, scope, action, payload):
+              return urlopen(signed_request(identity, f"/{scope}/api/telegram/connection/{action}",
+                                            method="POST", payload=payload), timeout=30)
+          for identity, scope, action, payload, expected in (
+              ("alice", "user", "status", {}, {"configured": False, "pending": None}),
+              ("admin", "admin", "status", {}, {"configured": True, "pending": None}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": False}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/c/123456789/123"}, {"required": True}),
+              ("alice", "user", "start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
+              ("alice", "user", "complete", {"code": "00000"}, {"phase": "password_required"}),
+              ("alice", "user", "complete", {"password": "dummy"}, {"phase": "connected"}),
+              ("alice", "user", "status", {}, {"configured": True, "pending": None}),
+              ("alice", "user", "disconnect", {}, {"removed": True, "remote_revoked": True}),
+              ("alice", "user", "status", {}, {"configured": False, "pending": None}),
+              ("admin", "admin", "disconnect", {}, {"removed": True, "remote_revoked": True}),
+              ("admin", "admin", "status", {}, {"configured": False, "pending": None}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": True}),
+              ("admin", "admin", "start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
+              ("admin", "admin", "complete", {"code": "00000"}, {"phase": "password_required"}),
+              ("admin", "admin", "complete", {"password": "dummy"}, {"phase": "connected"}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": False}),
+              ("alice", "user", "status", {}, {"configured": False, "pending": None}),
+          ):
+              with telegram_call(identity, scope, action, payload) as response:
+                  assert json.load(response) == expected
+          for identity, scope, action, payload, expected in (
+              ("bob", "user", "status", {}, 403),
+              ("alice", "admin", "status", {}, 403),
+              ("alice", "user", "status", {"owner_id": None}, 422),
+              ("admin", "admin", "status", {"owner_id": "alice"}, 422),
+              ("alice", "user", "complete", {"code": "11111"}, 422),
+          ):
+              try:
+                  telegram_call(identity, scope, action, payload)
+              except HTTPError as exc:
+                  assert exc.code == expected, (identity, scope, action, exc.code)
+                  assert "synthetic-private-upstream-marker" not in exc.read().decode()
+              else:
+                  raise AssertionError("Telegram scope or upstream error boundary failed")
+          print("Real AppAPI signed Telegram connection scope, redacted response/error and administrator denial PASS")
+
+          # Installed ExApp + real AppAPI signed identity + disposable Core wire.
+          # No native provider, external challenge, or production activation.
+          manual_job = "f341a7e6-97dc-4fb9-91d2-8d61c9f39c87"
+          manual_scope = {"job_id": manual_job}
+          def manual_call(identity, action, payload):
+              return urlopen(signed_request(identity, f"/user/api/pyload/manual/{action}",
+                                            method="POST", payload=payload), timeout=30)
+          with manual_call("alice", "waiting", {}) as response:
+              assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+              assert json.load(response) == [{"job_id": manual_job, "seconds_remaining": 60}]
+          with manual_call("alice", "task", manual_scope) as response:
+              assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+              task = json.load(response)
+          assert task == {
+              "verification_id": "c" * 32, "image_mime": "image/png",
+              "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
+              "seconds_remaining": 60,
+          }
+          answer = {**manual_scope, "verification_id": task["verification_id"], "answer": "fixture"}
+          for identity, action, payload, expected in (
+              ("bob", "waiting", {}, 403),
+              ("alice", "waiting", {"owner_id": "bob"}, 422),
+              ("bob", "task", manual_scope, 403),
+              ("alice", "task", {**manual_scope, "owner_id": "bob"}, 422),
+              ("alice", "task", {**manual_scope, "task_id": 41}, 422),
+              ("alice", "task", {"job_id": "a341a7e6-97dc-4fb9-91d2-8d61c9f39c87"}, 404),
+              ("alice", "answer", {**answer, "verification_id": "d" * 32}, 404),
+              ("alice", "answer", {**answer, "answer": "x" * 5000}, 413),
+          ):
+              try:
+                  manual_call(identity, action, payload)
+              except HTTPError as exc:
+                  assert exc.code == expected, (identity, action, exc.code, expected)
+                  if expected != 403:
+                      assert exc.headers["Cache-Control"] == "no-store"
+                  assert "synthetic-private-upstream-marker" not in exc.read().decode()
+              else:
+                  raise AssertionError("Invalid manual verification request accepted")
+          with manual_call("alice", "answer", answer) as response:
+              assert response.headers["Cache-Control"] == "no-store"
+              assert json.load(response) == {"accepted": True}
+          print("REAL_SIGNED_MANUAL_GATEWAY_FIXTURE_PASS")
+
+
 
           with urlopen(signed_request("alice", "/user/api/me"), timeout=30) as response:
               identity = json.load(response)
@@ -341,6 +527,73 @@ jobs:
                        timeout=30) as response:
               assert json.load(response)["kind"] == "video"
           print("Real AppAPI signed gallery preview: window, entitlement, compatibility PASS")
+
+          directory = {"url": "https://mangadex.org/title/01234567-89ab-cdef-0123-456789abcdef",
+                       "max_entries": 2, "offset": 0, "engine": "gallery-dl", "allow_chapter_listing": True}
+          for offset, index, pages in ((0, 1, 3), (2, 3, 4)):
+              with urlopen(signed_request("alice", path, method="POST",
+                           payload={**directory, "offset": offset}), timeout=30) as response:
+                  result = json.load(response)
+              assert result == {
+                  "kind": "chapters", "extractor": "gallery-dl", "title": "Synthetic series",
+                  "offset": offset, "max_entries": 2, "has_more": offset == 0,
+                  "next_offset": 2 if offset == 0 else None,
+                  "entries": [{"index": index, "title": f"Chapter {index}", "chapter_page_count": pages,
+                               "chapter_source": f"https://mangadex.org/chapter/00000000-0000-4000-8000-{index:012d}"}],
+              }
+          for user, payload, expected in (
+              ("bob", directory, 403),
+              ("alice", {**directory, "allow_chapter_listing": "true"}, 422),
+              ("alice", {**directory, "allow_original_fallback": True}, 422),
+              ("alice", {**directory, "engine": "yt-dlp"}, 422),
+              ("alice", {**directory, "offset": 1001}, 422),
+              ("alice", {**directory, "owner_id": "bob"}, 422),
+              ("alice", {**directory, "url": "https://example.test/title/123"}, 422),
+          ):
+              try:
+                  urlopen(signed_request(user, path, method="POST", payload=payload), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == expected, (user, exc.code, expected)
+              else:
+                  raise AssertionError("Invalid chapter directory request was accepted")
+          print("Real AppAPI signed unresolved chapter directory, sparse paging and metadata redaction PASS")
+
+          original = {"url": "https://www.instagram.com/p/ABC_123/", "max_entries": 2,
+                      "offset": 0, "allow_original_fallback": True}
+          with urlopen(signed_request("alice", path, method="POST", payload=original), timeout=30) as response:
+              assert json.load(response) == {"kind": "original", "original_item_count": 2}
+          for user, payload, expected in (
+              ("bob", original, 403),
+              ("alice", {**original, "allow_original_fallback": "true"}, 422),
+              ("alice", {**original, "owner_id": "bob"}, 422),
+              ("alice", {**original, "cookies_file": "bob.txt"}, 422),
+              ("alice", {**original, "allow_original_fallback": False}, 422),
+          ):
+              try:
+                  urlopen(signed_request(user, path, method="POST", payload=payload), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == expected, (user, exc.code, expected)
+              else:
+                  raise AssertionError("Invalid original preview request was accepted")
+          # Personal quality settings must not be silently downgraded by fallback.
+          settings_path = "/user/api/settings"
+          with urlopen(signed_request("alice", settings_path), timeout=30) as response:
+              original_quality = json.load(response)["default_video_quality"]
+          try:
+              with urlopen(signed_request("alice", settings_path, method="PUT",
+                           payload={"default_video_quality": "720"}), timeout=30) as response:
+                  assert json.load(response)["default_video_quality"] == "720"
+              try:
+                  urlopen(signed_request("alice", path, method="POST", payload=original), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == 422
+              else:
+                  raise AssertionError("Original fallback bypassed saved quality")
+          finally:
+              with urlopen(signed_request("alice", settings_path, method="PUT",
+                           payload={"default_video_quality": original_quality}), timeout=30) as response:
+                  assert json.load(response)["default_video_quality"] == original_quality
+          print("Real AppAPI signed original attachment preview negotiation and redaction PASS")
 
           with urlopen(signed_request("alice", "/user/api/settings"), timeout=30) as response:
               settings = json.load(response)
@@ -391,16 +644,44 @@ jobs:
               raise AssertionError("Non-admin Alice accessed the admin Files readiness report")
           print("Real AppAPI admin: entitled user+group Files status, no secret, nonadmin forbidden")
 
-          # The mock core DOES NOT download. Its POST response is an
-          # independent gate that the ExApp's real nc_py_api Files calls
-          # successfully created the missing /Downloads folder.
+          # Exercise the actual installed signed job route with an explicit
+          # guarded Telegram candidate. The fixture checks the exact owner,
+          # delivery, source, submission identity and absence of overrides.
+          # It never contacts Telegram. The later native Chromium flow still
+          # submits the ordinary generic direct-file job.
+          telegram_job = {"url": "https://t.me/fixture_channel/123", "engine": "telegram",
+                          "submission_id": "8f07d4f4-e52a-4b70-892b-ced96dd9d000"}
+          for user, payload, expected in (
+              ("bob", telegram_job, 403),
+              ("alice", {**telegram_job, "owner_id": "bob"}, 422),
+              ("alice", {**telegram_job, "delivery": {"username": "bob"}}, 422),
+              ("alice", {**telegram_job, "overrides": {"cookies_file": "bob.txt"}}, 422),
+              ("alice", {**telegram_job, "audio_only": True}, 422),
+              ("alice", {**telegram_job, "submission_id": "invalid"}, 422),
+          ):
+              try:
+                  urlopen(signed_request(user, "/user/api/jobs", method="POST",
+                                         payload=payload), timeout=45)
+              except HTTPError as exc:
+                  assert exc.code == expected, (user, exc.code, expected)
+              else:
+                  raise AssertionError("Invalid signed Telegram job was accepted")
+          with urlopen(signed_request("alice", "/user/api/jobs"), timeout=30) as response:
+              assert json.load(response) == [], "Rejected requests created jobs"
+          # The fixture does not download. Its acceptance independently
+          # checks the signed payload after real Nextcloud folder creation.
           with urlopen(signed_request(
-              "alice", "/user/api/jobs", method="POST",
-              payload={"url": "https://example.test/dummy.pdf", "engine": "generic"}
+              "alice", "/user/api/jobs", method="POST", payload=telegram_job
           ), timeout=45) as response:
+              assert response.status == 202
               created = json.load(response)
           assert created["owner_id"] == "alice", created
-          assert created["delivery"]["folder"] == "Downloads", created
+          assert created["engine"] == "telegram"
+          assert created["url"] == telegram_job["url"]
+          assert created["delivery"] == {"mode": "webdav", "folder": "Downloads"}
+          assert created["status"] == "queued"
+          assert "ci-only-unused-dav-secret" not in json.dumps(created)
+          print("REAL_SIGNED_TELEGRAM_JOB_PAYLOAD_FIXTURE_PASS")
           with urlopen(dav_folder(), timeout=30) as response:
               assert response.status == 207, response.status
               assert b"collection" in response.read().lower()
@@ -410,10 +691,63 @@ jobs:
           with urlopen(signed_request("alice", "/user/api/jobs"), timeout=30) as response:
               pending_jobs = json.load(response)
           assert [job["status"] for job in pending_jobs] == ["queued"], pending_jobs
+          assert pending_jobs[0]["id"] == created["id"]
+          assert pending_jobs[0]["owner_id"] == "alice"
+          assert pending_jobs[0]["engine"] == "telegram"
+          assert pending_jobs[0]["url"] == telegram_job["url"]
+          assert "ci-only-unused-dav-secret" not in json.dumps(pending_jobs)
           with urlopen(signed_request("alice", "/user/api/settings"), timeout=30) as response:
               pending_settings = json.load(response)
           assert pending_settings["app_password_configured"] is True
           assert pending_settings["first_download_verified"] is False
+
+          # Real native notification readback. The existing tracked job gets a
+          # synthetic wait from the disposable origin; the actual tracker,
+          # SDK, Nextcloud notification storage and per-user API are exercised.
+          def fixture_wait(waiting):
+              action = "verification-wait" if waiting else "verification-resume"
+              with urlopen(Request(
+                  "http://downloader-test-core:8080/fixture/" + action,
+                  method="POST", headers={"X-API-Key": os.environ["MOCK_CORE_TOKEN"]},
+              ), timeout=15) as response:
+                  assert json.load(response)["fixture_waiting"] is waiting
+
+          def wait_notifications(user):
+              auth = "Basic " + base64.b64encode(
+                  f"{user}:{os.environ['NC_USER_TEST_PASSWORD']}".encode()
+              ).decode()
+              with urlopen(Request(
+                  "http://downloader-appapi-nextcloud/ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+                  headers={"Authorization": auth, "OCS-APIRequest": "true", "Accept": "application/json"},
+              ), timeout=15) as response:
+                  rows = json.load(response)["ocs"]["data"]
+              # AppAPI sets a rich subject, not a parsed plain subject.
+              # OCS v2 exposes both independently; verify the exact native
+              # app identity and either documented rendered subject field.
+              return [row for row in rows
+                      if row.get("app") == "downloader-server-nextcloud"
+                      and "Download needs verification" in
+                      (row.get("subject"), row.get("subjectRich"))]
+
+          fixture_wait(True)
+          try:
+              for _ in range(25):
+                  rows = wait_notifications("alice")
+                  if rows:
+                      break
+                  time.sleep(2)
+              else:
+                  raise AssertionError("Native verification notification not received")
+              assert len(rows) == 1
+              assert rows[0]["user"] == "alice"
+              assert rows[0]["link"].endswith("/apps/downloader_bridge/library?job=ci-first-use-user-job")
+              assert not wait_notifications("bob")
+              # A complete second tracker interval must not duplicate it.
+              time.sleep(10)
+              assert len(wait_notifications("alice")) == 1
+              print("REAL_OWNER_SCOPED_VERIFICATION_NOTIFICATION_FIXTURE_PASS")
+          finally:
+              fixture_wait(False)
 
           # The mock core never performs a download. Construct a deterministic
           # media fixture in actual disposable Nextcloud DAV, verify the same
@@ -514,6 +848,42 @@ jobs:
               else:
                   raise AssertionError("Non-admin reached signed service route")
           print("Signed administrator service reads and ordinary-user denial: PASS")
+
+          # Admin provisioning is invisible to regular users; test against the
+          # isolated metadata-only Core fixture, never a real credential.
+          route = "/admin/api/provided-cookies"
+          host = "provided-fixture.example"
+          target = route + "/" + host
+          export = base64.b64encode(
+              b"# Netscape HTTP Cookie File\nprovided-fixture.example\tFALSE\t/\tFALSE\t0\tfixture\tdummy\n"
+          ).decode()
+          payload = {"content_base64": export}
+          with urlopen(signed_request("admin", route), timeout=30) as response:
+              assert json.load(response) == []
+          with urlopen(signed_request("alice", "/user/api/cookies"), timeout=30) as response:
+              personal_before = json.load(response)
+          for method, path, body in (("GET", route, None), ("PUT", target, payload),
+                                     ("DELETE", target, None)):
+              try:
+                  urlopen(signed_request("alice", path, method=method, payload=body), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == 403
+              else:
+                  raise AssertionError("Ordinary user reached administrator provision route")
+          with urlopen(signed_request("admin", target, method="PUT", payload=payload),
+                       timeout=30) as response:
+              assert json.load(response) == {"hostname": host, "stored": True}
+          with urlopen(signed_request("admin", route), timeout=30) as response:
+              assert json.load(response) == [{"hostname": host, "stored": True}]
+          with urlopen(signed_request("alice", "/user/api/cookies"), timeout=30) as response:
+              assert json.load(response) == personal_before
+          with urlopen(signed_request("admin", target, method="DELETE"), timeout=30) as response:
+              assert json.load(response) == {"hostname": host, "deleted": True}
+          with urlopen(signed_request("admin", route), timeout=30) as response:
+              assert json.load(response) == []
+          with urlopen(signed_request("alice", "/user/api/cookies"), timeout=30) as response:
+              assert json.load(response) == personal_before
+          print("Signed administrator provision lifecycle and invisible personal vault: PASS")
 
           # Entitle the disposable admin only after the owner-scoping checks,
           # so the native Personal settings panel is available to that user.
