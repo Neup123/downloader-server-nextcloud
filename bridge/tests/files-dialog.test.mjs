@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {SKIPPED_DETAIL, recordingCanStop, downloadStatus, downloadBubbleStatus} from '../src/download-labels.mjs';
 import {filesJobRequest, selectedMediaFormat, playlistIndices} from '../src/files-dialog-payload.mjs';
-import {classifyPreview, looksLikeDirectFile, recordingPreview, bbdownPlaylistPreview, bbdownAvailable, chooseFiltered, previewRows, previewMeta,
+import {classifyPreview, looksLikeDirectFile, recordingPreview, audioPlaylistPreview, bbdownPlaylistPreview, bbdownAvailable, chooseFiltered, previewRows, previewMeta,
   appendPreviewPage, localizedPreviewDate, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
   shouldDisableSubtitleLanguage} from '../src/link-first-dialog.mjs';
 
@@ -701,4 +701,14 @@ test('direct manifest detection requires the live Core capability and exact payl
   assert.throws(()=>filesJobRequest(url,null,'best',true,options));
   assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,container:'webm'}));
   assert.throws(()=>filesJobRequest(url,null,'best',false,{...options,subtitles:true}));
+});
+
+
+test('only complete positively typed audio playlists hide video controls',()=>{
+  const preview={kind:'playlist',playlist_media_kind:'audio',offset:0,has_more:false,entries:[{index:1}],entry_count:1};
+  assert.equal(audioPlaylistPreview(preview),true);
+  for(const change of [{playlist_media_kind:null},{has_more:true},{offset:24},{entry_count:2},{entries:[]}])assert.equal(audioPlaylistPreview({...preview,...change}),false);
+  const job=filesJobRequest('https://example.org/music',null,'128',true,{kind:'playlist',selectedIndices:[1]});
+  assert.equal(job.content_type,'audio');assert.equal(job.overrides.playlist_items,'1');assert.equal(job.overrides.format,'bestaudio[abr<=128]');
+  assert.match(dialog,/const audio=kind==='audio'\|\|audioCollection/);
 });

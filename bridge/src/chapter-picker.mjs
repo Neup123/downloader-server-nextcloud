@@ -1,5 +1,6 @@
 import {filesJobRequest,validGalleryIdentity,MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
 import {t,localizedNumber,regionalLocale} from './download-labels.mjs';
+import {previewDay,filterLoadedRows,validTimestamp} from './preview-filters.mjs';
 
 const PAGE=24,MAX_OFFSET=1000,MAX_CHAPTERS=20;
 const UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -16,7 +17,7 @@ export function directoryPage(value,offset){
       typeof row.title!=='string'||!row.title||!CHAPTER.test(row.chapter_source)||
       !Number.isSafeInteger(row.chapter_page_count)||row.chapter_page_count<1||
       seen.has(row.chapter_source)||row.selection_id!=null||
-      (row.timestamp!=null&&!validTimestamp(row.timestamp)))throw Error('Invalid chapter metadata');
+      (row.timestamp!=null&&(!Number.isSafeInteger(row.timestamp)||!validTimestamp(row.timestamp))))throw Error('Invalid chapter metadata');
     previous=row.index;seen.add(row.chapter_source);
   }
   return {rows:value.entries,next:value.next_offset};
@@ -34,19 +35,8 @@ export function pageMetadata(value,offset){
   }
   return {rows:value.entries,next:value.next_offset};
 }
-const validTimestamp=value=>Number.isSafeInteger(value)&&value>=0&&value<=253402300799;
-export function chapterDay(row){
-  return validTimestamp(row.timestamp)?new Date(row.timestamp*1000).toISOString().slice(0,10):'';
-}
-export function filterChapters(rows,query='',from='',to='',limit=Infinity){
-  const needle=query.trim().toLowerCase();
-  return rows.filter(row=>{
-    if(!row.title.toLowerCase().includes(needle))return false;
-    if(!from&&!to)return true;
-    const day=chapterDay(row);
-    return !!day&&(!from||day>=from)&&(!to||day<=to);
-  }).slice(0,limit);
-}
+export const chapterDay=previewDay;
+export const filterChapters=filterLoadedRows;
 export function selectedPageCount(row,state){
   if(!state)return 0;
   return state.all?row.chapter_page_count-state.ids.size:state.ids.size;

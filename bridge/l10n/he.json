@@ -487,7 +487,9 @@
     "A selected person or group no longer exists. Remove it from your selection and try again. Your draft is kept.": "משתמש או קבוצה שנבחרו אינם קיימים עוד. הסירו אותם מהבחירה ונסו שוב. הטיוטה נשמרת.",
     "Publication date (loaded chapters)": "תאריך פרסום (פרקים שנטענו)",
     "Published from": "פורסם החל מ־",
-    "Published to": "פורסם עד"
+    "Published to": "פורסם עד",
+    "Publication date (loaded items)": "תאריך פרסום (פריטים שנטענו)",
+    "Loaded items with known dates appear newest first. Other items keep source order; more can be loaded.": "פריטים שנטענו עם תאריך ידוע מוצגים מהחדש לישן. יתר הפריטים מוצגים לפי סדר המקור; ניתן לטעון נוספים."
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }
