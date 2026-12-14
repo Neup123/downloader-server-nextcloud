@@ -50,6 +50,13 @@ export function playlistIndices(indices,{maxIndex=100100,maxLength=14000}={}) {
 // and a 512-character expression. Torrent indices use their distinct limit.
 export const mediaPlaylistIndices=indices=>playlistIndices(indices,{maxIndex:9999,maxLength:512});
 
+export const torrentFileIndices=indices=>playlistIndices(indices,{maxIndex:1048576,maxLength:1024});
+export function remoteTorrentSource(value) {
+  try {
+    const url=new URL(value);
+    return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.hash&&url.pathname.toLowerCase().endsWith('.torrent');
+  }catch{return false;}
+}
 export const MAX_GALLERY_SELECTION=200;
 export function validGalleryIdentity(value) {
   return typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
@@ -101,8 +108,10 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
   if (kind === 'manga' && !chapter && options.cbz !== false) {
     throw new Error('The extractor does not provide a CBZ packaging capability.');
   }
-  if(kind==='torrent' && !/^magnet:\?/i.test(url)) {
-    throw new Error('Torrent download requires a magnet link.');
+  if(kind==='torrent') {
+    const remote=remoteTorrentSource(url);
+    if(remote?!validGalleryIdentity(options.torrentMetadataSha256):(!/^magnet:\?/i.test(url)||options.torrentMetadataSha256!==undefined))
+      throw new Error('Torrent download requires a magnet link or verified torrent metadata.');
   }
   if(options.extractor==='gallery-dl'){
     if((kind!=='gallery'&&!chapter)||audioOnly||(chapter&&typeof options.cbz!=='boolean'))
@@ -175,7 +184,8 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
     }else overrides.playlist_items = mediaPlaylistIndices(options.selectedIndices);
   }
   if(kind==='torrent') {
-    overrides.options = {'select-file': playlistIndices(options.selectedIndices)};
+    overrides.options = {'select-file': torrentFileIndices(options.selectedIndices)};
+    if(remoteTorrentSource(url))overrides.torrent_metadata_sha256=options.torrentMetadataSha256;
   }
   if (Object.keys(overrides).length) payload.overrides = overrides;
   return payload;

@@ -556,6 +556,22 @@ def nextcloud_webdav_base(nc: AsyncNextcloudApp) -> str:
     return origin.rstrip("/") + "/remote.php/dav"
 
 
+def remote_torrent_source(value: Any) -> bool:
+    if not isinstance(value, str) or not 8 <= len(value) <= 4096:
+        return False
+    try:
+        parts = urlsplit(value)
+        return bool(parts.scheme in ("http", "https") and parts.hostname and
+                    parts.username is None and parts.password is None and not parts.fragment and
+                    parts.path.lower().endswith(".torrent"))
+    except ValueError:
+        return False
+
+
+def torrent_metadata_digest(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+
 async def job_submission(
     context: UserContext, data: dict[str, Any],
 ) -> dict[str, Any]:
@@ -596,6 +612,10 @@ async def job_submission(
     options = data.get("overrides", {})
     if not isinstance(options, dict) or len(json.dumps(options)) > 16000:
         raise HTTPException(status_code=422, detail="Invalid engine overrides")
+    if "torrent_metadata_sha256" in options:
+        if (engine != "aria2c" or not remote_torrent_source(source)
+                or not torrent_metadata_digest(options["torrent_metadata_sha256"])):
+            raise HTTPException(status_code=422, detail="Invalid torrent metadata identity")
     if engine == "telegram":
         if options or "audio_only" in data or "quality" in data:
             raise HTTPException(status_code=422, detail="Telegram posts do not accept download overrides")
@@ -667,6 +687,9 @@ async def job_submission(
         engine = "aria2c"
     chosen = {} if gallery_identity_selection or engine in {"streamlink", "n-m3u8dl-re", "bbdown", "telegram"} else prefs["engine_settings"].get(engine, {})
     overrides = {**chosen, **options}
+    # Metadata identity is bound to an individual preview, never a saved preference.
+    if "torrent_metadata_sha256" not in options:
+        overrides.pop("torrent_metadata_sha256", None)
     if engine == "aria2c":
         saved_options = chosen.get("options", {})
         request_options = options.get("options", {})
@@ -684,6 +707,10 @@ async def job_submission(
             key: value for key, value in {**saved_options, **request_options}.items()
             if key not in ARIA2_LEGACY_MANAGED_OPTIONS
         }
+    if (engine == "aria2c" and remote_torrent_source(source)
+            and overrides.get("options", {}).get("select-file")
+            and not torrent_metadata_digest(overrides.get("torrent_metadata_sha256"))):
+        raise HTTPException(status_code=422, detail="Inspect the torrent file list before selecting files")
     # Replace user-visible cookie filenames with the own user's opaque core key.
     for option in ("cookies_file",):
         if overrides.get(option):

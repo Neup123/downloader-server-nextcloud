@@ -251,7 +251,7 @@ class LinkFirstGatewayTests(TestCase):
 
             asyncio.run(reject())
 
-    def test_authenticated_manifest_route_forwards_magnet_or_uploaded_bytes_only(self):
+    def test_authenticated_manifest_route_forwards_supported_sources(self):
         routes = {route.path: route for route in APP.routes if hasattr(route, "dependant")}
         manifest = routes["/user/api/torrent-manifest"]
         self.assertTrue(any(
@@ -259,7 +259,8 @@ class LinkFirstGatewayTests(TestCase):
         ))
         magnet = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789"
         encoded = base64.b64encode(b"x" * 40).decode("ascii")
-        for payload in ({"url": magnet}, {"torrent_base64": encoded}):
+        remote = {"url": "https://example.org/x.torrent"}
+        for payload in ({"url": magnet}, {"torrent_base64": encoded}, remote):
             request = Request({"type": "http", "headers": []})
             request._json = payload
 
@@ -267,7 +268,7 @@ class LinkFirstGatewayTests(TestCase):
                 with patch("nextcloud_exapp.main.core_json", new=AsyncMock(
                     return_value={"file_count": 1, "files": [
                         {"index": 1, "path": "Album/a.mp3", "name": "a.mp3", "size_bytes": 50},
-                    ]},
+                    ], **({"torrent_metadata_sha256": "a" * 64} if payload == remote else {})},
                 )) as core:
                     received = await user_torrent_manifest(request, context())
                     self.assertEqual(received["files"][0]["path"], "Album/a.mp3")
@@ -276,7 +277,8 @@ class LinkFirstGatewayTests(TestCase):
             asyncio.run(run())
 
         for invalid in (
-            {"url": "https://example.org/x.torrent"},
+            {"url": "https://user@example.org/x.torrent"},
+            {"url": "https://example.org/x.zip"},
             {"url": magnet, "torrent_base64": encoded},
             {"torrent_base64": "not base64!!"},
             {"torrent_base64": base64.b64encode(b"tiny").decode("ascii")},
@@ -293,6 +295,24 @@ class LinkFirstGatewayTests(TestCase):
                     core.assert_not_awaited()
 
             asyncio.run(reject())
+
+    def test_remote_torrent_requires_verified_preview_and_job_digest(self):
+        url = "https://example.org/x.torrent"
+        request = Request({"type": "http", "headers": []})
+        request._json = {"url": url}
+        async def run():
+            with patch("nextcloud_exapp.main.core_json", new=AsyncMock(return_value={"files": []})):
+                with self.assertRaises(HTTPException) as error:
+                    await user_torrent_manifest(request, context())
+                self.assertEqual(error.exception.status_code, 502)
+            data = {"url": url, "engine": "aria2c", "content_type": "torrent",
+                    "overrides": {"options": {"select-file": "1"}}}
+            with self.assertRaises(HTTPException):
+                await job_submission(context(), data)
+            data["overrides"]["torrent_metadata_sha256"] = "a" * 64
+            job = await job_submission(context(), data)
+            self.assertEqual(job["overrides"]["torrent_metadata_sha256"], "a" * 64)
+        asyncio.run(run())
 
     def test_signed_gallery_selection_preserves_only_the_public_identity_contract(self):
         ctx = context()
