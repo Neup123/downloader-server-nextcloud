@@ -133,7 +133,9 @@ export function mountEntitlementPicker(root,api){
       const response=decodeGrants(await api('/entitlements','PUT',patch));
       for(const k of Object.keys(KEYS))if(KEYS[k] in patch&&!equal(response[k],draft[k]))throw Error();
       saved=response;draft=copy(saved);setStatus(t('downloader_bridge','Access changes saved'));
-    }catch{setStatus(t('downloader_bridge','Could not save access changes. Your draft is kept.'));}
+    }catch(error){setStatus(error?.unknownIdentity===true
+      ?t('downloader_bridge','A selected person or group no longer exists. Remove it from your selection and try again. Your draft is kept.')
+      :t('downloader_bridge','Could not save access changes. Your draft is kept.'));}
     finally{busy=false;selected();renderRows();}
   });
   async function load(){

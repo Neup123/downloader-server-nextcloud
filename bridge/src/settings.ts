@@ -53,7 +53,15 @@ async function adminApi<T>(path:string,method='GET',payload?:unknown):Promise<T>
       ...(payload===undefined?{}:{'Content-Type':'application/json'})},
     ...(payload===undefined?{}:{body:JSON.stringify(payload)}),
   });
-  if(!response.ok)throw Object.assign(new Error(t('downloader_bridge', 'Could not save settings.')),{status:response.status});
+  if(!response.ok){
+    // Only recognize the exact signed entitlement validator failure; do not
+    // surface arbitrary upstream response details or secrets to the browser.
+    const body=path==='/entitlements'&&method==='PUT'&&response.status===422
+      ? await response.json().catch(()=>null):null;
+    const unknownIdentity=typeof body?.detail==='string'&&/^Unknown Nextcloud (user|group) IDs: /.test(body.detail);
+    throw Object.assign(new Error(t('downloader_bridge', 'Could not save settings.')),
+      {status:response.status,unknownIdentity});
+  }
   return response.json() as Promise<T>;
 }
 function adminServiceApi(engine:string,method='GET',payload?:unknown):Promise<unknown>{
