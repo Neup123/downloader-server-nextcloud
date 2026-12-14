@@ -365,9 +365,10 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
         selected = selection.get("overrides", {}).get("cookies_file")
         if selected:
             payload["cookies_file"] = selected
-        if allow_original and offset == 0 and not selected:
-            # The worker does not downgrade personal format/cookie settings.
-            # An unavailable preference read cannot establish defaults.
+        if allow_original and offset == 0:
+            # Core may resolve a selected owner cookie only with its isolated
+            # process generation; older Core rejects this additive opt-in.
+            # Never downgrade custom formats or an unavailable preference read.
             try:
                 prefs = await read_user_preferences(context)
                 if (not prefs["engine_settings"].get("yt-dlp")

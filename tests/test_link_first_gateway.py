@@ -117,6 +117,38 @@ class LinkFirstGatewayTests(TestCase):
                     core.assert_not_awaited()
         asyncio.run(run())
 
+    def test_original_preview_with_cookie_retains_signed_owner_and_default_settings(self):
+        from nextcloud_exapp.user import scoped_cookie_filename
+        own = scoped_cookie_filename("alice", "instagram.com.txt")
+        other = scoped_cookie_filename("bob", "instagram.com.txt")
+        url = "https://www.instagram.com/p/ABC_123/"
+        request = Request({"type": "http", "headers": []})
+        request._json = {"url": url, "max_entries": 24, "allow_original_fallback": True}
+        original = {"kind": "original", "extractor": "cobalt",
+                    "original_item_count": 2, "entries": [], "formats": [],
+                    "has_more": False, "thumbnail": None}
+
+        async def run():
+            for settings, quality, allowed in (({}, "best", True),
+                                                ({"yt-dlp": {"format": "bestaudio"}}, "best", False),
+                                                ({}, "720p", False)):
+                response = original if allowed else {"kind": "video"}
+                with (patch("nextcloud_exapp.main.core_json", new=AsyncMock(side_effect=[
+                    [{"filename": other}, {"filename": own}], response,
+                ])) as core,
+                      patch("nextcloud_exapp.main.read_user_preferences", new=AsyncMock(return_value={
+                          "engine_settings": settings, "default_video_quality": quality,
+                      }))):
+                    data = await user_media_preview(request, context())
+                    payload = {"url": url, "max_entries": 24, "owner_id": "alice", "cookies_file": own}
+                    if allowed:
+                        payload["allow_original_fallback"] = True
+                        self.assertEqual(data, {"kind": "original", "original_item_count": 2})
+                    else:
+                        self.assertEqual(data, {"kind": "video"})
+                    core.assert_awaited_with("POST", "preview", payload=payload, preview_reason_code=True)
+        asyncio.run(run())
+
     def test_typed_preview_cookie_requirement_is_forwarded_without_detail(self):
         error = self._core_error({"reason_code": "cookie_auth_required", "detail": "private fixture"})
         self.assertEqual(error.detail, {"message": "Media preview check failed",
