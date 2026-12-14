@@ -94,8 +94,8 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
     def test_source_bundle_packaging_shell_includes_matching_bridge_and_checksums(self):
         workflow = WORKFLOW.read_text()
         step = workflow.split("name: Package matching source-SHA deployment bundle", 1)[1]
-        shell = step.split("          set -euo pipefail\\n", 1)[1].split("\\n      - uses:", 1)[0]
-        shell = "set -euo pipefail\\n" + "\\n".join(line[10:] for line in shell.splitlines())
+        shell = step.split("          set -euo pipefail\n", 1)[1].split("\n      - uses:", 1)[0]
+        shell = "set -euo pipefail\n" + "\n".join(line[10:] for line in shell.splitlines())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for relative in (
