@@ -95,7 +95,13 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
     def test_release_changes_retrigger_disposable_ci_acceptance(self):
         workflow = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
         build = (ROOT / ".github/workflows/nextcloud-exapp-build.yml").read_text()
-        for source in (workflow, build):
+        # The real AppAPI gate is intentionally unfiltered on main; the
+        # independent build/security workflow retains its explicit paths.
+        push = workflow.split("\n  push:\n", 1)[1].split("\n  pull_request:\n", 1)[0]
+        self.assertIn("branches: [main]", push)
+        self.assertNotIn("paths:", push)
+        self.assertNotIn("paths-ignore:", push)
+        for source in (build,):
             self.assertIn('"scripts/exapp_registry_guard.sh"', source)
             self.assertIn('"tests/test_nextcloud_registry_guard.py"', source)
             self.assertIn('"scripts/exapp_build_inputs.py"', source)
