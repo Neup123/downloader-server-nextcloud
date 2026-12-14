@@ -446,6 +446,44 @@ jobs:
                   raise AssertionError("Telegram scope or upstream error boundary failed")
           print("Real AppAPI signed Telegram connection scope, redacted response/error and administrator denial PASS")
 
+          # Installed ExApp + real AppAPI signed identity + disposable Core wire.
+          # No native provider, external challenge, or production activation.
+          manual_job = "f341a7e6-97dc-4fb9-91d2-8d61c9f39c87"
+          manual_scope = {"job_id": manual_job}
+          def manual_call(identity, action, payload):
+              return urlopen(signed_request(identity, f"/user/api/pyload/manual/{action}",
+                                            method="POST", payload=payload), timeout=30)
+          with manual_call("alice", "task", manual_scope) as response:
+              assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+              task = json.load(response)
+          assert task == {
+              "verification_id": "c" * 32, "image_mime": "image/png",
+              "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
+              "seconds_remaining": 60,
+          }
+          answer = {**manual_scope, "verification_id": task["verification_id"], "answer": "fixture"}
+          for identity, action, payload, expected in (
+              ("bob", "task", manual_scope, 403),
+              ("alice", "task", {**manual_scope, "owner_id": "bob"}, 422),
+              ("alice", "task", {**manual_scope, "task_id": 41}, 422),
+              ("alice", "task", {"job_id": "a341a7e6-97dc-4fb9-91d2-8d61c9f39c87"}, 404),
+              ("alice", "answer", {**answer, "verification_id": "d" * 32}, 404),
+              ("alice", "answer", {**answer, "answer": "x" * 5000}, 413),
+          ):
+              try:
+                  manual_call(identity, action, payload)
+              except HTTPError as exc:
+                  assert exc.code == expected, (identity, action, exc.code, expected)
+                  if expected != 403:
+                      assert exc.headers["Cache-Control"] == "no-store"
+                  assert "synthetic-private-upstream-marker" not in exc.read().decode()
+              else:
+                  raise AssertionError("Invalid manual verification request accepted")
+          with manual_call("alice", "answer", answer) as response:
+              assert response.headers["Cache-Control"] == "no-store"
+              assert json.load(response) == {"accepted": True}
+          print("REAL_SIGNED_MANUAL_GATEWAY_FIXTURE_PASS")
+
 
 
           with urlopen(signed_request("alice", "/user/api/me"), timeout=30) as response:
