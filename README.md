@@ -212,3 +212,17 @@ engine admission, active-job cancellation, native UI approval, and
 target deployment are not verified. The installed AppAPI fixture
 exercises signed scope and response redaction against a stateless
 synthetic Core, not a Telegram account.
+
+
+The guarded Telegram candidate also supports the signed
+`/user/api/telegram/connection/eligibility` request with only a post URL.
+The gateway supplies the signed owner ID; the response contains only
+the Core's `required` boolean. An older or disabled Core remains
+unavailable. The existing signed jobs endpoint can submit an explicit
+`engine: telegram` candidate with no download overrides; destination
+and credentials are constructed by the existing per-user Files mapping.
+Core remains authoritative for link parsing, guarded admission,
+credential precedence and execution-time revocation. No native engine
+picker or automatic Telegram detection is introduced by this backend
+slice. A connection requirement result does not verify live media
+availability.
