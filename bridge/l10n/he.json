@@ -474,7 +474,16 @@
     "Saving access changes…": "שומר שינויי גישה…",
     "Access changes saved": "שינויי הגישה נשמרו",
     "Could not save access changes. Your draft is kept.": "לא ניתן לשמור את שינויי הגישה. הטיוטה נשמרת.",
-    "Could not load access settings.": "לא ניתן לטעון את הגדרות הגישה."
+    "Could not load access settings.": "לא ניתן לטעון את הגדרות הגישה.",
+    "Pack each selected chapter as a CBZ file": "אריזת כל פרק שנבחר כקובץ CBZ",
+    "{chapters} chapters · {pages} pages · Size unknown": "{chapters} פרקים · {pages} עמודים · גודל לא ידוע",
+    "Select up to {chapters} chapters and {pages} pages per chapter.": "בחרו עד {chapters} פרקים ועד {pages} עמודים בכל פרק.",
+    "{count} pages": "{count} עמודים",
+    "Pages for {name}": "עמודים של {name}",
+    "Page {number}": "עמוד {number}",
+    "No selectable pages were reported.": "לא נמצאו עמודים שניתן לבחור.",
+    "Queued {count} chapters.": "{count} פרקים נוספו לתור.",
+    "Queued {count} chapters. Remaining selections were kept; check the link and try again.": "{count} פרקים נוספו לתור. יתר הבחירות נשמרו; בדקו את הקישור ונסו שוב."
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }

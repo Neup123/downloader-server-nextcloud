@@ -1105,6 +1105,65 @@ def check_chapter_cbz(page) -> None:
         expect(page.locator("dialog.dl-link-dialog")).to_have_count(0)
 
 
+def check_manga_series_picker(page) -> None:
+    """Real installed signed directory/page previews; synthetic queue receipts."""
+    title = "https://mangadex.org/title/01234567-89ab-cdef-0123-456789abcdef"
+    submissions = []
+
+    def submit(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        # Confirm one job, fail the next once, then confirm idempotent retry.
+        if len(submissions) == 2:
+            route.fulfill(status=422, json={"detail": "Synthetic failure"})
+        else:
+            route.fulfill(status=200, json={"id": f"synthetic-series-{len(submissions)}"})
+
+    page.route("**/user/api/jobs", submit)
+    try:
+        page.locator("#downloader-topbar-progress button.dl-trigger").click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        dialog.get_by_role("textbox", name="Source link").fill(title)
+        picker = dialog.locator(".dl-series-picker")
+        expect(picker).to_be_visible(timeout=30_000)
+        first = picker.get_by_role("checkbox", name="Chapter 1", exact=True)
+        second = picker.get_by_role("checkbox", name="Chapter 3", exact=True)
+        expect(first).to_be_visible()
+        if picker.get_by_role("button", name="Load next batch").count() and not second.count():
+            picker.get_by_role("button", name="Load next batch").first.click()
+        expect(second).to_be_visible(timeout=30_000)
+        download = dialog.get_by_role("button", name="Download", exact=True)
+        expect(download).to_be_disabled()
+        first.check()
+        second.check()
+        picker.get_by_role("button", name="Pages for Chapter 3").click()
+        pack = picker.get_by_role("checkbox", name="Pack each selected chapter as a CBZ file")
+        expect(pack).to_be_checked()
+        page2 = picker.get_by_role("checkbox", name="Page 2", exact=True)
+        expect(page2).to_be_checked(timeout=30_000)
+        page2.uncheck()
+        expect(picker.get_by_text("2 chapters · 6 pages · Size unknown", exact=True)).to_be_visible()
+        capture(page, "18c-manga-series-partial-selection.png")
+        download.click()
+        expect(download).to_be_enabled(timeout=30_000)
+        assert len(submissions) == 2, submissions
+        assert submissions[0]["url"].endswith("001")
+        assert submissions[0]["overrides"] == {"gallery_item_ids": ["a"*64, "b"*64, "c"*64], "gallery_pack_cbz": True}
+        assert submissions[1]["url"].endswith("003")
+        assert submissions[1]["overrides"] == {"gallery_item_ids": ["0"*64, "d"*64, "f"*64], "gallery_pack_cbz": True}
+        expect(first).not_to_be_checked()
+        download.click()
+        expect(dialog).to_have_count(0, timeout=30_000)
+        assert len(submissions) == 3 and submissions[1] == submissions[2], submissions
+        print("Real Chromium: signed chapter directory, paging, partial page identity, one CBZ per chapter and partial retry PASS", flush=True)
+    finally:
+        page.unroute("**/user/api/jobs", submit)
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+
+
 def assert_compact_torrent_folder_totals(picker) -> None:
     # Check real layout, not a CSS source substring. Works in either direction.
     for row in picker.locator("details.dl-torrent-folder > summary").all():
@@ -2150,6 +2209,7 @@ def main() -> None:
             check_preview_metadata_localization(page)
             check_gallery_identity_selector(page)
             check_chapter_cbz(page)
+            check_manga_series_picker(page)
             check_torrent_selector(page)
             check_torrent_regional_order(page)
             check_progress_localization(page)
