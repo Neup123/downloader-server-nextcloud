@@ -458,6 +458,16 @@ def check_telegram_link_admission(page) -> None:
     expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
     expect(dialog.locator(".dl-options")).to_have_count(0)
     capture(page, "telegram-original-attachment.png")
+    with page.expect_response(lambda r: "/user/api/media-preview" in r.url
+                              and r.request.post_data_json.get("allow_original_fallback") is True) as original:
+        source.fill("https://www.instagram.com/p/ABC_123/")
+    assert original.value.status == 200 and original.value.json() == {"kind": "original", "original_item_count": 2}
+    expect(dialog.get_by_text("Original attachments", exact=True)).to_be_visible(timeout=30_000)
+    expect(dialog.get_by_text("All 2 items in this post will be downloaded.", exact=True)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    expect(dialog.locator(".dl-options")).to_have_count(0)
+    capture(page, "original-post-attachment.png")
+    print("Real Chromium: negotiated original attachment preview without engine/format controls PASS", flush=True)
     with page.expect_response(lambda r: "/user/api/telegram/connection/eligibility" in r.url) as private:
         source.fill("https://t.me/c/123456789/123")
     assert private.value.status == 200 and private.value.json() == {"required": True}
