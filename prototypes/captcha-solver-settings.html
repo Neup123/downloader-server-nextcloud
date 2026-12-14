@@ -29,7 +29,7 @@ fieldset{border:1px solid var(--line);border-radius:8px;min-width:0}legend{paddi
   </div>
 </header>
 <main class="mx-auto max-w-3xl px-3 py-5 space-y-4">
-  <div class="notice text-sm"><strong>Design review only.</strong> Use the fixed example key DEMO-KEY. No real account, payment, service connection or data storage.</div>
+  <div class="notice text-sm"><strong>Design preview.</strong> Use DEMO-KEY only; no real connection or payment.</div>
   <div class="flex flex-wrap gap-2 items-center">
     <label for="role" class="muted">Preview role</label>
     <select id="role" class="control"><option value="personal">Personal settings</option><option value="admin">Administration</option></select>
@@ -40,22 +40,23 @@ fieldset{border:1px solid var(--line);border-radius:8px;min-width:0}legend{paddi
     <fieldset class="p-3 space-y-4">
       <legend>Enable with caution</legend>
       <div class="space-y-1">
-        <h2 class="font-semibold">Download verification</h2>
-        <p><strong>Built-in verification:</strong> available in this example. Runs only while checking a challenge.</p>
+        <h2 class="font-semibold">CAPTCHA verification</h2>
+        <p><strong>Built-in verification</strong> · Free · Runs only when needed.</p>
         <p class="muted text-sm">Manual verification remains available. No paid service is required.</p>
       </div>
       <div class="space-y-3">
-        <h3 class="font-semibold" id="service-heading">Optional paid verification service</h3>
-        <p class="text-sm">An external service charges per completed verification. Its account owner pays the charges.</p>
-        <p id="personal-explanation" class="muted text-sm">A connected personal account is used first for your downloads.</p>
-        <p id="admin-explanation" class="notice text-sm" hidden>Connecting an administrator account may pay for other users' verifications when they have no personal connection. The external account owner is billed; disconnect at any time to stop new requests using this connection.</p>
+        <div class="flex flex-wrap items-baseline gap-2"><h3 class="font-semibold" id="service-heading">External verification service</h3><span class="muted text-sm">Optional · Paid</span></div>
+        <p class="text-sm">An optional external service can handle supported challenges. The provider bills the account owner per solved challenge.</p>
+        <p id="personal-explanation" class="muted text-sm">Your own connection takes priority for your downloads.</p>
+        <p id="admin-explanation" class="notice text-sm" hidden>Your account can pay for users without their own connection. Disconnect to stop new requests.</p>
         <form id="connect-form" autocomplete="off" class="space-y-2" aria-labelledby="service-heading">
+          <p class="text-sm" id="credential-guide">Provider account setup is not available in this preview. Use the fixed example below to review the connection flow.</p>
           <div class="flex flex-wrap gap-2 items-center">
-            <label for="demo-key">Example API key</label>
+            <label for="demo-key">API key (example)</label>
             <input id="demo-key" type="password" class="control w-44 max-w-full" maxlength="64" required autocomplete="off" aria-describedby="key-help">
             <button type="submit" class="primary">Connect example</button>
           </div>
-          <p id="key-help" class="muted text-sm">Enter DEMO-KEY only. A real key must never be entered here.</p>
+          <p id="key-help" class="muted text-sm">Demo key: DEMO-KEY</p>
         </form>
         <div id="connected" class="flex flex-wrap items-center gap-3" hidden>
           <span><strong>Connected (example)</strong> · <span id="masked" aria-label="Masked example key">••••••••</span></span>
