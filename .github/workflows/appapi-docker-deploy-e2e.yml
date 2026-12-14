@@ -489,6 +489,42 @@ jobs:
               assert json.load(response) == {"accepted": True}
           print("REAL_SIGNED_MANUAL_GATEWAY_FIXTURE_PASS")
 
+          # Verify the separate own/admin optional credential configuration
+          # with the existing installed AppAPI signed identity. Synthetic key
+          # and Core wire only: no provider request or real account.
+          def verification_call(identity, scope, action, payload):
+              return urlopen(signed_request(identity, f"/{scope}/api/verification/connection/{action}",
+                                            method="POST", payload=payload), timeout=30)
+          key = {"api_key": "fixture-verification-only"}
+          for identity, scope, action, payload, expected in (
+              ("admin", "admin", "status", {}, False),
+              ("admin", "admin", "store", key, True),
+              ("alice", "user", "status", {}, False),
+              ("alice", "user", "store", key, True),
+              ("alice", "user", "disconnect", {}, False),
+              ("admin", "admin", "status", {}, True),
+              ("admin", "admin", "disconnect", {}, False),
+          ):
+              with verification_call(identity, scope, action, payload) as response:
+                  assert response.headers["Cache-Control"] == "no-store"
+                  assert json.load(response) == {"configured": expected}
+          for identity, scope, action, payload, expected in (
+              ("bob", "user", "status", {}, 403),
+              ("alice", "admin", "store", key, 403),
+              ("alice", "user", "store", {**key, "owner_id": None}, 422),
+              ("admin", "admin", "store", {**key, "owner_id": "alice"}, 422),
+              ("alice", "user", "store", {"api_key": "fixture-rejected-key"}, 422),
+              ("alice", "user", "store", {"api_key": "x" * 5000}, 413),
+          ):
+              try:
+                  verification_call(identity, scope, action, payload)
+              except HTTPError as exc:
+                  assert exc.code == expected, (identity, action, exc.code, expected)
+                  assert "synthetic-private-upstream-marker" not in exc.read().decode()
+              else:
+                  raise AssertionError("Invalid verification configuration accepted")
+          print("REAL_SIGNED_VERIFICATION_CONFIGURATION_FIXTURE_PASS")
+
 
 
           with urlopen(signed_request("alice", "/user/api/me"), timeout=30) as response:

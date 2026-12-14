@@ -40,6 +40,8 @@ DOWNSTREAM_TEST_MODULES = frozenset({
     "tests/test_nextcloud_entitlement_contract.py",
     "tests/test_nextcloud_implicit_state.py",
     "tests/test_nextcloud_job_state_contract.py",
+    "tests/test_nextcloud_pyload_manual_gateway.py",
+    "tests/test_nextcloud_optional_verification.py",
     "tests/test_nextcloud_merge_preview_workflow.py",
     "tests/test_nextcloud_preflight.py",
     "tests/test_nextcloud_test_inventory.py",

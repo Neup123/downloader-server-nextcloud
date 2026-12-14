@@ -33,6 +33,7 @@ from nextcloud_exapp.user import (
 from nextcloud_exapp.tracking import JobTracker
 from nextcloud_exapp.telegram import telegram_payload, telegram_response
 from nextcloud_exapp.pyload_manual import NO_STORE as MANUAL_NO_STORE, manual_payload, manual_response
+from nextcloud_exapp.optional_verification import NO_STORE as VERIFICATION_NO_STORE, verification_payload, verification_response
 from nextcloud_exapp.search_index import update_index
 from nextcloud_exapp.onboarding import reconcile_first_verified
 from nextcloud_exapp.proxy import (
@@ -969,6 +970,29 @@ async def user_telegram_connection(action: str, request: Request,
 async def admin_telegram_connection(action: str, request: Request,
                                     admin: UserContext = Depends(require_admin)):
     return await _telegram_connection(action, request, None)
+
+
+async def _verification_connection(action: str, request: Request, owner_id: str | None):
+    body = await verification_payload(request, action)
+    try:
+        reply = await core_json("POST", "verification/connection/" + action,
+                                payload={**body, "owner_id": owner_id})
+    except HTTPException as exc:
+        status = exc.status_code if exc.status_code in {404, 422, 503} else 502
+        raise HTTPException(status, "Verification configuration unavailable", headers=VERIFICATION_NO_STORE) from None
+    return JSONResponse(verification_response(reply), headers=VERIFICATION_NO_STORE)
+
+
+@APP.post("/user/api/verification/connection/{action}")
+async def user_verification_connection(action: str, request: Request,
+                                       context: UserContext = Depends(require_user)):
+    return await _verification_connection(action, request, context.user_id)
+
+
+@APP.post("/admin/api/verification/connection/{action}")
+async def admin_verification_connection(action: str, request: Request,
+                                        admin: UserContext = Depends(require_admin)):
+    return await _verification_connection(action, request, None)
 
 
 @APP.post("/user/api/pyload/manual/{action}")

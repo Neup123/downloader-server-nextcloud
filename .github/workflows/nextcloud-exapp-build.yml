@@ -17,6 +17,8 @@ on:
       - "web/**"
       - "tests/test_nextcloud_bridge_config.py"
       - "tests/test_nextcloud_user.py"
+      - "tests/test_nextcloud_pyload_manual_gateway.py"
+      - "tests/test_nextcloud_optional_verification.py"
       - "tests/test_search_index.py"
       - ".github/workflows/nextcloud-exapp-build.yml"
   # Required checks must not remain pending on path-filtered PRs.
@@ -64,6 +66,12 @@ jobs:
           docker run --rm --volume "$PWD/tests:/app/tests:ro" \
             --entrypoint python downloader-nextcloud-exapp:test \
             -m unittest discover -s /app/tests -p test_user_destination_routes.py -v
+          docker run --rm --volume "$PWD/tests:/app/tests:ro" \
+            --entrypoint python downloader-nextcloud-exapp:test \
+            -m unittest discover -s /app/tests -p test_nextcloud_pyload_manual_gateway.py -v
+          docker run --rm --volume "$PWD/tests:/app/tests:ro" \
+            --entrypoint python downloader-nextcloud-exapp:test \
+            -m unittest discover -s /app/tests -p test_nextcloud_optional_verification.py -v
 
       - name: Prove the image contains the relative dashboard and bridge
         run: |
