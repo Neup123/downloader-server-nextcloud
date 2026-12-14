@@ -242,10 +242,14 @@ test('signed Telegram eligibility admits original attachment without claiming me
   assert.equal(result.buttons.hidden,false);
 });
 test('missing Telegram connection supplies only a contextual settings link and no submit',async()=>{
+  const calls=[];
   const result=await detectedDialog('https://t.me/c/123456789/123',path=>{
-    assert.equal(path,'/telegram/connection/eligibility');
-    return Promise.resolve({required:true});
+    calls.push(path);
+    if(path==='/telegram/connection/eligibility')return Promise.resolve({required:true});
+    return Promise.reject(Object.assign(Error('no ordinary extractor'),{reasonCode:'unsupported_domain'}));
   });
+  assert.equal(calls[0],'/telegram/connection/eligibility');
+  assert.equal(calls.filter(path=>path==='/media-preview').length,2);
   assert.equal(result.details.hidden,true);
   assert.equal(result.buttons.hidden,true);
   assert.equal(result.status.hidden,false);
@@ -263,8 +267,9 @@ test('disabled Telegram route preserves ordinary detection; malformed or unavail
   assert.ok(calls.includes('/media-preview'));
   for(const failure of [{required:'false'},Object.assign(Error('private detail'),{httpStatus:503})]){
     const result=await detectedDialog('https://t.me/fixture_channel/123',path=>{
-      assert.equal(path,'/telegram/connection/eligibility');
-      return failure instanceof Error?Promise.reject(failure):Promise.resolve(failure);
+      if(path==='/telegram/connection/eligibility')
+        return failure instanceof Error?Promise.reject(failure):Promise.resolve(failure);
+      return Promise.reject(Error('ordinary check unavailable'));
     });
     assert.equal(result.buttons.hidden,true);
     assert.equal(result.status.textContent,'Could not check this link. Try again.');
@@ -280,4 +285,23 @@ test('Telegram job uses default or explicit folder, never inferred media class o
   }
   assert.throws(()=>filesJobRequest(url,null,'720',false,{kind:'telegram'}));
   assert.throws(()=>filesJobRequest(url,null,'best',true,{kind:'telegram'}));
+});
+
+
+test('a positive Telegram requirement never hides an active ordinary media result',async()=>{
+  for(const eligibility of [{required:true},{required:'invalid'},Object.assign(Error('unavailable'),{httpStatus:503})]){
+    const result=await detectedDialog('https://t.me/c/123456789/123',path=>{
+      if(path==='/telegram/connection/eligibility')
+        return eligibility instanceof Error?Promise.reject(eligibility):Promise.resolve(eligibility);
+      if(path==='/media-preview')return Promise.resolve({
+        kind:'video',title:'Available clip',formats:[{vcodec:'h264',acodec:'aac'}],
+        subtitle_languages:[],entries:[],
+      });
+      return Promise.reject(Error('Unexpected request'));
+    });
+    assert.equal(result.details.hidden,false);
+    assert.equal(result.buttons.hidden,false);
+    assert.equal(result.status.hidden,true);
+    assert.match(result.details.children[0].textContent,/Available clip/);
+  }
 });
