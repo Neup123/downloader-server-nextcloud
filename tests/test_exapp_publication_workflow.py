@@ -1,7 +1,10 @@
 """Static CI contract: only accepted main source can publish GHCR ExApp images."""
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
@@ -76,6 +79,47 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
                         workflow.index("uses: actions/attest@v4"))
         self.assertLess(workflow.index("uses: actions/attest@v4"),
                         workflow.index("gh release create"))
+
+    def test_source_bundle_is_uploaded_before_versioned_release_guard(self):
+        workflow = WORKFLOW.read_text()
+        package = workflow.index("name: Package matching source-SHA deployment bundle")
+        upload = workflow.index("uses: actions/upload-artifact@v4")
+        guard = workflow.index('gh release view "v$version"')
+        self.assertLess(workflow.index("name: Build native bridge from the same accepted source"), package)
+        self.assertLess(package, upload)
+        self.assertLess(upload, guard)
+        self.assertIn("appinfo/info.xml exapp-release/downloader-bridge-0.5.3.zip", workflow)
+        self.assertEqual(workflow.count("zip -q -r"), 1)
+
+    def test_source_bundle_packaging_shell_includes_matching_bridge_and_checksums(self):
+        workflow = WORKFLOW.read_text()
+        step = workflow.split("name: Package matching source-SHA deployment bundle", 1)[1]
+        shell = step.split("          set -euo pipefail\n", 1)[1].split("\n      - uses:", 1)[0]
+        shell = "set -euo pipefail\n" + "\n".join(line[10:] for line in shell.splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in (
+                "bridge/appinfo/info.xml", "bridge/lib/AppInfo/Application.php",
+                "bridge/js/bridge.js", "bridge/templates/example.php",
+                "bridge/l10n/he.json", "bridge/README.md",
+                "exapp-release/info.xml", "exapp-release/image-provenance.json",
+                "exapp-release/build-inputs.json",
+            ):
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(relative, encoding="utf-8")
+            subprocess.run(["bash", "-c", shell], cwd=root, check=True, capture_output=True)
+            out = root / "exapp-release"
+            archive = out / "downloader-bridge-0.5.3.zip"
+            with zipfile.ZipFile(archive) as bridge:
+                for relative in ("appinfo/info.xml", "lib/AppInfo/Application.php", "js/bridge.js",
+                                 "templates/example.php", "l10n/he.json", "README.md"):
+                    self.assertEqual(bridge.read("downloader_bridge/" + relative),
+                                     ("bridge/" + relative).encode())
+            subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=out, check=True, capture_output=True)
+            archive.write_bytes(b"corrupted")
+            self.assertNotEqual(subprocess.run(["sha256sum", "-c", "SHA256SUMS"],
+                                               cwd=out, capture_output=True).returncode, 0)
 
     def test_synchronized_main_requires_successful_explicit_appapi_gate(self):
         publisher = WORKFLOW.read_text()
