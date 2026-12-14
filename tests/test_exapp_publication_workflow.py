@@ -101,7 +101,7 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
             for relative in (
                 "bridge/appinfo/info.xml", "bridge/lib/AppInfo/Application.php",
                 "bridge/js/bridge.js", "bridge/templates/example.php",
-                "bridge/l10n/he.json", "bridge/README.md",
+                "bridge/l10n/he.json", "bridge/README.md", "bridge/LICENSE",
                 "exapp-release/info.xml", "exapp-release/image-provenance.json",
                 "exapp-release/build-inputs.json",
             ):
@@ -113,7 +113,7 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
             archive = out / "downloader-bridge-0.5.3.zip"
             with zipfile.ZipFile(archive) as bridge:
                 for relative in ("appinfo/info.xml", "lib/AppInfo/Application.php", "js/bridge.js",
-                                 "templates/example.php", "l10n/he.json", "README.md"):
+                                 "templates/example.php", "l10n/he.json", "README.md", "LICENSE"):
                     self.assertEqual(bridge.read("downloader_bridge/" + relative),
                                      ("bridge/" + relative).encode())
             subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=out, check=True, capture_output=True)
