@@ -80,7 +80,11 @@ class UserUnitTests(TestCase):
         safe = chapter_directory_response(result, offset=0, count=2)
         self.assertEqual(safe["entries"], [{k: v for k, v in row.items() if k != "private_marker"}])
         self.assertNotIn("hidden", json.dumps(safe))
+        dated = {**result, "entries": [{**row, "timestamp": 1797228000}]}
+        self.assertEqual(chapter_directory_response(dated, offset=0, count=2)["entries"][0]["timestamp"], 1797228000)
         for changed in (
+            {"entries": [{**row, "timestamp": True}]},
+            {"entries": [{**row, "timestamp": "secret"}]},
             {"kind": "playlist"}, {"offset": False}, {"max_entries": 3},
             {"next_offset": 1}, {"has_more": 1},
             {"entries": [{**row, "index": 3}]},
