@@ -53,17 +53,28 @@ def _saved_destination_route_overrides(value: Any) -> dict[str, str]:
 CHAPTER_CBZ_CAPABILITY = "selected-chapter-cbz-v1"
 
 
-def mangadex_chapter_source(url: str) -> bool:
-    # Gateway admission mirrors the narrow Core chapter capability; Core
-    # independently revalidates the exact route and saved engine settings.
+def mangadex_source_id(url: str, *, chapter: bool) -> str | None:
+    # Gateway admission mirrors the narrow Core route; Core independently
+    # revalidates the exact source and saved engine settings.
+    if not isinstance(url, str):
+        return None
     try:
         source = urlsplit(url)
-        return (source.scheme == "https"
-                and source.netloc in {"mangadex.org", "www.mangadex.org"}
-                and not source.query and not source.fragment
-                and re.fullmatch(r"/chapter/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/?", source.path) is not None)
+        if (source.scheme != "https"
+                or source.netloc not in {"mangadex.org", "www.mangadex.org"}
+                or source.query or source.fragment):
+            return None
+        uuid_pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        pattern = (rf"/chapter/({uuid_pattern})/?" if chapter
+                   else rf"/(?:title|manga)/({uuid_pattern})(?:/[^/?#]+)?/?")
+        match = re.fullmatch(pattern, source.path)
+        return match.group(1) if match else None
     except (ValueError, TypeError):
-        return False
+        return None
+
+
+def mangadex_chapter_source(url: str) -> bool:
+    return mangadex_source_id(url, chapter=True) is not None
 
 
 ENGINES = frozenset({"yt-dlp", "aria2c", "gallery-dl", "generic", "you-get", "svtplay-dl", "get-sauce"})
