@@ -50,6 +50,22 @@ def _saved_destination_route_overrides(value: Any) -> dict[str, str]:
             continue
     return valid
 
+CHAPTER_CBZ_CAPABILITY = "selected-chapter-cbz-v1"
+
+
+def mangadex_chapter_source(url: str) -> bool:
+    # Gateway admission mirrors the narrow Core chapter capability; Core
+    # independently revalidates the exact route and saved engine settings.
+    try:
+        source = urlsplit(url)
+        return (source.scheme == "https"
+                and source.netloc in {"mangadex.org", "www.mangadex.org"}
+                and not source.query and not source.fragment
+                and re.fullmatch(r"/chapter/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/?", source.path) is not None)
+    except (ValueError, TypeError):
+        return False
+
+
 ENGINES = frozenset({"yt-dlp", "aria2c", "gallery-dl", "generic", "you-get", "svtplay-dl", "get-sauce"})
 # Recording is an explicit preview-advertised capability, not a configurable engine preference.
 RECORDING_QUALITIES = frozenset({"best", "1080p", "720p", "480p"})
@@ -549,10 +565,15 @@ async def job_submission(
                 or "audio_only" in data or "quality" in data):
             raise HTTPException(status_code=422, detail="Invalid Bilibili part selection")
     gallery_identity_selection = "gallery_item_ids" in options
+    pack_cbz = "gallery_pack_cbz" in options
+    chapter = content_type == "manga" and mangadex_chapter_source(source)
+    if pack_cbz and (not gallery_identity_selection or not chapter or options["gallery_pack_cbz"] is not True):
+        raise HTTPException(status_code=422, detail="Invalid chapter archive selection")
     if gallery_identity_selection:
         identities = options["gallery_item_ids"]
-        if (engine != "gallery-dl" or content_type != "images"
-                or set(options) != {"gallery_item_ids"}
+        expected_keys = {"gallery_item_ids", "gallery_pack_cbz"} if pack_cbz else {"gallery_item_ids"}
+        if (engine != "gallery-dl" or (content_type != "images" and not chapter)
+                or set(options) != expected_keys
                 or not isinstance(identities, list) or not 1 <= len(identities) <= 200
                 or any(not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
                        for value in identities)
@@ -561,6 +582,8 @@ async def job_submission(
         # Identity preview is unauthenticated. Never mix saved settings,
         # site cookies, proxies or other extractor filters with its selection.
         options = {"gallery_item_ids": sorted(identities)}
+        if pack_cbz:
+            options["gallery_pack_cbz"] = True
     # The dialog's explicit mode/quality must be represented by the actual
     # yt-dlp format sent to Core, not cosmetic client-only controls. The
     # signed ExApp accepts mode metadata and validates it before stripping
