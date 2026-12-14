@@ -23,6 +23,8 @@ export interface PreviewEntryOut {
   id: string;
   title: string;
   selection_id?: string | null;
+  chapter_source?: string | null;
+  chapter_page_count?: number | null;
   size_bytes?: number | null;
   size_estimate_bytes?: number | null;
 }
@@ -47,7 +49,7 @@ export interface MediaPreviewOut {
   title: string;
   id: string;
   extractor: string;
-  kind: 'playlist' | 'video';
+  kind: 'playlist' | 'video' | 'original' | 'chapters';
   entry_count: number | null;
   entries: PreviewEntryOut[];
   formats: PreviewFormatOut[];
@@ -59,6 +61,8 @@ export interface MediaPreviewOut {
   next_offset: number | null;
   recording_engine?: 'streamlink' | null;
   bbdown_engine?: 'bbdown' | null;
+  playlist_media_kind?: 'audio' | null;
+  original_item_count?: number | null;
   size_bytes?: number | null;
   size_estimate_bytes?: number | null;
 }
@@ -73,4 +77,5 @@ export interface TorrentManifestFileOut {
 export interface TorrentManifestOut {
   file_count: number;
   files: TorrentManifestFileOut[];
+  torrent_metadata_sha256?: string | null;
 }

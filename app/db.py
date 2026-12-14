@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, Index, create_engine, inspect, select, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.types import JSON
 
@@ -39,6 +40,7 @@ class Job(Base):
     output_files: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     log_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     stop_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -56,6 +58,55 @@ class CookieAuthRejection(Base):
 
     filename: Mapped[str] = mapped_column(String(255), primary_key=True)
     fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+def record_cookie_auth_rejection(session: Session, filename: str, fingerprint: str) -> bool:
+    """Single idempotent writer for immutable negative evidence; caller commits."""
+    key = (filename, fingerprint)
+    try:
+        if session.get(CookieAuthRejection, key) is None:
+            with session.begin_nested():
+                session.add(CookieAuthRejection(filename=filename, fingerprint=fingerprint))
+                session.flush()
+        return session.get(CookieAuthRejection, key) is not None
+    except IntegrityError:
+        return session.get(CookieAuthRejection, key) is not None
+    except SQLAlchemyError:
+        return False
+
+
+class CookieAuthValidation(Base):
+    """Positive evidence only from an explicit protected-link comparison."""
+    __tablename__ = "cookie_auth_validations"
+
+    filename: Mapped[str] = mapped_column(String(255), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+def cookie_authentication_status(session: Session, filename: str, fingerprint: str | None) -> str | None:
+    # Negative evidence wins for a generation; replacing the upload resets both.
+    if fingerprint is None:
+        return None
+    key = (filename, fingerprint)
+    if session.get(CookieAuthRejection, key) is not None:
+        return "expired_or_invalid"
+    if session.get(CookieAuthValidation, key) is not None:
+        return "valid"
+    return None
+
+
+def record_cookie_auth_validation(session: Session, filename: str, fingerprint: str) -> bool:
+    key = (filename, fingerprint)
+    try:
+        if session.get(CookieAuthValidation, key) is None:
+            with session.begin_nested():
+                session.add(CookieAuthValidation(filename=filename, fingerprint=fingerprint))
+                session.flush()
+        return session.get(CookieAuthValidation, key) is not None
+    except IntegrityError:
+        return session.get(CookieAuthValidation, key) is not None
+    except SQLAlchemyError:
+        return False
 
 
 class EngineSetting(Base):
@@ -101,6 +152,14 @@ class EngineRule(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
+class TelegramCredential(Base):
+    """Encrypted, scope-bound Telegram connection material; no public serialization."""
+    __tablename__ = "telegram_credentials"
+
+    scope: Mapped[str] = mapped_column(String(80), primary_key=True)
+    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class DeliverySetting(Base):
     __tablename__ = "delivery_settings"
 
@@ -141,6 +200,8 @@ def initialize_database(engine) -> None:
     columns = {column["name"] for column in inspect(engine).get_columns("jobs")}
     preset_columns = {column["name"] for column in inspect(engine).get_columns("presets")}
     with engine.begin() as connection:
+        if "failure_reason" not in columns:
+            connection.execute(text("ALTER TABLE jobs ADD COLUMN failure_reason VARCHAR(40)"))
         if "output_engine" not in columns:
             connection.execute(text("ALTER TABLE jobs ADD COLUMN output_engine VARCHAR(40)"))
         if "stop_requested" not in columns:

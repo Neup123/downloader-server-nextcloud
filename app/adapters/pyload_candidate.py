@@ -8,6 +8,9 @@ DownloadStatus values from pyload/core/datatypes/enums.py.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import re
 import json
 import os
 import stat
@@ -41,12 +44,12 @@ def _endpoint(value):
 
 
 class _Api:
-    def __init__(self, client, base):
-        self.client, self.base = client, base
+    def __init__(self, client, base, prefix="/api/"):
+        self.client, self.base, self.prefix = client, base, prefix
 
     async def call(self, method, route, **kwargs):
         try:
-            async with self.client.stream(method, self.base + "/api/" + route, **kwargs) as response:
+            async with self.client.stream(method, self.base + self.prefix + route, **kwargs) as response:
                 if response.status_code != 200:
                     kinds = {401: EngineFailureKind.AUTH_REQUIRED, 403: EngineFailureKind.ACCESS_DENIED,
                              429: EngineFailureKind.RATE_LIMITED}
@@ -84,6 +87,64 @@ class _Api:
                 raise _fail("Invalid pyLoad cleanup readback")
             if any(row.get("pid") == identifier for row in rows):
                 raise _fail("pyLoad package was not removed")
+
+
+def valid_manual_answer(answer):
+    return (isinstance(answer, str) and 1 <= len(answer) <= 128
+            and bool(answer.strip()) and answer.isprintable())
+
+
+async def _manual_call(api_url, api_key, identity, route, extra, transport):
+    base = _endpoint(api_url)
+    package_id, file_id, label = identity
+    if (any(type(v) is not int or v <= 0 for v in (package_id, file_id))
+            or not isinstance(label, str) or not re.fullmatch(r"core-[0-9a-f]{32}", label)
+            or not isinstance(api_key, str) or not api_key.startswith("pl_") or len(api_key) < 8):
+        raise ValueError("Invalid private pyLoad manual request")
+    try:
+        async with asyncio.timeout(5):
+            async with httpx.AsyncClient(headers={"X-API-Key": api_key}, trust_env=False,
+                                         follow_redirects=False, timeout=5, transport=transport) as client:
+                return await _Api(client, base, "/core-candidate/manual/").call(
+                    "POST", route, json={"package_id": package_id, "file_id": file_id, "label": label, **extra})
+    except TimeoutError:
+        raise _fail("pyLoad manual request timed out", EngineFailureKind.TIMEOUT) from None
+
+
+async def read_manual_image(*, api_url, api_key, identity, transport=None):
+    """Private candidate transport: never return arbitrary upstream fields."""
+    result = await _manual_call(api_url, api_key, identity, "image", {}, transport)
+    if not isinstance(result, dict) or set(result) != {"task"}:
+        raise _fail("Invalid pyLoad manual response")
+    task = result["task"]
+    if task is None:
+        return None
+    if (not isinstance(task, dict)
+            or set(task) != {"task_id", "image_mime", "image_base64", "seconds_remaining"}
+            or type(task["task_id"]) is not int or task["task_id"] < 0
+            or type(task["seconds_remaining"]) is not int or not 1 <= task["seconds_remaining"] <= 3600
+            or task["image_mime"] not in ("image/png", "image/jpeg")
+            or not isinstance(task["image_base64"], str) or len(task["image_base64"]) > 131072):
+        raise _fail("Invalid pyLoad manual task")
+    try:
+        image = base64.b64decode(task["image_base64"], validate=True)
+    except (ValueError, binascii.Error):
+        raise _fail("Invalid pyLoad manual image") from None
+    magic = b"\x89PNG\r\n\x1a\n" if task["image_mime"] == "image/png" else b"\xff\xd8\xff"
+    if not image.startswith(magic) or len(image) > 96 * 1024:
+        raise _fail("Invalid pyLoad manual image")
+    return task
+
+
+async def submit_manual_answer(*, api_url, api_key, identity, task_id, answer, transport=None):
+    """Send only a human-entered response, once; no provider-success claim."""
+    if type(task_id) is not int or task_id < 0 or not valid_manual_answer(answer):
+        raise ValueError("Invalid manual answer")
+    result = await _manual_call(api_url, api_key, identity, "answer",
+                                {"task_id": task_id, "answer": answer}, transport)
+    if not isinstance(result, dict) or set(result) != {"accepted"} or type(result["accepted"]) is not bool:
+        raise _fail("Invalid pyLoad manual acknowledgement")
+    return result["accepted"]
 
 
 def _link(package, identifier, fid=None):
@@ -168,8 +229,44 @@ def _file_identity(info):
             info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
 
 
+def _snapshot_failed_source(shared_root, label, row):
+    """Capture only the known regular file in a verified owned package."""
+    name = row.get("name")
+    if not isinstance(name, str) or not name:
+        raise _fail("Cannot identify failed pyLoad source safely")
+    try:
+        name = effective_settings({}, {"filename": name})["filename"]
+    except ValueError:
+        raise _fail("Cannot identify failed pyLoad source safely") from None
+    root_fd = folder_fd = None
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        root_fd = os.open(shared_root, flags)
+        try:
+            folder_fd = os.open(label, flags, dir_fd=root_fd)
+        except FileNotFoundError:
+            return None
+        entries = os.listdir(folder_fd)
+        if entries not in ([], [name]):
+            raise _fail("Unexpected files remain in failed pyLoad package")
+        file_id = None
+        if entries:
+            info = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise _fail("Failed pyLoad source is not an owned regular file")
+            file_id = _file_identity(info)
+        return name, (_directory_identity(os.fstat(root_fd)),
+                      _directory_identity(os.fstat(folder_fd)), file_id)
+    except OSError:
+        raise _fail("Failed pyLoad source identity could not be verified") from None
+    finally:
+        for fd in (folder_fd, root_fd):
+            if fd is not None:
+                os.close(fd)
+
+
 def _remove_completed_source(shared_root, label, name, identity):
-    """After verified package deletion, remove ONLY the copied source.
+    """After verified package deletion, remove ONLY the identified source.
 
     A substituted directory/file or extra entry is not ours to delete.
     No recursive traversal and no cleanup on unconfirmed package deletion.
@@ -210,8 +307,9 @@ def _remove_completed_source(shared_root, label, name, identity):
 
 async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_root: Path,
                                workdir: Path, on_progress, on_log, is_cancelled,
-                               poll_interval=2.0, transport=None) -> list[Path]:
-    """One file, one owned package, one cleanup; no captcha/account actions.
+                               poll_interval=2.0, transport=None, on_owned_package=None,
+                               on_manual_wait=None) -> list[Path]:
+    """One owned package and cleanup; optional read-only manual wait observation.
 
     Only used by disposable candidate validation. A deployment egress policy,
     owner provisioning and admission are separate promotion requirements.
@@ -231,9 +329,12 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
         raise ValueError("pyLoad workspace and service storage must be separate")
     label = "core-" + uuid4().hex
     identifier = None
+    fid = None
     output = None
     owned = False
+    bound = False
     complete = False
+    was_waiting = False
     async with httpx.AsyncClient(headers={"X-API-Key": api_key}, trust_env=False,
                                  follow_redirects=False, timeout=15, transport=transport) as client:
         api = _Api(client, base)
@@ -251,6 +352,9 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             if package.get("dest") != 0 or row.get("url") != source:
                 raise _fail("pyLoad collector did not preserve the requested input")
             fid = row["fid"]
+            if on_owned_package is not None:
+                bound = True
+                await on_owned_package((identifier, fid, label))
             if await is_cancelled():
                 raise asyncio.CancelledError
             await api.call("POST", "push_to_queue", json={"package_id": identifier})
@@ -264,14 +368,25 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
                 row = _link(package, identifier, fid)
                 status = row["status"]
                 if status == 0:
+                    if bound:
+                        await on_owned_package(None)
+                        bound = False
                     output, identity = await _handoff(shared_root, label, row, workdir, is_cancelled)
                     break
+                deadline = None
+                if on_manual_wait is not None and (status in PENDING or was_waiting):
+                    deadline = await on_manual_wait(was_waiting)
                 if status in REJECTED:
                     raise _fail("pyLoad transfer did not complete", REJECTED[status])
                 if status not in PENDING:
                     raise _fail("Unknown pyLoad transfer status")
-                await on_progress({"state": "downloading", "percent": None, "downloaded_bytes": None,
-                                   "total_bytes": row.get("size") if type(row.get("size")) is int and row["size"] > 0 else None})
+                was_waiting = deadline is not None
+                progress = {"state": "captcha-waiting" if was_waiting else "downloading",
+                            "percent": None, "downloaded_bytes": None,
+                            "total_bytes": row.get("size") if type(row.get("size")) is int and row["size"] > 0 else None}
+                if was_waiting:
+                    progress["verification_expires_at"] = deadline
+                await on_progress(progress)
                 await asyncio.sleep(poll_interval)
             await api.delete_owned(identifier, label)
             owned = False
@@ -282,13 +397,28 @@ async def run_pyload_candidate(*, url: str, api_url: str, api_key: str, shared_r
             complete = True
             return [output]
         finally:
-            if owned:
-                try:
-                    # No unbounded shield or persistent orphaned task.
-                    await asyncio.wait_for(api.delete_owned(identifier, label), timeout=20)
-                except (Exception, asyncio.CancelledError):
-                    await on_log("pyLoad owned-package cleanup could not be verified")
-            elif identifier is not None and not complete and output is None:
-                await on_log("pyLoad package ownership or cleanup was not confirmed")
-            if output is not None and not complete:
-                output.unlink(missing_ok=True)
+            try:
+                if bound:
+                    # Even a failed registration may have acquired a binding.
+                    await on_owned_package(None)
+            finally:
+                if owned:
+                    snapshot = None
+                    if fid is not None:
+                        try:
+                            package = await asyncio.wait_for(api.package(identifier, label), timeout=10)
+                            snapshot = _snapshot_failed_source(shared_root, label, _link(package, identifier, fid))
+                        except (Exception, asyncio.CancelledError):
+                            await on_log("pyLoad failed-source identity could not be verified; retained residual files")
+                    try:
+                        # No unbounded shield or persistent orphaned task.
+                        await asyncio.wait_for(api.delete_owned(identifier, label), timeout=20)
+                        if snapshot is not None:
+                            name, identity = snapshot
+                            _remove_completed_source(shared_root, label, name, identity)
+                    except (Exception, asyncio.CancelledError):
+                        await on_log("pyLoad owned-package cleanup could not be verified")
+                elif identifier is not None and not complete and output is None:
+                    await on_log("pyLoad package ownership or cleanup was not confirmed")
+                if output is not None and not complete:
+                    output.unlink(missing_ok=True)

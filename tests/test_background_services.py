@@ -67,7 +67,9 @@ def test_real_shared_process_grace_reuse_and_logs(client, settings):
             await manager.acquire("cobalt", ids[0])
             assert service.process is child
             await manager.release("cobalt", ids[0])
-            await asyncio.sleep(.2)
+            async with asyncio.timeout(5):
+                while service.process is not None:
+                    await asyncio.sleep(.02)
             assert child.returncode is not None
             assert manager.status("cobalt")["state"] == "stopped"
             with manager.sessions() as session:
@@ -76,6 +78,71 @@ def test_real_shared_process_grace_reuse_and_logs(client, settings):
                 assert "phase" not in session.get(Job, ids[0]).progress
         finally:
             await manager.close()
+    asyncio.run(run())
+
+
+
+def test_close_does_not_cancel_idle_stop_in_progress(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.02)
+        service = manager.services["cobalt"]
+        entered = asyncio.Event()
+        proceed = asyncio.Event()
+        completed = asyncio.Event()
+        original = manager._stop
+
+        async def controlled_stop(name, job_id=None):
+            if name == "cobalt" and job_id is not None:
+                entered.set()
+                await proceed.wait()
+                await original(name, job_id)
+                completed.set()
+            else:
+                await original(name, job_id)
+
+        monkeypatch.setattr(manager, "_stop", controlled_stop)
+        closing = None
+        try:
+            await manager.acquire("cobalt", ids[0])
+            child = service.process
+            await manager.release("cobalt", ids[0])
+            await asyncio.wait_for(entered.wait(), 5)
+            closing = asyncio.create_task(manager.close())
+            await asyncio.sleep(0)
+            assert not closing.done()
+            proceed.set()
+            await asyncio.wait_for(closing, 5)
+            assert completed.is_set()
+            assert child.returncode is not None
+            assert service.process is None
+            assert service.state == ServiceState.STOPPED
+        finally:
+            proceed.set()
+            if closing is not None:
+                await asyncio.gather(closing, return_exceptions=True)
+            await manager.close()
+
+    asyncio.run(run())
+
+
+def test_interrupted_stop_reaped_before_new_boot(client, settings):
+    async def run():
+        manager, ids = setup_service(client, settings)
+        service = manager.services["cobalt"]
+        try:
+            await manager.acquire("cobalt", ids[0])
+            child = service.process
+            async with service.lock:
+                # Model cancellation after the stop transition but before
+                # reaping. The retained real child must be reaped first.
+                service.transition(ServiceState.STOPPING)
+                await manager._start("cobalt")
+            assert child.returncode is not None
+            assert service.process is not child
+            assert service.state == ServiceState.RUNNING
+        finally:
+            await manager.close()
+
     asyncio.run(run())
 
 
@@ -335,6 +402,409 @@ def test_native_cobalt_requires_explicit_guarded_candidate(client, settings, cha
                 await manager.acquire("cobalt", ids[0])
             assert manager.services["cobalt"].process is None
             assert manager.services["cobalt"].cobalt_key is None
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def inspection_fixture(manager, monkeypatch):
+    # The existing real-loopback child is only a lifecycle fixture. No
+    # provider call or production capability is enabled by these tests.
+    from uuid import uuid4
+    monkeypatch.setattr(manager, "cobalt_candidate_allowed", lambda: True)
+    start = manager._start
+
+    async def start_fixture(name):
+        await start(name)
+        service = manager.services[name]
+        if not service.cobalt_key:
+            service.cobalt_key = str(uuid4())
+
+    monkeypatch.setattr(manager, "_start", start_fixture)
+
+
+def test_inspection_is_not_reconciled_as_a_missing_job_and_shares_idle_grace(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.04)
+        inspection_fixture(manager, monkeypatch)
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await finish.wait()
+            return ("photo", "video")
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        source = "https://www.instagram.com/p/ABC_123/"
+        try:
+            await manager.acquire("cobalt", ids[0])
+            service = manager.services["cobalt"]
+            child = service.process
+            task = asyncio.create_task(manager.inspect_cobalt(source))
+            await asyncio.wait_for(entered.wait(), 3)
+            assert service.has_leases and service.inspection is not None
+            assert service.users == {ids[0]}
+            with pytest.raises(RuntimeError, match="inspection unavailable"):
+                await manager.inspect_cobalt(source)
+            await manager.reconcile()
+            await manager.release("cobalt", ids[0])
+            await asyncio.sleep(.1)
+            assert child.returncode is None and not service.users
+            assert service.inspection is not None
+            finish.set()
+            assert await task == ("photo", "video")
+            assert service.inspection is None
+            await asyncio.sleep(.15)
+            assert child.returncode is not None
+            assert service.state == ServiceState.STOPPED
+        finally:
+            finish.set()
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_off_revokes_inspection_before_result_and_releases_process(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings)
+        inspection_fixture(manager, monkeypatch)
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await finish.wait()
+            return (None,)
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        source = "https://www.instagram.com/p/ABC_123/"
+        try:
+            task = asyncio.create_task(manager.inspect_cobalt(source))
+            await asyncio.wait_for(entered.wait(), 3)
+            service = manager.services["cobalt"]
+            child = service.process
+            await manager.save_mode("cobalt", {"mode": "off"})
+            assert service.inspection is None and child.returncode is not None
+            finish.set()
+            with pytest.raises(RuntimeError, match="inspection revoked"):
+                await task
+            with pytest.raises(RuntimeError, match="inspection unavailable"):
+                await manager.inspect_cobalt(source)
+            assert service.process is None
+        finally:
+            finish.set()
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_cancelled_inspection_releases_lease_without_job_writes(client, settings, monkeypatch):
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.02)
+        inspection_fixture(manager, monkeypatch)
+        entered = asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await asyncio.Future()
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        try:
+            task = asyncio.create_task(manager.inspect_cobalt("https://www.instagram.com/p/ABC_123/"))
+            await asyncio.wait_for(entered.wait(), 3)
+            service = manager.services["cobalt"]
+            child = service.process
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert service.inspection is None and not service.users
+            await asyncio.sleep(.15)
+            assert child.returncode is not None
+            with manager.sessions() as session:
+                for job_id in ids:
+                    job = session.get(Job, job_id)
+                    assert "phase" not in job.progress
+                    assert not job.log_text
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_inspection_rejects_disabled_or_non_post_before_start(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings, mode="off")
+        inspection_fixture(manager, monkeypatch)
+        try:
+            for source in ("https://www.instagram.com/p/ABC_123/",
+                           "https://www.youtube.com/playlist?list=PL123"):
+                with pytest.raises(RuntimeError, match="inspection unavailable"):
+                    await manager.inspect_cobalt(source)
+            assert manager.services["cobalt"].process is None
+            assert manager.services["cobalt"].inspection is None
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_shutdown_revokes_inspection_and_reaps_child(client, settings, monkeypatch):
+    async def run():
+        manager, _ = setup_service(client, settings)
+        inspection_fixture(manager, monkeypatch)
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def probe(**kwargs):
+            entered.set()
+            await finish.wait()
+            return (None,)
+
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        source = "https://www.instagram.com/p/ABC_123/"
+        task = asyncio.create_task(manager.inspect_cobalt(source))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            service = manager.services["cobalt"]
+            child = service.process
+            await manager.close()
+            assert service.inspection is None
+            assert child.returncode is not None
+            finish.set()
+            with pytest.raises(RuntimeError, match="inspection revoked"):
+                await task
+            with pytest.raises(RuntimeError, match="inspection unavailable"):
+                await manager.inspect_cobalt(source)
+        finally:
+            finish.set()
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await manager.close()
+    asyncio.run(run())
+
+def test_pyload_binding_uses_canonical_owner_and_live_lease(client, settings, monkeypatch):
+    from types import SimpleNamespace
+    from app.job_states import transition_job, JobStatus
+    monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+    async def run():
+        manager = BackgroundServices(client.app.state.session_factory, replace(settings, pyload_api_key="pl_fixture_only"))
+        with manager.sessions() as session:
+            session.add(EngineSetting(engine="pyload", settings={"mode": "always"}))
+            jobs = [Job(engine="pyload", url="https://example.org/same", status="starting", owner_id=owner)
+                    for owner in ("alice", "bob", None)]
+            session.add_all(jobs)
+            session.commit()
+            alice, bob, unowned = [job.id for job in jobs]
+        service = manager.services["pyload"]
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
+        original = SimpleNamespace(returncode=None)
+        service.process = original
+        service.users.update((alice, bob, unowned))
+        first = (7, 9, "core-" + "a" * 32)
+        second = (8, 10, "core-" + "b" * 32)
+        await manager.bind_pyload_package(alice, first)
+        assert await manager.owned_pyload_package(alice, "alice") == first
+        assert await manager.owned_pyload_package(alice, "bob") is None
+        assert await manager.owned_pyload_package(bob, "bob") is None
+        with pytest.raises(RuntimeError, match="Duplicate"):
+            await manager.bind_pyload_package(bob, first)
+        await manager.bind_pyload_package(bob, second)
+        await manager.bind_pyload_package(unowned, (11, 12, "core-" + "c" * 32))
+        assert await manager.owned_pyload_package(unowned, None) is None
+        assert await manager.owned_pyload_package(unowned, "alice") is None
+        with manager.sessions() as session:
+            job = session.get(Job, alice)
+            job.cancel_requested = True
+            session.commit()
+        assert await manager.owned_pyload_package(alice, "alice") is None
+        await manager.bind_pyload_package(alice, None)
+        assert alice not in service.pyload_bindings
+        assert await manager.owned_pyload_package(bob, "bob") == second
+        service.process = SimpleNamespace(returncode=None)
+        assert await manager.owned_pyload_package(bob, "bob") is None
+        service.process = original
+        with manager.sessions() as session:
+            transition_job(session.get(Job, bob), JobStatus.CANCELLED)
+            session.commit()
+        assert await manager.owned_pyload_package(bob, "bob") is None
+        await manager.release("pyload", bob)
+        assert bob not in service.pyload_bindings
+        service.process = None
+        await manager._stop("pyload")
+        assert not service.pyload_bindings
+        await manager.close()
+    asyncio.run(run())
+
+def test_pyload_manual_bridge_owner_replay_and_revocation(client, settings, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+    calls = []
+    task = {"task_id": 41, "image_mime": "image/png", "image_base64": "fixture",
+            "seconds_remaining": 60}
+
+    async def read(**kwargs):
+        calls.append(("read", kwargs))
+        return dict(task)
+
+    async def answer(**kwargs):
+        calls.append(("answer", kwargs))
+        return True
+
+    monkeypatch.setattr("app.adapters.pyload_candidate.read_manual_image", read)
+    monkeypatch.setattr("app.adapters.pyload_candidate.submit_manual_answer", answer)
+
+    async def run():
+        manager = BackgroundServices(client.app.state.session_factory, replace(settings, pyload_api_key="pl_fixture_only"))
+        with manager.sessions() as session:
+            session.add(EngineSetting(engine="pyload", settings={"mode": "always"}))
+            jobs = [Job(engine="pyload", url="https://example.org/same", status="starting", owner_id=o)
+                    for o in ("alice", "bob")]
+            session.add_all(jobs)
+            session.commit()
+            alice, bob = [job.id for job in jobs]
+        service = manager.services["pyload"]
+        service.transition(ServiceState.STARTING)
+        service.transition(ServiceState.RUNNING)
+        service.process = SimpleNamespace(returncode=None)
+        service.users.update((alice, bob))
+        first = (7, 9, "core-" + "a" * 32)
+        await manager.bind_pyload_package(alice, first)
+        assert await manager.read_pyload_manual_task(alice, "bob") is None
+        assert await manager.read_pyload_manual_task(bob, "bob") is None
+        assert not calls
+        view = await manager.read_pyload_manual_task(alice, "alice")
+        assert set(view) == {"verification_id", "image_mime", "image_base64", "seconds_remaining"}
+        token = view["verification_id"]
+        assert (await manager.read_pyload_manual_task(alice, "alice"))["verification_id"] == token
+        assert not await manager.answer_pyload_manual_task(alice, "bob", token, "human")
+        assert not await manager.answer_pyload_manual_task(alice, "alice", token, "")
+        assert sorted(await asyncio.gather(*(manager.answer_pyload_manual_task(alice, "alice", token, "human")
+                                             for _ in range(2)))) == [False, True]
+        submits = [kw for name, kw in calls if name == "answer"]
+        assert len(submits) == 1 and submits[0]["task_id"] == 41 and submits[0]["identity"] == first
+        assert await manager.read_pyload_manual_task(alice, "alice") is None
+        task["task_id"] = 42
+        new = await manager.read_pyload_manual_task(alice, "alice")
+        assert new["verification_id"] != token
+        assert not await manager.answer_pyload_manual_task(alice, "alice", token, "human")
+        with manager.sessions() as session:
+            session.get(Job, alice).cancel_requested = True
+            session.commit()
+        assert not await manager.answer_pyload_manual_task(alice, "alice", new["verification_id"], "human")
+        await manager.bind_pyload_package(alice, None)
+        assert alice not in service.pyload_manual_tasks
+        service.process = None
+        await manager.close()
+
+    asyncio.run(run())
+
+
+def test_private_process_is_exclusive_and_never_implicitly_restarted(client, settings, monkeypatch):
+    from pathlib import Path
+    from app.adapters.cobalt_cookies import translate_cookie_export
+    POST = "https://www.instagram.com/p/ABC_123/"
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.05)
+        # Native Cobalt is tested in the Docker smoke; this process fixture
+        # exercises the real manager lock, spawn, stop, and cleanup logic.
+        monkeypatch.setattr(manager, "cobalt_candidate_allowed", lambda: True)
+        start = manager._start
+
+        async def fixture_start(name, **kwargs):
+            await start(name, **kwargs)
+            if not manager.services[name].cobalt_key:
+                manager._new_cobalt_key(manager.services[name])
+
+        monkeypatch.setattr(manager, "_start", fixture_start)
+        with manager.sessions() as session:
+            for job_id, owner in zip(ids, ("alice", "bob")):
+                job = session.get(Job, job_id)
+                job.engine, job.url, job.owner_id = "yt-dlp", POST, owner
+            session.commit()
+        payload = translate_cookie_export(POST, b"# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tfixture\tsynthetic=value\n")
+        service = manager.services["cobalt"]
+        try:
+            with pytest.raises(RuntimeError, match="Live owned"):
+                await manager.acquire_cobalt_private(ids[0], "bob", POST, payload)
+            await manager.acquire("cobalt", ids[1])
+            anonymous = service.process
+            pending = asyncio.create_task(manager.acquire_cobalt_private(ids[0], "alice", POST, payload))
+            await asyncio.sleep(.2)
+            assert not pending.done() and service.process is anonymous
+            await manager.release("cobalt", ids[1])
+            key = await asyncio.wait_for(pending, 10)
+            child = service.process
+            assert child is not anonymous and anonymous.returncode is not None
+            lease = service.cobalt_private
+            private_path = Path(lease.directory.name)
+            assert service.users == {ids[0]}
+            assert json.loads((private_path / "cookies.json").read_text()) == payload
+            assert (private_path / "cookies.json").stat().st_mode & 0o777 == 0o600
+            with pytest.raises(RuntimeError):
+                manager.cobalt_authorization(ids[1])
+            with pytest.raises(RuntimeError):
+                await manager.inspect_cobalt(POST)
+            with pytest.raises(RuntimeError, match="cannot be restarted"):
+                await start("cobalt")
+            waiting = asyncio.create_task(manager.acquire("cobalt", ids[1]))
+            await asyncio.sleep(.2)
+            assert not waiting.done() and service.process is child
+            await manager.release("cobalt", ids[0], private_key=key)
+            assert child.returncode is not None and not private_path.exists()
+            await asyncio.wait_for(waiting, 10)
+            assert service.cobalt_private is None and service.process is not child
+            assert manager.cobalt_authorization(ids[1]) != key
+            await manager.release("cobalt", ids[1])
+            key = await manager.acquire_cobalt_private(ids[0], "alice", POST, payload)
+            child = service.process
+            private_path = Path(service.cobalt_private.directory.name)
+            await manager.save_mode("cobalt", {"mode": "off"})
+            assert child.returncode is not None and not private_path.exists()
+            with pytest.raises(RuntimeError, match="revoked"):
+                await manager.release("cobalt", ids[0], private_key=key)
+            assert service.cobalt_private is None and service.process is None
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_private_preview_exclusive_cleanup_and_no_job_identity(client, settings, monkeypatch):
+    from pathlib import Path
+    from app.adapters.cobalt_cookies import translate_cookie_export
+    url = "https://www.instagram.com/p/ABC_123/"
+    async def run():
+        manager, ids = setup_service(client, settings, grace=.05)
+        service = manager.services["cobalt"]
+        monkeypatch.setattr(manager, "cobalt_candidate_allowed", lambda: True)
+        start = manager._start
+        async def fixture_start(name, **kwargs):
+            await start(name, **kwargs)
+            if not service.cobalt_key:
+                manager._new_cobalt_key(service)
+        monkeypatch.setattr(manager, "_start", fixture_start)
+        entered, finish = asyncio.Event(), asyncio.Event()
+        async def probe(**kwargs):
+            assert service.cobalt_private.claim is service.inspection
+            assert not service.users
+            entered.set()
+            await finish.wait()
+            return ("photo",)
+        monkeypatch.setattr("app.adapters.cobalt_tunnel.inspect_cobalt_post", probe)
+        payload = translate_cookie_export(url, b"# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tfixture\tdummy\n")
+        try:
+            task = asyncio.create_task(manager.inspect_cobalt(url, cookie_payload=payload))
+            await asyncio.wait_for(entered.wait(), 10)
+            child = service.process
+            private_path = Path(service.cobalt_private.directory.name)
+            await manager.reconcile()
+            assert child.returncode is None and private_path.exists()
+            with pytest.raises(RuntimeError):
+                await manager.inspect_cobalt(url)
+            waiting = asyncio.create_task(manager.acquire("cobalt", ids[0]))
+            await asyncio.sleep(.2)
+            assert not waiting.done()
+            finish.set()
+            assert await asyncio.wait_for(task, 10) == ("photo",)
+            assert not private_path.exists() and child.returncode is not None
+            await asyncio.wait_for(waiting, 10)
+            assert service.cobalt_private is None and service.process is not child
+            await manager.release("cobalt", ids[0])
         finally:
             await manager.close()
     asyncio.run(run())

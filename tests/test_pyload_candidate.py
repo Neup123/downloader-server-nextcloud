@@ -44,7 +44,9 @@ class Fixture:
             row = {"fid": 9, "package_id": 7, "name": name, "url": SOURCE,
                    "size": len(DATA) + (1 if self.fault == "size" else 0),
                    "status": 3 if not self.dest or self.polls == 1 else 0}
-            if self.fault == "failed" and self.dest:
+            if self.fault == "manual-wait" and self.dest and self.polls <= 2:
+                row["status"] = 3
+            if self.fault in {"failed", "failed-extra", "failed-replaced", "failed-cleanup"} and self.dest:
                 row["status"] = 8
             if self.fault == "wrong-fid" and self.dest:
                 row["fid"] = 10
@@ -54,6 +56,8 @@ class Fixture:
         if route == "push_to_queue":
             assert json.loads(request.content) == {"package_id": 7}
             self.dest = 1
+            if self.fault == "failed-extra":
+                (self.root / self.label / "unknown.bin").write_bytes(b"foreign fixture")
             if self.fault == "symlink":
                 target = self.root / self.label / "fixture.bin"
                 target.unlink()
@@ -62,13 +66,13 @@ class Fixture:
             return httpx.Response(200, content=b"null", headers={"Content-Type": "application/json"})
         if route == "delete_packages":
             assert json.loads(request.content) == {"package_ids": [7]}
-            self.deleted = self.fault != "cleanup"
+            self.deleted = self.fault not in {"cleanup", "failed-cleanup"}
             if self.deleted:
                 folder = self.root / self.label
                 if self.fault == "already-removed":
                     (folder / "fixture.bin").unlink()
                     folder.rmdir()
-                elif self.fault == "source-replaced":
+                elif self.fault in {"source-replaced", "failed-replaced"}:
                     (folder / "fixture.bin").rename(self.root / "original.bin")
                     (folder / "fixture.bin").write_bytes(DATA)
                 elif self.fault == "extra-file":
@@ -89,11 +93,12 @@ def exercise(tmp_path, fault=None, cancel=False, **kwargs):
         logs.append(msg)
     async def progress(_):
         pass
+    progress_callback = kwargs.pop("on_progress", progress)
     async def cancelled():
         return cancel and fixture.dest == 1
     async def run():
         return await run_pyload_candidate(url=SOURCE, api_url="http://127.0.0.1:8000",
-            api_key="pl_fixture_only", shared_root=shared, workdir=work, on_progress=progress,
+            api_key="pl_fixture_only", shared_root=shared, workdir=work, on_progress=progress_callback,
             on_log=log, is_cancelled=cancelled, poll_interval=0,
             transport=httpx.MockTransport(fixture.handle), **kwargs)
     return fixture, work, logs, run
@@ -164,4 +169,189 @@ def test_completed_source_cleanup_leaves_other_package_alone(tmp_path):
     (foreign / "other.bin").write_bytes(b"other")
     assert asyncio.run(run()) == [work / "fixture.bin"]
     assert (foreign / "other.bin").read_bytes() == b"other"
+    assert not (fixture.root / fixture.label).exists()
+
+
+def test_candidate_worker_never_admitted_by_production_env(monkeypatch, tmp_path):
+    from app.config import Settings
+    from app.engine_gate import pyload_isolated_worker_allowed
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PYLOAD_ISOLATED_CANDIDATE_WORKER", "true")
+    monkeypatch.setenv("PYLOAD_ISOLATED_FIXTURE_OWNER", "admin")
+    monkeypatch.setenv("PYLOAD_API_KEY", "pl_fixture_only")
+    monkeypatch.setenv("PYLOAD_SHARED_ROOT", str(tmp_path))
+    monkeypatch.setenv("PYLOAD_COMMAND", '["pyload"]')
+    settings = Settings.from_env()
+    assert not settings.pyload_isolated_candidate_worker
+    assert settings.pyload_isolated_fixture_owner is None
+    assert not pyload_isolated_worker_allowed(settings)
+
+
+def test_internal_dispatch_requires_explicit_mode_and_isolation(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from app.config import Settings
+    from app.db import EngineSetting, initialize_database, make_engine, make_session_factory
+    from app.engine_gate import engine_permitted, pyload_candidate_permitted, pyload_isolated_worker_allowed
+    settings = replace(Settings.from_env(), database_url=f"sqlite:///{tmp_path / 'gate.db'}",
+                       pyload_isolated_candidate_worker=True, allow_private_targets=False,
+                       pyload_api_key="pl_fixture_only", pyload_shared_root=tmp_path,
+                       pyload_command='["pyload"]')
+    # A configured candidate is insufficient on an ordinary network namespace.
+    monkeypatch.setattr("socket.if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
+    assert not pyload_isolated_worker_allowed(settings)
+    engine = make_engine(settings.database_url)
+    initialize_database(engine)
+    try:
+        with make_session_factory(engine)() as session:
+            assert not engine_permitted(session, "pyload")
+            assert not pyload_candidate_permitted(session, settings)
+            session.add(EngineSetting(engine="pyload", settings={"mode": "on-demand"}))
+            session.commit()
+            assert not pyload_candidate_permitted(session, settings)
+            monkeypatch.setattr("app.engine_gate.pyload_isolated_worker_allowed", lambda _: True)
+            assert pyload_candidate_permitted(session, settings)
+            assert not engine_permitted(session, "pyload")
+            session.get(EngineSetting, "pyload").settings = {"mode": "off"}
+            session.commit()
+            assert not pyload_candidate_permitted(session, settings)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("fault,cancel", [("failed", False), (None, True), ("size", False)])
+def test_failed_or_cancelled_exact_owned_source_is_reclaimed(tmp_path, fault, cancel):
+    fixture, work, logs, run = exercise(tmp_path, fault, cancel)
+    foreign = fixture.root / "other-package"
+    foreign.mkdir()
+    (foreign / "other.bin").write_bytes(b"other")
+    with pytest.raises(asyncio.CancelledError if cancel else EngineFailure):
+        asyncio.run(run())
+    assert fixture.deleted
+    assert not (fixture.root / fixture.label).exists()
+    assert (foreign / "other.bin").read_bytes() == b"other"
+    assert not list(work.iterdir())
+
+
+@pytest.mark.parametrize("fault", ["failed-extra", "failed-replaced", "failed-cleanup", "symlink", "wrong-fid"])
+def test_failed_source_cleanup_preserves_unconfirmed_files(tmp_path, fault):
+    fixture, work, logs, run = exercise(tmp_path, fault)
+    with pytest.raises(EngineFailure):
+        asyncio.run(run())
+    assert not list(work.iterdir())
+    assert (fixture.root / fixture.label / "fixture.bin").exists()
+    assert any("cleanup could not be verified" in line or "retained residual files" in line for line in logs)
+    if fault == "failed-extra":
+        assert (fixture.root / fixture.label / "unknown.bin").read_bytes() == b"foreign fixture"
+    elif fault == "failed-replaced":
+        assert (fixture.root / "original.bin").read_bytes() == DATA
+    elif fault == "symlink":
+        assert (fixture.root / "outside").read_bytes() == DATA
+
+@pytest.mark.parametrize("fault,cancel", [(None, False), ("failed", False), (None, True), ("multiple", False)])
+def test_verified_identity_bound_before_queue_and_revoked_before_cleanup(tmp_path, fault, cancel):
+    events = []
+    async def binding(identity):
+        if identity is not None:
+            assert fixture.calls == ["add_package", "get_package_data"]
+            assert identity == (7, 9, fixture.label)
+        else:
+            assert "delete_packages" not in fixture.calls
+        events.append(identity)
+    fixture, _, _, run = exercise(tmp_path, fault, cancel, on_owned_package=binding)
+    if cancel:
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(run())
+    elif fault:
+        with pytest.raises(EngineFailure):
+            asyncio.run(run())
+    else:
+        asyncio.run(run())
+    assert events == ([] if fault == "multiple" else [(7, 9, fixture.label), None])
+
+
+@pytest.mark.parametrize("fail_at", ["register", "revoke"])
+def test_binding_failure_does_not_skip_owned_cleanup(tmp_path, fail_at):
+    events = []
+    async def binding(identity):
+        events.append(identity)
+        if (identity is None) == (fail_at == "revoke"):
+            raise RuntimeError("fixture binding failure")
+    fixture, work, _, run = exercise(tmp_path, on_owned_package=binding)
+    with pytest.raises(RuntimeError, match="fixture binding failure"):
+        asyncio.run(run())
+    assert events[0] == (7, 9, fixture.label)
+    assert events[-1] is None
+    assert fixture.deleted
+    assert not list(work.iterdir())
+    assert not (fixture.root / fixture.label).exists()
+    if fail_at == "register":
+        assert "push_to_queue" not in fixture.calls
+
+@pytest.mark.parametrize("configured_owner,job_owner,webdav,source", [
+    (None, "alice", True, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", "bob", True, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", None, True, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", "alice", False, "http://192.0.0.9:12345/fixture.bin"),
+    ("alice", "alice", True, "https://example.test/fixture.bin"),
+])
+def test_isolated_worker_rejects_nonfixture_owners_and_sources(
+        client, settings, monkeypatch, configured_owner, job_owner, webdav, source):
+    from dataclasses import replace
+    from app.db import Job
+    from app.worker import JobWorker
+    # Exercise the actual early worker admission after simulating the
+    # namespace gate. The real namespace is checked in Docker CI.
+    monkeypatch.setattr("app.worker.pyload_candidate_permitted", lambda *_: True)
+    async def forbidden(*args, **kwargs):
+        pytest.fail("nonfixture job reached service acquisition")
+    monkeypatch.setattr("app.background_services.BackgroundServices.acquire", forbidden)
+    worker = JobWorker(client.app.state.session_factory, replace(
+        settings, pyload_isolated_fixture_owner=configured_owner,
+        allow_private_webdav_targets=webdav, allow_insecure_webdav=webdav,
+    ))
+    with worker.session_factory() as session:
+        job = Job(engine="pyload", url=source, status="queued", owner_id=job_owner)
+        session.add(job)
+        session.commit()
+        job_id = job.id
+    async def run():
+        try:
+            await worker._execute(job_id)
+            with worker.session_factory() as session:
+                assert session.get(Job, job_id).status == "failed"
+        finally:
+            await worker.services.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("expire", [False, True])
+def test_manual_wait_progress_resume_or_expiry_cleans_owned_package(tmp_path, expire):
+    from app.engine_failures import EngineFailureKind
+    from app.user_failures import user_failure_reason
+    observed = []
+    polls = []
+    async def progress(data):
+        observed.append(data)
+    async def wait(was_waiting):
+        polls.append(was_waiting)
+        if not was_waiting:
+            return 2000000000.0
+        if expire:
+            raise EngineFailure(EngineFailureKind.CAPTCHA_TIMEOUT, "synthetic expiry")
+        return None
+    fixture, work, _, run = exercise(
+        tmp_path, "manual-wait", on_manual_wait=wait, on_progress=progress)
+    if expire:
+        with pytest.raises(EngineFailure) as caught:
+            asyncio.run(run())
+        assert user_failure_reason(caught.value).value == "captcha_timeout"
+        assert not list(work.iterdir())
+    else:
+        assert asyncio.run(run()) == [work / "fixture.bin"]
+        assert observed[1]["state"] == "downloading"
+        assert "verification_expires_at" not in observed[1]
+    assert polls == [False, True]
+    assert observed[0]["state"] == "captcha-waiting"
+    assert observed[0]["verification_expires_at"] == 2000000000.0
+    assert fixture.deleted
     assert not (fixture.root / fixture.label).exists()

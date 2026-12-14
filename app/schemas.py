@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.engine_registry import ENGINE_NAMES
+from app.job_states import JobFailureReason
 from app.background_services import ENGINES as BACKGROUND_SERVICES, ServiceMode, ServiceState
 
 
@@ -19,14 +20,36 @@ class MediaPreviewIn(BaseModel):
     max_entries: int = Field(default=50, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=100_000)
     engine: Literal["yt-dlp", "gallery-dl"] = "yt-dlp"
+    allow_original_fallback: bool = Field(default=False, strict=True)
+    allow_chapter_listing: bool = Field(default=False, strict=True)
+    owner_id: str | None = Field(default=None, min_length=1, max_length=255)
+    cookies_file: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def validate_gallery_window(self):
-        from app.gallery_selection import MAX_GALLERY_OFFSET
+        from app.gallery_selection import MAX_GALLERY_OFFSET, mangadex_source_id
+        if self.allow_chapter_listing and (self.engine != "gallery-dl" or self.allow_original_fallback
+                or self.cookies_file is not None or not mangadex_source_id(self.url, chapter=False)):
+            raise ValueError("Invalid public chapter directory request")
+        if self.cookies_file is not None and (not self.owner_id or self.engine != "yt-dlp"):
+            raise ValueError("Invalid preview cookie selection")
         if self.engine == "gallery-dl" and self.offset > MAX_GALLERY_OFFSET:
             raise ValueError(f"Gallery offset must be at most {MAX_GALLERY_OFFSET}")
         return self
 
+
+
+class CookieRemedyIn(BaseModel):
+    """Trusted gateway supplies the same owner selection used on submission."""
+    model_config = ConfigDict(extra="forbid")
+    owner_id: str = Field(min_length=1, max_length=255)
+    url: str = Field(min_length=8, max_length=4096)
+    cookies_file: str | None = Field(default=None, min_length=1, max_length=128)
+    engine: Literal["auto", "n-m3u8dl-re", "streamlink", "yt-dlp"] = "auto"
+
+
+class CookieRemedyOut(BaseModel):
+    required: bool
 
 
 class DirectMetadataIn(BaseModel):
@@ -76,6 +99,8 @@ class PreviewEntryOut(PreviewMetadataOut):
     id: str
     title: str
     selection_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    chapter_source: str | None = Field(default=None, max_length=100)
+    chapter_page_count: int | None = Field(default=None, ge=1)
     # Optional extensions accepted before upstream flat-playlist metadata is
     # available. Do not invent bytes when the extractor omits these fields.
     size_bytes: int | None = Field(default=None, ge=0)
@@ -98,7 +123,7 @@ class MediaPreviewOut(PreviewMetadataOut):
     title: str
     id: str
     extractor: str
-    kind: Literal["playlist", "video"]
+    kind: Literal["playlist", "video", "original", "chapters"]
     entry_count: int | None = Field(ge=0)
     entries: list[PreviewEntryOut]
     formats: list[PreviewFormatOut]
@@ -110,6 +135,9 @@ class MediaPreviewOut(PreviewMetadataOut):
     next_offset: int | None = Field(ge=0)
     recording_engine: Literal["streamlink"] | None = None
     bbdown_engine: Literal["bbdown"] | None = None
+    playlist_media_kind: Literal["audio"] | None = None
+    # Only for a successfully resolved original-attachment fallback; not a playlist.
+    original_item_count: int | None = Field(default=None, ge=1, le=20)
     # Some extractors provide size estimates at the preview root, not per entry.
     size_bytes: int | None = Field(default=None, ge=0)
     size_estimate_bytes: int | None = Field(default=None, ge=0)
@@ -129,6 +157,7 @@ class TorrentManifestOut(BaseModel):
 
     file_count: int = Field(ge=0)
     files: list[TorrentManifestFileOut]
+    torrent_metadata_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     @model_validator(mode="after")
     def count_matches_entries(self):
@@ -140,7 +169,8 @@ class TorrentManifestOut(BaseModel):
 
 class JobCreate(BaseModel):
     url: str = Field(min_length=8, max_length=4096)
-    engine: EngineSelection = "auto"
+    # Explicit trusted candidate submission only; registry, presets and rules stay unchanged.
+    engine: Literal["auto", *ENGINE_NAMES, "telegram"] = "auto"
     preset_id: str | None = Field(default=None, max_length=36)
     overrides: dict[str, Any] = Field(default_factory=dict)
     owner_id: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"^[^/\\\\\x00-\x1f]+$")
@@ -251,6 +281,7 @@ class JobOut(BaseModel):
     output_files: list[dict[str, Any]]
     log_text: str
     error: str | None
+    failure_reason: JobFailureReason | None = None
     cancel_requested: bool
     stop_requested: bool = False
     can_stop: bool = False
@@ -329,7 +360,18 @@ class CookieFileMetadata(BaseModel):
 class CookieFileOut(CookieFileMetadata):
     # Absent means untested, never valid. Negative evidence belongs to the
     # exact encrypted generation currently stored, not just its filename.
-    authentication_status: Literal["expired_or_invalid"] | None = None
+    authentication_status: Literal["expired_or_invalid", "valid"] | None = None
+
+
+class CookieTestIn(BaseModel):
+    """Signed gateway supplies owner; URL must belong to selected vault site."""
+    model_config = ConfigDict(extra="forbid")
+    owner_id: str = Field(min_length=1, max_length=255)
+    url: str = Field(min_length=8, max_length=4096)
+
+
+class CookieTestOut(BaseModel):
+    result: Literal["valid", "expired_or_invalid", "inconclusive"]
 
 
 class CookieUploadedOut(CookieFileMetadata):

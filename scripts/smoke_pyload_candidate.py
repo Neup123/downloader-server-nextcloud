@@ -15,14 +15,15 @@ from pathlib import Path
 
 import httpx
 
-from app.adapters.pyload_candidate import run_pyload_candidate
+from app.worker import JobWorker
+from app.engine_gate import pyload_candidate_permitted, engine_permitted
 from app.background_services import BackgroundServices
 from app.config import Settings
 from app.db import Job, initialize_database, make_engine, make_session_factory
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERPRETER = "/opt/pyload/bin/python"
-EXECUTABLE = "/opt/pyload/bin/pyload"
+EXECUTABLE = str(ROOT / "scripts/run_pyload_candidate.py")
 
 
 def listening(port):
@@ -54,7 +55,7 @@ async def wait_closed():
             await asyncio.sleep(.1)
 
 
-async def verify_package_handoff(root, manager, settings, job_id):
+async def verify_package_handoff(root, manager, settings, sessions):
     # The fixture IP is assigned to lo by the disposable network-none
     # workflow. Assert actual namespace isolation before any request.
     assert os.geteuid() == 10001
@@ -86,29 +87,106 @@ async def verify_package_handoff(root, manager, settings, job_id):
     server = http.server.ThreadingHTTPServer((address, 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    async def noop(_):
-        pass
-    async def never():
-        return False
-    await manager.acquire("pyload", job_id)
+    worker = JobWorker(sessions, settings)
+    worker.services = manager
+    observed_bindings = []
+    owner = settings.pyload_isolated_fixture_owner
+    original_binding = manager.bind_pyload_package
+    async def verify_binding(job_id, identity):
+        await original_binding(job_id, identity)
+        if identity is not None:
+            binding = manager.services['pyload'].pyload_bindings[job_id]
+            assert (binding.package_id, binding.file_id, binding.label) == identity
+            assert binding.owner_id == owner
+            assert await manager.owned_pyload_package(job_id, 'other-owner') is None
+            if owner is not None:
+                assert await manager.owned_pyload_package(job_id, owner) == identity
+            else:
+                assert await manager.owned_pyload_package(job_id, None) is None
+        else:
+            assert job_id not in manager.services['pyload'].pyload_bindings
+        observed_bindings.append(identity)
+    manager.bind_pyload_package = verify_binding
     try:
-        async with asyncio.timeout(90):
-            paths = await run_pyload_candidate(
-                url=f"http://{address}:{server.server_port}/fixture.bin",
-                api_url=settings.pyload_api_url, api_key=settings.pyload_api_key,
-                shared_root=settings.pyload_shared_root, workdir=root / "candidate-output",
-                on_progress=noop, on_log=noop, is_cancelled=never,
-            )
-        assert len(paths) == 1 and requests
+        url = f"http://{address}:{server.server_port}/fixture.bin"
+        with sessions() as session:
+            assert pyload_candidate_permitted(session, settings)
+            assert not engine_permitted(session, "pyload"), "Public registry must remain closed"
+            delivery_token = None
+            if owner is not None:
+                from app.delivery import encrypt_job_delivery
+                from app.schemas import DeliverySettingsIn
+                assert owner == "admin"
+                delivery_token = encrypt_job_delivery(DeliverySettingsIn(
+                    mode="webdav", webdav_url="http://127.0.0.1/remote.php/dav/files/admin",
+                    username=owner, app_password=os.environ["NEXTCLOUD_ADMIN_PASSWORD"], folder="",
+                ), owner, settings)
+            job = Job(engine="pyload", url=url, status="queued", owner_id=owner,
+                      delivery_token=delivery_token)
+            session.add(job)
+            session.commit()
+            job_id = job.id
+        # The real scheduler selects the job and invokes the ordinary worker.
+        task = asyncio.create_task(worker._run_loop())
+        try:
+            async with asyncio.timeout(90):
+                while True:
+                    with sessions() as session:
+                        job = session.get(Job, job_id)
+                        if job.status in ("completed", "failed", "cancelled", "skipped"):
+                            assert job.status == "completed", (job.status, job.error)
+                            records = job.output_files
+                            break
+                    await asyncio.sleep(.2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            for active in tuple(worker._active):
+                active.cancel()
+            await asyncio.gather(*worker._active, return_exceptions=True)
+        assert len(records) == 1 and records[0]["verified"] and requests
+        if os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") == "1":
+            from urllib.parse import urlsplit
+            record = records[0]
+            assert record["delivery"] == "webdav" and record["size_bytes"] == len(payload)
+            parts = urlsplit(record["path"])
+            assert (parts.scheme, parts.netloc) == ("http", "127.0.0.1")
+            assert owner == "admin"
+            assert parts.path.startswith("/remote.php/dav/files/admin/" + job_id + "/")
+            assert not parts.query and not parts.fragment
+            digest = hashlib.sha256()
+            count = 0
+            async with httpx.AsyncClient(
+                auth=("admin", os.environ["NEXTCLOUD_ADMIN_PASSWORD"]),
+                timeout=30, trust_env=False, follow_redirects=False,
+            ) as client:
+                async with client.stream("GET", record["path"]) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes():
+                        count += len(chunk)
+                        digest.update(chunk)
+            assert count == len(payload) and digest.digest() == hashlib.sha256(payload).digest()
+            assert not list(settings.output_dir.iterdir()), "Unexpected local delivery"
+            print("ACTUAL_PYLOAD_NEXTCLOUD_WEBDAV_READBACK=PASS", flush=True)
+            print("ACTUAL_PYLOAD_OWNED_WORKER_WEBDAV_READBACK=PASS", flush=True)
+        else:
+            destination = Path(records[0]["path"])
+            assert destination.is_relative_to(settings.output_dir)
+            assert hashlib.sha256(destination.read_bytes()).digest() == hashlib.sha256(payload).digest()
+        from app.completion import load_completed_files
+        paths = load_completed_files(root / "jobs" / job_id)
+        assert len(paths) == 1
         assert hashlib.sha256(paths[0].read_bytes()).digest() == hashlib.sha256(payload).digest()
-        from app.completion import load_completed_files, save_completed_files
-        save_completed_files(paths[0].parent, paths)
-        assert load_completed_files(paths[0].parent) == paths
         assert not list(settings.pyload_shared_root.iterdir()), "Owned source folder remains after handoff"
+        assert job_id not in manager.services["pyload"].users
+        assert job_id not in manager.services["pyload"].pyload_bindings
+        assert len(observed_bindings) == 2 and observed_bindings[0] is not None and observed_bindings[1] is None
+        print("ACTUAL_PYLOAD_CORE_PACKAGE_BINDING=PASS", flush=True)
         print("ACTUAL_PYLOAD_OWNED_SOURCE_CLEANUP=PASS", flush=True)
         print("ACTUAL_PYLOAD_PACKAGE_SHA256_AND_MANIFEST=PASS", flush=True)
+        if os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") != "1":
+            print("ACTUAL_PYLOAD_WORKER_QUEUE_AND_LOCAL_DELIVERY=PASS", flush=True)
     finally:
-        await manager.release("pyload", job_id)
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
@@ -140,12 +218,22 @@ async def smoke():
         key = key_file.read_text()
         key_file.unlink()
         assert key.startswith("pl_")
-        command = [EXECUTABLE, "--userdir", str(profile), "--tempdir", str(temp),
+        command = [INTERPRETER, EXECUTABLE, "--userdir", str(profile), "--tempdir", str(temp),
                    "--storagedir", str(downloads), "--pidfile", ""]
+        webdav = os.getenv("PYLOAD_ISOLATED_WEBDAV_SMOKE") == "1"
+        if webdav:
+            from cryptography.fernet import Fernet
+            assert os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1"
+            encryption_key = Fernet.generate_key().decode("ascii")
+        else:
+            encryption_key = None
         settings = Settings(database_url=f"sqlite:///{root / 'core.db'}",
                             api_token=secrets.token_urlsafe(32), data_dir=root,
                             output_dir=root / "core-output", max_concurrent_downloads=1,
-                            aria2_rpc_port=16800, encryption_key=None, allow_private_targets=False,
+                            aria2_rpc_port=16800, encryption_key=encryption_key, allow_private_targets=False,
+                            allow_private_webdav_targets=webdav, allow_insecure_webdav=webdav,
+                            pyload_isolated_candidate_worker=os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1",
+                            pyload_isolated_fixture_owner="admin" if webdav else None,
                             pyload_api_key=key, pyload_shared_root=downloads,
                             pyload_command=json.dumps(command))
         settings.prepare_directories()
@@ -154,6 +242,9 @@ async def smoke():
         sessions = make_session_factory(engine)
         manager = BackgroundServices(sessions, settings, grace=.2, readiness_timeout=45)
         try:
+            # No global WebDAV settings: the owned fixture must use its encrypted
+            # per-job delivery snapshot, never an administrator fallback.
+
             assert manager.settings_view("pyload")["settings"] == {"mode": "off"}
             await manager.apply("pyload")
             assert not listening(8000)
@@ -170,6 +261,11 @@ async def smoke():
                 # Upstream pyload.__version__ uses packaging.Version.base_version.
                 # The authenticated HTTP API deliberately omits the pre-release suffix.
                 assert response.json() == "0.5.0", "Unexpected pyLoad server base version"
+                manual_url = "http://127.0.0.1:8000/core-candidate/manual/image"
+                assert (await client.post(manual_url, json={})).status_code in (401, 403)
+                invalid = await client.post(manual_url, json={}, headers={"X-API-Key": key})
+                assert invalid.status_code == 400 and invalid.headers["Cache-Control"] == "no-store"
+                print("ACTUAL_PYLOAD_PRIVATE_MANUAL_LISTENER=PASS", flush=True)
             child = manager.services["pyload"].process
             await asyncio.sleep(1)
             rss = next(line for line in Path(f"/proc/{child.pid}/status").read_text().splitlines()
@@ -185,7 +281,7 @@ async def smoke():
                 session.commit()
                 ids = [job.id for job in jobs]
             if os.getenv("PYLOAD_ISOLATED_PACKAGE_SMOKE") == "1":
-                await verify_package_handoff(root, manager, settings, ids[0])
+                await verify_package_handoff(root, manager, settings, sessions)
             await asyncio.gather(*(manager.acquire("pyload", job) for job in ids))
             child = manager.services["pyload"].process
             assert manager.services["pyload"].users == set(ids)

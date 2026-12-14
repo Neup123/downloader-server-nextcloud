@@ -5,8 +5,23 @@ import asyncio
 from typing import Literal
 
 from app.delivery import DeliveryError
-from app.engine_failures import EngineFailure, EngineFailureKind
+from app.engine_failures import EngineFailure, EngineFailureKind, YouGetFallbackFailure
 from app.security import SourceResolutionError, UnsafeUrlError
+from app.job_states import JobFailureReason
+
+
+def user_failure_reason(
+    error: Exception, *, during_delivery: bool = False,
+    cookie_guidance: Literal["selected", "available"] | None = None,
+) -> JobFailureReason | None:
+    """Only typed, actionable engine failures."""
+    if not during_delivery and isinstance(error, EngineFailure) and error.kind == EngineFailureKind.CAPTCHA_TIMEOUT:
+        return JobFailureReason.CAPTCHA_TIMEOUT
+    if (not during_delivery and isinstance(error, EngineFailure)
+            and error.kind == EngineFailureKind.AUTH_REQUIRED
+            and cookie_guidance in {"selected", "available"}):
+        return JobFailureReason.COOKIE_AUTH_REQUIRED
+    return None
 
 
 def user_failure_message(
@@ -37,8 +52,11 @@ def user_failure_message(
         return "The download took too long. Try again."
     if during_delivery:
         return "The download finished, but the file could not be saved. Check your destination."
+    if isinstance(error, YouGetFallbackFailure):
+        return ("you-get could not handle this YouTube link; yt-dlp fallback also failed. "
+                + user_failure_message(EngineFailure(error.kind, ""), cookie_guidance=cookie_guidance))
     if isinstance(error, EngineFailure):
-        if error.kind == EngineFailureKind.AUTH_REQUIRED:
+        if user_failure_reason(error, cookie_guidance=cookie_guidance) == JobFailureReason.COOKIE_AUTH_REQUIRED:
             if cookie_guidance == "selected":
                 return (
                     "The source requires valid authentication. Check your account and "
@@ -56,6 +74,9 @@ def user_failure_message(
             EngineFailureKind.ACCESS_DENIED: "The source denied access. Check your permissions.",
             EngineFailureKind.NOT_FOUND: "The source media could not be found. Check that the link still works.",
             EngineFailureKind.RATE_LIMITED: "The source is limiting requests. Wait before trying again.",
+            EngineFailureKind.YOUTUBE_UNSUPPORTED_FORMAT: "The engine could not handle this video format.",
+            EngineFailureKind.TIMEOUT: "The fallback engine took too long. Try again.",
+            EngineFailureKind.CAPTCHA_TIMEOUT: "Manual verification expired before an answer was accepted. Retry the download.",
             EngineFailureKind.UNSUPPORTED: "The engine does not support this source link. Try a supported link.",
             EngineFailureKind.NETWORK: "The engine could not reach the source. Check the connection and try again.",
             EngineFailureKind.CERTIFICATE: "The source certificate could not be verified. Contact the administrator.",
