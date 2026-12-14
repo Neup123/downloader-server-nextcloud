@@ -489,7 +489,11 @@
     "Published from": "פורסם החל מ־",
     "Published to": "פורסם עד",
     "Publication date (loaded items)": "תאריך פרסום (פריטים שנטענו)",
-    "Loaded items with known dates appear newest first. Other items keep source order; more can be loaded.": "פריטים שנטענו עם תאריך ידוע מוצגים מהחדש לישן. יתר הפריטים מוצגים לפי סדר המקור; ניתן לטעון נוספים."
+    "Loaded items with known dates appear newest first. Other items keep source order; more can be loaded.": "פריטים שנטענו עם תאריך ידוע מוצגים מהחדש לישן. יתר הפריטים מוצגים לפי סדר המקור; ניתן לטעון נוספים.",
+    "All playlist items, including unloaded entries. Loaded selection: {summary}": "כל פריטי הרשימה, כולל פריטים שטרם נטענו. בחירה שנטענה: {summary}",
+    "Selected loaded items only: {summary}": "רק פריטים שנבחרו מתוך אלה שנטענו: {summary}",
+    "Select fewer separate items or choose the whole playlist.": "בחרו פחות פריטים נפרדים או בחרו את כל הרשימה.",
+    "Select all / none (whole playlist)": "בחירה או ביטול של הרשימה כולה"
   },
   "pluralForm": "nplurals=2; plural=(n != 1);"
 }
