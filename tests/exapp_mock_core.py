@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
@@ -208,6 +209,27 @@ class Handler(BaseHTTPRequestHandler):
                     "progress": {"state": "delivering", "percent": 85},
                 }
             self.respond(200, {"fixture_delivering": True})
+            return
+        if self.path in ("/fixture/verification-wait", "/fixture/verification-resume"):
+            # Only the disposable fixture control can synthesize this state.
+            # The earlier signed submission registers the job with the real
+            # ExApp tracker. No provider, real challenge or production engine.
+            with _STATE_LOCK:
+                if _TEST_JOB is None or _TEST_JOB.get("owner_id") != "alice":
+                    self.respond(409, {"detail": "No owner fixture job"})
+                    return
+                waiting = self.path == "/fixture/verification-wait"
+                if (waiting and _TEST_JOB.get("status") != "queued"
+                        or not waiting and _TEST_JOB.get("status") != "captcha-waiting"):
+                    self.respond(409, {"detail": "Unexpected fixture state"})
+                    return
+                _TEST_JOB = {**_TEST_JOB,
+                             "engine": "pyload" if waiting else "telegram",
+                             "status": "captcha-waiting" if waiting else "queued",
+                             "progress": {"state": "captcha-waiting",
+                                          "verification_expires_at": time.time() + 120}
+                                          if waiting else {"state": "queued"}}
+            self.respond(200, {"fixture_waiting": waiting})
             return
         if self.path == "/fixture/complete-after-dav-readback":
             # The runner calls this **only after** uploading into disposable

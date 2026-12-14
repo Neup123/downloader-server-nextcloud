@@ -609,6 +609,11 @@ class UserUnitTests(TestCase):
 
 
 class TrackingTests(TestCase):
+    def setUp(self):
+        env = patch.dict("os.environ", {"NEXTCLOUD_URL": "https://cloud.test"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_tracker_uses_nextcloud_persistent_volume_without_unwritable_home(self):
         import os
         with tempfile.TemporaryDirectory() as temp:
@@ -655,6 +660,82 @@ class TrackingTests(TestCase):
                     self.assertEqual(created[-1][0], "alice")
         asyncio.run(run())
 
+
+    def test_wait_notification_is_owner_scoped_durable_and_independent_of_completion(self):
+        import time
+        async def run():
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "notices.sqlite"
+                tracker = JobTracker(path)
+                tracker.add("a", "alice")
+                tracker.add("b", "bob")
+                state = {"id": "a", "owner_id": "alice", "engine": "pyload",
+                         "status": "captcha-waiting", "url": "https://private.invalid/secret",
+                         "progress": {"verification_expires_at": time.time() + 120,
+                                      "image_base64": "private-image", "verification_id": "private-token"}}
+                async def core(identifier):
+                    # The forged second lookup belongs to Alice, never Bob.
+                    return dict(state)
+                created = []
+                class FakeNotifications:
+                    def __init__(self, uid):
+                        self.uid = uid
+                    async def create(self, subject, message, link):
+                        created.append((self.uid, subject, message, link))
+                def fake_nextcloud(user):
+                    return SimpleNamespace(notifications=FakeNotifications(user), preferences_ex=Pref())
+                with patch("nextcloud_exapp.tracking.AsyncNextcloudApp", fake_nextcloud):
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 1)
+                    self.assertEqual(created[0][0:2], ("alice", "Download needs verification"))
+                    self.assertEqual(created[0][3], "https://cloud.test/apps/downloader_bridge/library?job=a")
+                    self.assertNotIn("private", str(created))
+                    self.assertEqual(tracker.flags("a"), (False, False))
+                    tracker = JobTracker(path)
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 1)
+                    state["status"] = "downloading"
+                    await tracker.tick(core)
+                    state["status"] = "captcha-waiting"
+                    state["progress"]["verification_expires_at"] = time.time() - 1
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 1)
+                    state["progress"]["verification_expires_at"] = time.time() + 120
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 2)
+                    state["status"] = "completed"
+                    await tracker.tick(core)
+                    self.assertEqual(len(created), 3)
+                    self.assertEqual(created[-1][1], "Download complete")
+                    self.assertEqual(tracker.flags("a"), (True, True))
+                    self.assertEqual(tracker.flags("b"), (False, False))
+        asyncio.run(run())
+
+    def test_wait_notification_retries_failed_native_delivery(self):
+        import time
+        async def run():
+            with tempfile.TemporaryDirectory() as temp:
+                tracker = JobTracker(Path(temp) / "notices.sqlite")
+                tracker.add("a", "alice")
+                async def core(identifier):
+                    return {"id": identifier, "owner_id": "alice", "engine": "pyload",
+                            "status": "captcha-waiting", "progress": {
+                                "verification_expires_at": time.time() + 60}}
+                sent = []
+                class Notifications:
+                    async def create(self, **kwargs):
+                        sent.append(kwargs)
+                        if len(sent) == 1:
+                            raise RuntimeError("private diagnostic")
+                with patch("nextcloud_exapp.tracking.AsyncNextcloudApp",
+                           lambda user: SimpleNamespace(notifications=Notifications())):
+                    await tracker.tick(core)
+                    self.assertEqual(tracker.health()["consecutive_failures"]["notification"], 1)
+                    await tracker.tick(core)
+                    await tracker.tick(core)
+                    self.assertEqual(len(sent), 2)
+                    self.assertEqual(tracker.flags("a"), (False, False))
+        asyncio.run(run())
 
     def test_tracker_failure_health_is_redacted_rate_limited_and_recovers_after_restart(self):
         import logging

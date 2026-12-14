@@ -1,4 +1,4 @@
-"""Durable per-owner Nextcloud notifications for completed/failed core jobs.
+"""Durable per-owner Nextcloud notifications for verification waits and terminal jobs.
 
 Only server-side AppAPI credentials can post native notifications. Pending jobs
 are retained in ExApp persistent storage and checked after container restarts.
@@ -9,6 +9,7 @@ import asyncio
 import os
 import sqlite3
 import logging
+import math
 import time
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -47,7 +48,7 @@ def notification_link(job: dict, owner_id: str) -> str:
             continue
         try:
             path = urlsplit(raw).path
-            prefix, suffix = path.split("/remote.php/dav/files/", 1)
+            _, suffix = path.split("/remote.php/dav/files/", 1)
             parts = suffix.split("/")
             if len(parts) < 2 or unquote(parts[0]) != owner_id:
                 continue
@@ -56,7 +57,7 @@ def notification_link(job: dict, owner_id: str) -> str:
                    for part in segments):
                 continue
             directory = "/" + "/".join(segments[:-1])
-            url = prefix + "/apps/files/files?dir=" + quote(directory, safe="")
+            url = "/apps/files/files?dir=" + quote(directory, safe="")
             file_id = item.get("file_id")
             if isinstance(file_id, (int, str)) and str(file_id).isdecimal():
                 url += "&openfile=" + quote(str(file_id), safe="")
@@ -64,6 +65,22 @@ def notification_link(job: dict, owner_id: str) -> str:
         except (ValueError, TypeError):
             continue
     return fallback
+
+
+def native_notification_link(job: dict, owner_id: str) -> str:
+    """Nextcloud 35 requires an absolute notification URL, not a relative path."""
+    base = os.environ.get("NEXTCLOUD_URL", "").strip().rstrip("/")
+    try:
+        parsed = urlsplit(base)
+        valid = (parsed.scheme in ("https", "http") and bool(parsed.hostname)
+                 and not parsed.username and not parsed.password
+                 and not parsed.query and not parsed.fragment
+                 and not any(ord(ch) < 33 or ch == "\\" for ch in base))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RuntimeError("Nextcloud base URL unavailable for notification")
+    return base + notification_link(job, owner_id)
 
 
 class JobTracker:
@@ -83,6 +100,7 @@ class JobTracker:
                 job_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
                 notified INTEGER NOT NULL DEFAULT 0,
                 index_synced INTEGER NOT NULL DEFAULT 0,
+                waiting_notified INTEGER NOT NULL DEFAULT 0 CHECK(waiting_notified IN (0, 1)),
                 created_at REAL NOT NULL DEFAULT 0
             )""")
             # Additive migration preserves owner and notification state. Old
@@ -90,6 +108,8 @@ class JobTracker:
             cols = {item[1] for item in db.execute("PRAGMA table_info(jobs)")}
             if "index_synced" not in cols:
                 db.execute("ALTER TABLE jobs ADD COLUMN index_synced INTEGER NOT NULL DEFAULT 0")
+            if "waiting_notified" not in cols:
+                db.execute("ALTER TABLE jobs ADD COLUMN waiting_notified INTEGER NOT NULL DEFAULT 0 CHECK(waiting_notified IN (0, 1))")
             if "created_at" not in cols:
                 db.execute("ALTER TABLE jobs ADD COLUMN created_at REAL NOT NULL DEFAULT 0")
             # Existing jobs did not record enqueue age. Begin measuring from
@@ -153,7 +173,7 @@ class JobTracker:
 
     def reset(self, job_id: str) -> None:
         with self._connect() as db:
-            db.execute("UPDATE jobs SET notified = 0, index_synced = 0, created_at = ? WHERE job_id = ?",
+            db.execute("UPDATE jobs SET notified = 0, index_synced = 0, waiting_notified = 0, created_at = ? WHERE job_id = ?",
                        (time.time(), job_id))
 
     def pending(self) -> list[tuple[str, str]]:
@@ -175,6 +195,49 @@ class JobTracker:
                 "SELECT notified, index_synced FROM jobs WHERE job_id = ?", (job_id,)
             ).fetchone()
         return (bool(result[0]), bool(result[1])) if result else (True, True)
+
+    async def _sync_wait_notification(self, job_id: str, owner_id: str, job: dict) -> None:
+        """One alert per observed waiting interval, independent of terminal flags.
+
+        Transition table: unnotified -> notified only after native delivery;
+        notified -> unnotified on observed non-wait or explicit retry.
+        Polling cannot observe an entire interval between two samples.
+        """
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT waiting_notified FROM jobs WHERE job_id = ? AND owner_id = ?",
+                (job_id, owner_id),
+            ).fetchone()
+        if row is None:
+            return
+        if job.get("status") != "captcha-waiting":
+            if row[0]:
+                with self._connect() as db:
+                    db.execute("UPDATE jobs SET waiting_notified = 0 WHERE job_id = ? AND owner_id = ?",
+                               (job_id, owner_id))
+            return
+        progress = job.get("progress")
+        deadline = progress.get("verification_expires_at") if isinstance(progress, dict) else None
+        if (row[0] or job.get("id") != job_id or job.get("engine") != "pyload"
+                or type(deadline) not in (int, float) or not math.isfinite(deadline)
+                or deadline <= time.time()):
+            return
+        nc = AsyncNextcloudApp(user=owner_id)
+        # Verification is actionable and distinct from optional finished/failed alerts.
+        # Avoid source URLs, image data and response tokens in native notifications.
+        await nc.notifications.create(
+            subject="Download needs verification",
+            message="A download is waiting for manual verification. Open the download for details.",
+            link=native_notification_link(job, owner_id),
+        )
+        with self._connect() as db:
+            result = db.execute(
+                "UPDATE jobs SET waiting_notified = 1 WHERE job_id = ? AND owner_id = ?",
+                (job_id, owner_id),
+            )
+            if result.rowcount != 1:
+                raise RuntimeError("Could not record verification notification")
+        self._record_success("notification")
 
     def _record_failure(self, stage: str, error: Exception) -> None:
         self._errors[stage] += 1
@@ -224,7 +287,11 @@ class JobTracker:
             try:
                 job = await core_get(job_id)
                 self._record_success("core")
-                if job.get("owner_id") != owner_id or job.get("status") not in TERMINAL_STATES:
+                if job.get("owner_id") != owner_id:
+                    continue
+                stage = "notification"
+                await self._sync_wait_notification(job_id, owner_id, job)
+                if job.get("status") not in TERMINAL_STATES:
                     continue
                 notified, indexed = self.flags(job_id)
                 if notified and indexed:
@@ -246,7 +313,7 @@ class JobTracker:
                         await nc.notifications.create(
                             subject=subject,
                             message=message,
-                            link=notification_link(job, owner_id),
+                            link=native_notification_link(job, owner_id),
                         )
                     # Notification is durable once published (or opted out).
                     self.mark(job_id)
