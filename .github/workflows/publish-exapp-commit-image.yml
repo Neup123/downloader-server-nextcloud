@@ -103,16 +103,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if docker manifest inspect "$IMAGE_REPO:$IMAGE_TAG" >/dev/null 2>&1; then
-            echo "Existing source-addressed image found; refusing to overwrite it."
+          source scripts/exapp_registry_guard.sh
+          image="$IMAGE_REPO:$IMAGE_TAG"
+          built_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          [[ "$built_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "BUILT_IMAGE_ID=$built_id" >> "$GITHUB_ENV"
+          if registry_tag_exists "$image"; then
+            echo "Existing source-addressed image found; refusing to overwrite or re-attest it."
+            echo "PUBLISH_CREATED=false" >> "$GITHUB_ENV"
           else
-            docker push "$IMAGE_REPO:$IMAGE_TAG"
+            docker push "$image"
+            echo "PUBLISH_CREATED=true" >> "$GITHUB_ENV"
           fi
 
       - name: Pull from GHCR by tag and digest; confirm source identity
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          source scripts/exapp_registry_guard.sh
           docker pull "$IMAGE_REPO:$IMAGE_TAG"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REPO:$IMAGE_TAG")" = "$SOURCE_SHA"
           test "$(docker image inspect --format '{{index .Config.Labels "io.github.neup123.exapp.python-lock-sha256"}}' "$IMAGE_REPO:$IMAGE_TAG")" = "$(sha256sum nextcloud_exapp/requirements.lock | cut -d' ' -f1)"
@@ -124,6 +134,7 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker pull "$digest_ref"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$digest_ref")" = "$SOURCE_SHA"
+          verify_published_identity "$IMAGE_REPO:$IMAGE_TAG" "$digest_ref" "$BUILT_IMAGE_ID" "$PUBLISH_CREATED" "$SOURCE_SHA"
           echo "PUBLISHED_DIGEST=$digest" >> "$GITHUB_ENV"
 
       - name: Generate appinfo XML and verified digest provenance
@@ -159,6 +170,7 @@ jobs:
       # Authenticate the exact image digest before allowing a versioned release.
       # In this personal repository, do not request organization artifact storage.
       - name: Attest verified GHCR image provenance
+        if: env.PUBLISH_CREATED == 'true'
         uses: actions/attest@v4
         with:
           subject-name: ${{ env.IMAGE_REPO }}
@@ -191,16 +203,16 @@ jobs:
             echo "Versioned release already exists; refusing to overwrite it."
             exit 0
           fi
-          if docker manifest inspect "$IMAGE_REPO:$version" >/dev/null 2>&1; then
-            docker pull "$IMAGE_REPO:$version"
-            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REPO:$version")" = "$SOURCE_SHA"
+          source scripts/exapp_registry_guard.sh
+          if registry_tag_exists "$IMAGE_REPO:$version"; then
+            echo "Existing version image found; refusing to overwrite it."
           else
-            docker tag "$IMAGE_REPO:$IMAGE_TAG" "$IMAGE_REPO:$version"
+            docker tag "$IMAGE_REPO@$PUBLISHED_DIGEST" "$IMAGE_REPO:$version"
             docker push "$IMAGE_REPO:$version"
-            docker image rm "$IMAGE_REPO:$version"
-            docker pull "$IMAGE_REPO:$version"
-            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REPO:$version")" = "$SOURCE_SHA"
           fi
+          docker pull "$IMAGE_REPO:$version"
+          require_registry_digest "$IMAGE_REPO:$version" "$IMAGE_REPO@$PUBLISHED_DIGEST"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REPO:$version")" = "$SOURCE_SHA"
           # Package native UI hooks with the versioned ExApp release.
           (cd bridge && npm ci --no-audit --no-fund && npm test && npm run build)
           mkdir -p bundle/downloader_bridge
