@@ -31,7 +31,12 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
     def test_our_exapp_really_deploys_and_enforces_appapi_signing(self):
         source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
         required = (
-            "ghcr.io/neup123/downloader-server-nextcloud:0.5.3",
+            "ghcr.io/neup123/downloader-server-nextcloud:sha-$SOURCE_SHA",
+            "render_commit_manifest",
+            "REAL_APPAPI_SOURCE_TAG_LOCAL_IMAGE_READBACK=PASS",
+            'assert actual == os.environ["EXPECTED_ID"]',
+            '"published_registry_digest_verified": False',
+            "appapi-source-tag-installation-evidence",
             "app_api:daemon:registry:add downloader-ci-dsp",
             "--registry-from=ghcr.io --registry-to=local",
             "--info-xml /tmp/downloader-info.xml",

@@ -20,14 +20,10 @@ GIT_SHA_PATTERN = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST_PATTERN = re.compile(r"sha256:[a-f0-9]{64}\Z")
 
 
-def render_release(
-    template: bytes, source_sha: str, digest: str
-) -> tuple[bytes, dict[str, str | bool]]:
-    """Return an AppAPI XML manifest and digest-auditable release record."""
+def render_commit_manifest(template: bytes, source_sha: str) -> bytes:
+    """Render the same source tag for local CI and published release manifests."""
     if not isinstance(source_sha, str) or not GIT_SHA_PATTERN.fullmatch(source_sha):
         raise ValueError("Source commit must be a full lowercase 40-character Git SHA")
-    if not isinstance(digest, str) or not DIGEST_PATTERN.fullmatch(digest):
-        raise ValueError("OCI image digest must be sha256 plus 64 lowercase hex characters")
     root = ET.fromstring(template)
     docker = root.find("./external-app/docker-install")
     if docker is None:
@@ -60,7 +56,17 @@ def render_release(
     tag = f"sha-{source_sha}"
     docker.find("image-tag").text = tag
     ET.indent(root, space="    ")
-    xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def render_release(
+    template: bytes, source_sha: str, digest: str
+) -> tuple[bytes, dict[str, str | bool]]:
+    """Return the manifest plus an independently supplied registry digest."""
+    if not isinstance(digest, str) or not DIGEST_PATTERN.fullmatch(digest):
+        raise ValueError("OCI image digest must be sha256 plus 64 lowercase hex characters")
+    xml_bytes = render_commit_manifest(template, source_sha)
+    tag = f"sha-{source_sha}"
     return xml_bytes, {
         "source_commit": source_sha,
         "container_image_tag": f"{REGISTRY}/{IMAGE}:{tag}",
