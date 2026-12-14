@@ -24,7 +24,12 @@ def test_built_admin_entrypoint_is_separate_and_token_free():
     assert "'admin.html'" in config
     assert 'src="/src/admin-main.tsx"' in html
     assert 'RedirectResponse(' in backend
-    assert 'url="/settings/admin/declarative_settings"' in backend
+    assert 'url="/settings/admin/downloader"' in backend
+    assert '"downloader_admin_access"' in backend
+    assert "register_form(admin_form)" not in backend
+    native = (ROOT / "bridge/src/entitlement-picker.mjs").read_text()
+    assert "/entitlement-directory?" in native and "/entitlements" in native
+    assert "DOWNLOADER_API_TOKEN" not in native
     assert 'DIST / "admin.html"' not in backend
     assert 'NEXTCLOUD_URL' in backend
     assert '"/apps/downloader_bridge/library"' in backend
