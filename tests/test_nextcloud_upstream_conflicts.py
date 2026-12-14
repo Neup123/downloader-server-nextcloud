@@ -21,6 +21,10 @@ class ResolverPolicyTests(unittest.TestCase):
         self.assertIn(".github/workflows/release-v0.3.1.yml", CORE_TEST_ONLY)
         self.assertIn(".github/workflows/egress-guard-e2e.yml", CORE_TEST_ONLY)
         self.assertIn(".github/workflows/manual-p2-site-webdav.yml", CORE_TEST_ONLY)
+        self.assertEqual(plan_conflicts([".github/workflows/manual-commons-webdav.yml"]),
+                         {".github/workflows/manual-commons-webdav.yml": "theirs"})
+        with self.assertRaises(ValueError):
+            plan_conflicts([".github/workflows/manual-commons-webdav-copy.yml"])
         self.assertNotIn(".github/workflows/pinned-engine-updates-copy.yml", CORE_TEST_ONLY)
         self.assertEqual(UPSTREAM, frozenset({
             "web/package-lock.json",

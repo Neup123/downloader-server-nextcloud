@@ -38,6 +38,7 @@ CORE_TEST_ONLY = frozenset({
     ".github/workflows/live-nextcloud-e2e.yml",
     ".github/workflows/egress-guard-e2e.yml",
     ".github/workflows/manual-p2-site-webdav.yml",
+    ".github/workflows/manual-commons-webdav.yml",
     ".github/workflows/pinned-engine-updates.yml",
     ".github/workflows/release-v0.3.1.yml",
     ".github/workflows/safe-merged-branch-cleanup.yml",
