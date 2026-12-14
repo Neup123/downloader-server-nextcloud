@@ -337,6 +337,25 @@ class UserUnitTests(TestCase):
             own_job({"id": "someone-elses-job", "owner_id": "bob"}, "alice")
         self.assertEqual(exc.exception.status_code, 404)
 
+    def test_telegram_explicit_candidate_keeps_signed_owner_and_no_overrides(self):
+        nc = FakeNc("alice")
+        nc.preferences_ex.saved["dav_app_password"] = "synthetic-dav-password"
+        nc.preferences_ex.saved["engine_settings"] = json.dumps({"telegram": {"filename": "old"}})
+        ctx = UserContext("alice", nc)
+        body = {"url": "https://t.me/fixture_channel/123", "engine": "telegram", "folder": "Existing"}
+        job = asyncio.run(job_submission(ctx, body))
+        self.assertEqual(job["engine"], "telegram")
+        self.assertEqual(job["owner_id"], "alice")
+        self.assertEqual(job["overrides"], {})
+        self.assertEqual(job["delivery"]["username"], "alice")
+        self.assertEqual(job["delivery"]["folder"], "Existing")
+        for changed in (
+            {"owner_id": "bob"}, {"overrides": {"cookies_file": "bob.txt"}},
+            {"audio_only": True}, {"quality": "best"}, {"folder": "NotHere"},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(HTTPException):
+                asyncio.run(job_submission(ctx, {**body, **changed}))
+
     def test_public_https_origin_override_keeps_webdav_out_of_private_appapi(self):
         import os
         from nextcloud_exapp.user import nextcloud_webdav_base
