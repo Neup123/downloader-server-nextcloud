@@ -111,6 +111,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
                 if action == "status" and not data:
                     result = {"configured": owner is None, "pending": None}
+                elif action == "eligibility" and owner == "alice" and data in (
+                    {"url": "https://t.me/fixture_channel/123"},
+                    {"url": "https://t.me/c/123456789/123"},
+                ):
+                    result = {"required": "/c/" in data["url"]}
                 elif action == "start" and owner == "alice" and data == {
                     "api_id": 1, "api_hash": "0"*32, "phone": "+10000000000",
                 }:
