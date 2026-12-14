@@ -116,6 +116,7 @@ export function createChapterPicker({api,initial,source,folder,isCurrent,onChang
     const matches=filtered();bulk.checked=matches.length>0&&matches.every(row=>count(row)===row.chapter_page_count);
     bulk.indeterminate=matches.some(row=>count(row)>0)&&!bulk.checked;
     dates.hidden=!rows.some(row=>chapterDay(row));
+    dates.style.display=dates.hidden?'none':'';
     for(const control of root.querySelectorAll('input,button,select'))control.disabled=locked;
     if(opened){
       const state=selected.get(opened.chapter_source);
