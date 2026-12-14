@@ -82,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, reply)
         elif self.path == "/api/v1/engines/n-m3u8dl-re/options":
             self.respond(200, {"capabilities": ["origin-scoped-cookies-v1"]})
+        elif self.path == "/api/v1/engines/gallery-dl/options":
+            self.respond(200, {"capabilities": ["selected-chapter-cbz-v1"]})
         elif self.path == "/api/v1/engines/streamlink/options":
             self.respond(200, {"capabilities": ["domain-scoped-cookie-file-v1"]})
         elif self.path == "/api/v1/engines":
@@ -209,7 +211,14 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 self.respond(422, {"detail": "Invalid preview fixture"})
                 return
-            if data == {"url": "https://example.test/album", "engine": "gallery-dl",
+            if (isinstance(data, dict) and data.get("url") == "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
+                    and data.get("engine") == "gallery-dl" and data.get("offset") == 0
+                    and data.get("max_entries") == 24 and set(data) == {"url", "engine", "max_entries", "offset"}):
+                self.respond(200, {"extractor": "gallery-dl", "kind": "playlist", "title": "Synthetic chapter",
+                                   "entries": [{"index": 1, "title": "Page 1", "selection_id": "a"*64},
+                                               {"index": 2, "title": "Page 2", "selection_id": "b"*64}],
+                                   "offset": 0, "has_more": False, "next_offset": None})
+            elif data == {"url": "https://example.test/album", "engine": "gallery-dl",
                         "max_entries": 2, "offset": 100}:
                 self.respond(200, {"extractor": "gallery-dl", "kind": "playlist",
                                    "entries": [{"index": 101, "title": "First"},
