@@ -402,7 +402,7 @@ jobs:
               assert json.load(response) == allowed
           print("Real AppAPI signed entitlement directory search and non-admin denial PASS")
 
-          # Real signed AppAPI identity, with only a stateless Core contract fixture.
+          # Real signed AppAPI identity, with a stateful disposable Core fixture.
           def telegram_call(identity, scope, action, payload):
               return urlopen(signed_request(identity, f"/{scope}/api/telegram/connection/{action}",
                                             method="POST", payload=payload), timeout=30)
@@ -414,8 +414,17 @@ jobs:
               ("alice", "user", "start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
               ("alice", "user", "complete", {"code": "00000"}, {"phase": "password_required"}),
               ("alice", "user", "complete", {"password": "dummy"}, {"phase": "connected"}),
-              ("alice", "user", "disconnect", {}, {"removed": False, "remote_revoked": None}),
+              ("alice", "user", "status", {}, {"configured": True, "pending": None}),
+              ("alice", "user", "disconnect", {}, {"removed": True, "remote_revoked": True}),
+              ("alice", "user", "status", {}, {"configured": False, "pending": None}),
               ("admin", "admin", "disconnect", {}, {"removed": True, "remote_revoked": True}),
+              ("admin", "admin", "status", {}, {"configured": False, "pending": None}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": True}),
+              ("admin", "admin", "start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
+              ("admin", "admin", "complete", {"code": "00000"}, {"phase": "password_required"}),
+              ("admin", "admin", "complete", {"password": "dummy"}, {"phase": "connected"}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": False}),
+              ("alice", "user", "status", {}, {"configured": False, "pending": None}),
           ):
               with telegram_call(identity, scope, action, payload) as response:
                   assert json.load(response) == expected

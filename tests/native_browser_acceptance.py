@@ -161,6 +161,59 @@ def check_settings(page) -> None:
     assert denied_service.value.status in (401, 403, 404), denied_service.value.status
     expect(advanced.locator(".downloader-service-panel")).to_be_hidden()
     expect(advanced.locator("#downloader-provided-cookies")).to_be_hidden()
+    # Stateful fixture: real browser -> signed AppAPI -> scoped Core test origin.
+    # These are deliberately synthetic values, not a real Telegram account.
+    telegram = advanced.locator("#downloader-telegram-personal")
+    expect(telegram).to_be_visible(timeout=30_000)
+    expect(advanced.locator("#downloader-telegram-admin")).to_be_hidden()
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    expect(telegram.get_by_role("link", name="Telegram API development tools")).to_have_attribute("href", "https://my.telegram.org/")
+    capture(page, "telegram-personal-disconnected.png")
+
+    def start_fixture_login():
+        telegram.locator("input[name=api_id]").fill("1")
+        telegram.locator("input[name=api_hash]").fill("0"*32)
+        telegram.locator("input[name=phone]").fill("+10000000000")
+        with page.expect_response(lambda r: "/user/api/telegram/connection/start" in r.url) as started:
+            telegram.get_by_role("button", name="Request login code").click()
+        assert started.value.status == 200 and started.value.json() == {"phase": "code_required"}
+        expect(telegram.get_by_text("Login code requested", exact=True)).to_be_visible()
+        expect(telegram.locator("input[name=api_hash]")).to_have_value("")
+
+    start_fixture_login()
+    telegram.get_by_role("button", name="Cancel", exact=True).click()
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    start_fixture_login()
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    expect(telegram.get_by_text("Login code requested", exact=True)).to_be_visible(timeout=30_000)
+    telegram.locator("input[name=code]").fill("00000")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/complete" in r.url) as coded:
+        telegram.get_by_role("button", name="Verify code").click()
+    assert coded.value.status == 200 and coded.value.json() == {"phase": "password_required"}
+    expect(telegram.get_by_text("Second step required", exact=True)).to_be_visible()
+    expect(telegram.locator("input[name=code]")).to_have_value("")
+    telegram.locator("input[name=password]").fill("dummy")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/complete" in r.url) as connected:
+        telegram.get_by_role("button", name="Connect account").click()
+    assert connected.value.status == 200 and connected.value.json() == {"phase": "connected"}
+    expect(telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
+    expect(telegram.locator("input[name=password]")).to_have_value("")
+    capture(page, "telegram-personal-connected.png")
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    expect(telegram.get_by_text("Connection saved", exact=True)).to_be_visible(timeout=30_000)
+    telegram.get_by_role("button", name="Disconnect account").click()
+    telegram.get_by_role("button", name="Keep connection").click()
+    expect(telegram.get_by_role("button", name="Disconnect account")).to_be_visible()
+    telegram.get_by_role("button", name="Disconnect account").click()
+    with page.expect_response(lambda r: "/user/api/telegram/connection/disconnect" in r.url) as disconnected:
+        telegram.get_by_role("button", name="Disconnect", exact=True).click()
+    assert disconnected.value.status == 200 and disconnected.value.json() == {"removed": True, "remote_revoked": True}
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    print("Real Chromium: signed Telegram login, cancel, reload, two-step confirmation, disconnect PASS (synthetic provider)", flush=True)
     vault = root.locator("#downloader-site-cookies")
     expect(vault).to_be_visible()
     expect(vault.get_by_role("listbox", name="Saved site cookies")).to_be_visible()
