@@ -37,20 +37,22 @@ fieldset{border:1px solid var(--line);border-radius:8px;min-width:0}legend{paddi
   <section class="surface p-4 space-y-3">
     <h1 id="scope-heading" class="text-xl font-semibold">Personal settings</h1>
     <p class="muted">Advanced settings</p>
-    <fieldset class="p-3 space-y-4">
-      <legend>Enable with caution</legend>
-      <div class="space-y-1">
-        <h2 class="font-semibold">CAPTCHA verification</h2>
-        <p><strong>Built-in verification</strong> · Free · Runs only when needed.</p>
-        <p class="muted text-sm">Manual verification remains available. No paid service is required.</p>
-      </div>
-      <div class="space-y-3">
-        <div class="flex flex-wrap items-baseline gap-2"><h3 class="font-semibold" id="service-heading"><a id="provider-link" class="underline" href="https://2captcha.com/enterpage" target="_blank" rel="noopener noreferrer">2Captcha ↗</a></h3><span class="muted text-sm">Optional · Paid</span></div>
-        <p class="text-sm">External verification for supported challenges. The provider charges your account per solved challenge.</p>
-        <p id="personal-explanation" class="muted text-sm">Your own connection takes priority for your downloads.</p>
+    <h2 class="font-semibold">Enable with caution</h2>
+    <div class="space-y-4" aria-label="CAPTCHA verification">
+      <fieldset id="free-verification" class="p-3 space-y-1">
+        <legend>Free · Built-in verification</legend>
+        <p class="font-medium">✓ Always available</p>
+        <p class="muted text-sm">Runs only when needed. Manual verification remains available.</p>
+        <p class="text-sm">No paid service is required.</p>
+      </fieldset>
+      <fieldset id="paid-verification" class="p-3 space-y-2">
+        <legend>Optional · Paid service</legend>
+        <h3 class="font-semibold" id="service-heading"><a id="provider-link" class="underline" href="https://2captcha.com/enterpage" target="_blank" rel="noopener noreferrer">2Captcha ↗</a></h3>
+        <p class="text-sm">The provider charges your account per solved challenge.</p>
+        <p id="personal-explanation" class="muted text-sm">Your own connection is used first.</p>
         <p id="admin-explanation" class="notice text-sm" hidden>Your account can pay for users without their own connection. Disconnect to stop new requests.</p>
         <form id="connect-form" autocomplete="off" class="space-y-2" aria-labelledby="service-heading">
-          <p class="text-sm" id="credential-guide">In the real app: sign in to the provider dashboard to find your API key. This preview accepts the example key only.</p>
+          <p class="text-sm" id="credential-guide">Find your API key in the provider dashboard. Use the example key here.</p>
           <div class="flex flex-wrap gap-2 items-center">
             <label for="demo-key">API key (example)</label>
             <input id="demo-key" type="password" class="control w-44 max-w-full" maxlength="64" required autocomplete="off" aria-describedby="key-help">
@@ -63,8 +65,8 @@ fieldset{border:1px solid var(--line);border-radius:8px;min-width:0}legend{paddi
           <button type="button" class="control" id="disconnect">Disconnect</button>
         </div>
         <p id="feedback" role="status" class="muted text-sm"></p>
-      </div>
-    </fieldset>
+      </fieldset>
+    </div>
   </section>
 </main>
 <script>
