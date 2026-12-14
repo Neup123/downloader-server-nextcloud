@@ -26,7 +26,10 @@ test('personal settings cards avoid exposing service API keys or preset controls
   assert.doesNotMatch(js,/preset/i);
   assert.match(js,/queue|changed\(/);
   assert.match(js,/\/folders\?/);
-  assert.doesNotMatch(js,/X-API-Key|DOWNLOADER_API_TOKEN|\bapi_key\b/);
+  assert.doesNotMatch(js,/X-API-Key|DOWNLOADER_API_TOKEN/);
+  // Provider keys are allowed only in the deliberate signed verification flow.
+  assert.match(js,/mutate\('store',\{api_key:key\.value\}\)/);
+  assert.doesNotMatch(js,/dirty\[['"]api_key['"]\]/);
   const beforeAdvanced=js.slice(0,js.indexOf("Advanced — technical engine settings"));
   assert.doesNotMatch(beforeAdvanced,/Engine settings JSON/);
 });
@@ -129,4 +132,21 @@ test('cookie status never falsely claims an unimplemented validation endpoint su
   assert.match(vault,/Saved · validity not tested/);
   assert.doesNotMatch(vault,/Test site cookies/);
   assert.doesNotMatch(vault,/Valid ✓|Cookies are valid/);
+});
+
+
+test('approved verification settings use distinct signed scopes and collapsed paid setup',()=>{
+  const panel=js.slice(js.indexOf('function verificationPanel('),js.indexOf('let personalTelegramLoaded'));
+  assert.match(panel,/admin\?adminApi:api/);
+  assert.ok(panel.includes('/verification/connection/'));
+  assert.ok(panel.includes('Free · Built-in verification'));
+  assert.ok(panel.includes('Optional · Paid service'));
+  assert.ok(panel.includes("element('details')"));
+  assert.doesNotMatch(panel,/details\.open\s*=\s*true/);
+  assert.ok(panel.includes('Saving a key does not verify a provider connection.'));
+  assert.ok(panel.includes('https://2captcha.com/enterpage'));
+  assert.ok(panel.includes("key.type='password'"));
+  assert.ok(panel.includes("delete payload.api_key"));
+  assert.ok(panel.includes("const verified=await read()"));
+  assert.doesNotMatch(panel,/console\.|localStorage|sessionStorage|innerHTML/);
 });

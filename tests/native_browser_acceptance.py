@@ -155,7 +155,7 @@ def check_settings(page) -> None:
         lambda response: "/admin/api/engines/" in response.url
         and response.request.method == "GET", timeout=30_000
     ) as denied_service:
-        advanced.locator("summary").click()
+        advanced.locator(":scope > summary").click()
     # AppAPI can deliberately conceal an ADMIN route as 404 from a normal
     # user. The signed gateway denial and administrator success are checked
     # independently, so 404 alone cannot certify this route's existence.
@@ -170,6 +170,44 @@ def check_settings(page) -> None:
     expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible()
     expect(telegram.get_by_role("link", name="Telegram API development tools")).to_have_attribute("href", "https://my.telegram.org/")
     capture(page, "telegram-personal-disconnected.png")
+
+    # #159: test the native settings panel against the signed disposable
+    # gateway, not the standalone prototype or an external paid provider.
+    verification = advanced.locator("#downloader-verification-personal")
+    expect(verification).to_be_visible(timeout=30_000)
+    expect(advanced.locator("#downloader-verification-admin")).to_be_hidden()
+    expect(verification.get_by_text("Free · Built-in verification", exact=True)).to_be_visible()
+    paid = verification.locator("fieldset").filter(has_text="Optional · Paid service")
+    disclosure = paid.locator("details")
+    expect(disclosure).not_to_have_attribute("open", "")
+    expect(paid.get_by_role("link", name="2Captcha ↗")).to_have_attribute("href", "https://2captcha.com/enterpage")
+    disclosure.locator(":scope > summary").click()
+    key = paid.locator("input[type=password]")
+    expect(key).to_be_visible()
+    # The existing mock Core accepts this synthetic fixture only.
+    key.fill("fixture-verification-only")
+    with page.expect_response(lambda r: "/user/api/verification/connection/store" in r.url) as stored:
+        paid.get_by_role("button", name="Save key", exact=True).click()
+    assert stored.value.status == 200 and stored.value.json() == {"configured": True}
+    expect(paid.get_by_role("button", name="Remove key", exact=True)).to_be_enabled()
+    expect(key).to_have_value("")
+    expect(paid.get_by_text("Saving a key does not verify a provider connection.", exact=True)).to_be_visible()
+    assert "synthetic-private-upstream-marker" not in verification.inner_text()
+    capture(page, "verification-personal-saved.png")
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator(":scope > summary").click()
+    expect(verification).to_be_visible(timeout=30_000)
+    expect(disclosure.locator(":scope > summary")).to_have_text("Manage saved key")
+    disclosure.locator(":scope > summary").click()
+    expect(key).to_have_value("")
+    with page.expect_response(lambda r: "/user/api/verification/connection/disconnect" in r.url) as removed_key:
+        paid.get_by_role("button", name="Remove key", exact=True).click()
+    assert removed_key.value.status == 200 and removed_key.value.json() == {"configured": False}
+    expect(key).to_be_enabled()
+    expect(paid.get_by_text("Key removed", exact=True)).to_be_visible()
+    print("Real Chromium: signed personal verification save, masking, reload and removal PASS (synthetic fixture only)", flush=True)
+
 
     def start_fixture_login():
         telegram.locator("input[name=api_id]").fill("1")
@@ -187,7 +225,7 @@ def check_settings(page) -> None:
     start_fixture_login()
     page.reload(wait_until="domcontentloaded")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     expect(telegram.get_by_text("Login code requested", exact=True)).to_be_visible(timeout=30_000)
     telegram.locator("input[name=code]").fill("00000")
     with page.expect_response(lambda r: "/user/api/telegram/connection/complete" in r.url) as coded:
@@ -204,7 +242,7 @@ def check_settings(page) -> None:
     capture(page, "telegram-personal-connected.png")
     page.reload(wait_until="domcontentloaded")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     expect(telegram.get_by_text("Connection saved", exact=True)).to_be_visible(timeout=30_000)
     telegram.get_by_role("button", name="Disconnect account").click()
     telegram.get_by_role("button", name="Keep connection").click()
@@ -326,7 +364,7 @@ def personal_coverage_snapshot(page) -> tuple[str, str]:
     root = page.locator("#downloader-settings-app")
     advanced = root.locator("details.downloader-advanced")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     vault = root.locator("#downloader-site-cookies")
     telegram = root.locator("#downloader-telegram-personal")
     expect(vault.get_by_text("Not set — no site cookies saved.", exact=True)).to_be_visible(timeout=30_000)
@@ -387,7 +425,7 @@ def check_admin_background_services(page, ordinary) -> None:
     root = page.locator("#downloader-settings-app")
     advanced = root.locator("details.downloader-advanced")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     panel = advanced.locator(".downloader-service-panel")
     expect(panel).to_be_visible(timeout=30_000)
     pyload = panel.get_by_role("group", name="pyLoad service mode")
@@ -417,7 +455,7 @@ def check_admin_background_services(page, ordinary) -> None:
             lambda response: "/admin/api/engines/cobalt/settings" in response.url
             and response.request.method == "GET", timeout=30_000
         ) as reloaded:
-            advanced.locator("summary").click()
+            advanced.locator(":scope > summary").click()
         assert reloaded.value.status == 200
         assert reloaded.value.json()["settings"] == {"mode": mode}
         expect(panel).to_be_visible(timeout=30_000)
@@ -434,6 +472,35 @@ def check_admin_background_services(page, ordinary) -> None:
     expect(admin_telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
     expect(admin_telegram.get_by_text("Cover public Telegram posts for other users. Optional.", exact=True)).to_be_visible()
     capture(page, "telegram-admin-status.png")
+
+    # Separate administrator configuration must not change the ordinary
+    # user's personal stored-key state. All operations use synthetic Core.
+    shared_verification = root.locator("#downloader-verification-admin")
+    expect(shared_verification).to_be_visible(timeout=30_000)
+    shared_details = shared_verification.locator("details")
+    expect(shared_details.locator(":scope > summary")).to_have_text("Set up API key")
+    shared_details.locator(":scope > summary").click()
+    shared_key = shared_verification.locator("input[type=password]")
+    shared_key.fill("fixture-verification-only")
+    with page.expect_response(lambda r: "/admin/api/verification/connection/store" in r.url) as shared_saved:
+        shared_verification.get_by_role("button", name="Save key", exact=True).click()
+    assert shared_saved.value.status == 200 and shared_saved.value.json() == {"configured": True}
+    expect(shared_verification.get_by_role("button", name="Remove key", exact=True)).to_be_enabled()
+    expect(shared_key).to_have_value("")
+    ordinary.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
+    ordinary_advanced = ordinary.locator("details.downloader-advanced")
+    expect(ordinary_advanced).to_be_visible(timeout=30_000)
+    ordinary_advanced.locator(":scope > summary").click()
+    ordinary_verification = ordinary_advanced.locator("#downloader-verification-personal")
+    expect(ordinary_verification.locator("details > summary")).to_have_text("Set up API key", timeout=30_000)
+    expect(ordinary_advanced.locator("#downloader-verification-admin")).to_be_hidden()
+    capture(page, "verification-admin-saved.png")
+    with page.expect_response(lambda r: "/admin/api/verification/connection/disconnect" in r.url) as shared_removed:
+        shared_verification.get_by_role("button", name="Remove key", exact=True).click()
+    assert shared_removed.value.status == 200 and shared_removed.value.json() == {"configured": False}
+    expect(shared_key).to_be_enabled()
+    print("Real Chromium: signed administrator verification and isolated personal configuration PASS (synthetic fixture only)", flush=True)
+
     print("Real Chromium: signed administrator Telegram status PASS (read-only fixture)", flush=True)
 
     provided = root.locator("#downloader-provided-cookies")
@@ -454,7 +521,7 @@ def check_admin_background_services(page, ordinary) -> None:
     expect(root.locator("#downloader-site-cookies").get_by_role("option", name="Select site cookies for " + host)).to_have_count(0)
     page.reload(wait_until="domcontentloaded")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     expect(row).to_be_visible(timeout=30_000)
     capture(page, "02c-admin-provided-cookies.png")
 
@@ -489,7 +556,7 @@ def check_admin_background_services(page, ordinary) -> None:
     covered_cookie_offer(ordinary, available=True)
     ordinary.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     expect(ordinary.locator("details.downloader-advanced")).to_be_visible(timeout=30_000)
-    ordinary.locator("details.downloader-advanced summary").first.click()
+    ordinary.locator("details.downloader-advanced > summary").first.click()
     expect(own_row).to_contain_text("Saved · validity not tested", timeout=30_000)
     own_row.click()
     with ordinary.expect_response(lambda r: "/user/api/cookies/" in r.url and r.request.method == "DELETE") as removed:

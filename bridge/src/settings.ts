@@ -83,6 +83,13 @@ async function providedApi<T>(path:string,method='GET',payload?:unknown):Promise
   return reply as T;
 }
 const CSS=`
+#downloader-settings-app .downloader-verification-panel{max-width:620px;margin:18px 0}
+#downloader-settings-app .downloader-verification-panel [hidden],#downloader-settings-app .downloader-verification-panel[hidden]{display:none!important}
+#downloader-settings-app .downloader-verification-panel summary{min-height:44px;padding:8px;box-sizing:border-box}
+#downloader-settings-app .downloader-verification-panel input{width:min(100%,32ch);min-height:44px}
+#downloader-settings-app .downloader-verification-panel button{min-height:44px;margin-inline-start:6px}
+#downloader-settings-app .downloader-verification-panel a{text-decoration:underline}
+
 #downloader-settings-app{max-width:1020px;min-width:0;color:var(--color-main-text,#222)}
 #downloader-settings-app .downloader-setting-title{margin-bottom:4px;font-size:22px}
 #downloader-settings-app .downloader-settings-help{color:var(--color-text-maxcontrast,#666);margin:0 0 14px}
@@ -191,6 +198,85 @@ function start() {
   const services=createBackgroundServicePanel(document,adminServiceApi);
   const personalTelegram=createTelegramConnectionPanel(document,(action:string,payload:unknown)=>api('/telegram/connection/'+action,'POST',payload),{secure:window.isSecureContext});
   const adminTelegram=createTelegramConnectionPanel(document,(action:string,payload:unknown)=>adminApi('/telegram/connection/'+action,'POST',payload),{admin:true,secure:window.isSecureContext});
+  // Shared signed configuration UI: unknown -> absent/present only through readback.
+  // A mutation never retries automatically; the existing gateway owns persistence.
+  function verificationPanel(admin:boolean){
+    const tr=(s:string)=>t('downloader_bridge',s);
+    const request=(action:string,payload:unknown={})=>(admin?adminApi:api)<{configured:boolean}>('/verification/connection/'+action,'POST',payload);
+    const panel=element('section');panel.id=admin?'downloader-verification-admin':'downloader-verification-personal';panel.className='downloader-verification-panel';panel.hidden=true;
+    const free=element('fieldset');free.className='downloader-service-group';
+    free.append(element('legend',tr('Free · Built-in verification')),element('p',tr('Built-in verification runs only when available and needed. No paid service is required.')));
+    const paid=element('fieldset');paid.className='downloader-service-group';
+    const portal=element('a','2Captcha ↗');portal.href='https://2captcha.com/enterpage';portal.target='_blank';portal.rel='noopener noreferrer';
+    const heading=element('p');heading.append(portal,document.createTextNode(' — '+tr('Charges per solved challenge')));
+    const details=element('details');const summary=element('summary',tr('Set up API key'));details.append(summary);
+    const scope=element('p',tr(admin?'Your account can pay for users without their own key.':'Your own key takes priority.'));
+    const form=element('form');form.autocomplete='off';
+    const key=element('input');key.type='password';key.autocomplete='off';key.required=true;key.minLength=8;key.maxLength=256;
+    const label=element('label',tr('API key'));label.append(key);
+    const saveKey=element('button',tr('Save key'));saveKey.type='submit';saveKey.className='primary';
+    form.append(element('p',tr('API key: provider dashboard.')),label,saveKey);
+    const saved=element('div');const remove=element('button',tr('Remove key'));remove.type='button';
+    saved.append(element('span',tr('Key saved')+' · ••••••••'),remove);
+    const feedback=element('p');feedback.setAttribute('role','status');
+    const retry=element('button',tr('Check saved key'));retry.type='button';
+    details.append(scope,form,saved,element('p',tr('Saving a key does not verify a provider connection.')),feedback,retry);
+    paid.append(element('legend',tr('Optional · Paid service')),heading,details);
+    panel.append(element('h3',tr(admin?'Provide verification for all users':'Enable with caution')),free,paid);
+    let configured:boolean|null=null,busy=false,authorized=!admin;
+    const secure=window.isSecureContext;
+    function render(){
+      panel.hidden=!authorized;
+      feedback.hidden=false;
+      summary.textContent=tr(configured===true?'Manage saved key':configured===false?'Set up API key':'Check saved key');
+      form.hidden=configured!==false||!secure;saved.hidden=configured!==true;
+      retry.hidden=configured!==null;retry.disabled=busy;
+      key.disabled=saveKey.disabled=remove.disabled=busy||!secure;
+    }
+    async function read(){
+      try{
+        const reply=await request('status');
+        if(typeof reply?.configured!=='boolean')throw Error();
+        configured=reply.configured;authorized=true;return true;
+      }catch(error){
+        configured=null;
+        if(admin&&[401,403,404].includes((error as {status?:number})?.status??0))authorized=false;
+        return false;
+      }
+    }
+    async function refresh(){
+      if(busy)return;busy=true;render();
+      try{
+        const ok=await read();
+        feedback.textContent=tr(!ok?'Could not verify the saved key. Check again before retrying.':!secure?'Use a secure browser connection to manage keys.':'');
+      }finally{busy=false;render();}
+    }
+    async function mutate(action:'store'|'disconnect',payload:Record<string,string>){
+      if(busy||!authorized||!secure||configured!==(action==='disconnect'))return;
+      busy=true;key.value='';render();
+      try{
+        let accepted=false;
+        try{const reply=await request(action,payload);accepted=reply?.configured===(action==='store');}
+        catch{/* Never expose request or provider diagnostics. */}
+        finally{delete payload.api_key;}
+        const verified=await read();
+        feedback.textContent=tr(verified&&accepted&&configured===(action==='store')
+          ?action==='store'?'Key saved':'Key removed'
+          :'Could not confirm the action. Check the current saved key before retrying.');
+      }finally{busy=false;render();if(authorized&&details.open&&secure)(configured===true?remove:configured===false?key:retry).focus();}
+    }
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      if(!/^[!-~]{8,256}$/.test(key.value)){key.value='';feedback.textContent=tr('Invalid API key.');return;}
+      void mutate('store',{api_key:key.value});
+    });
+    remove.addEventListener('click',()=>{void mutate('disconnect',{});});
+    retry.addEventListener('click',()=>{void refresh();});
+    details.addEventListener('toggle',()=>{if(!details.open)key.value='';});
+    render();return {element:panel,refresh};
+  }
+  const personalVerification=verificationPanel(false);
+  const adminVerification=verificationPanel(true);
   let personalTelegramLoaded=false;
   let currentAdvanced:HTMLDetailsElement|null=null;
   const serviceTimer=window.setInterval(()=>{
@@ -585,7 +671,7 @@ function start() {
       }
     });
     const provisionHost=element('div');
-    advanced.append(toggle,services.element,provisionHost,personalTelegram.element,adminTelegram.element);
+    advanced.append(toggle,services.element,personalVerification.element,adminVerification.element,provisionHost,personalTelegram.element,adminTelegram.element);
     currentAdvanced=advanced;
     let providedMounted=false;
     advanced.addEventListener('toggle',()=>{
@@ -593,6 +679,8 @@ function start() {
       void services.refresh();
       if(!personalTelegramLoaded){personalTelegramLoaded=true;void personalTelegram.refresh();}
       void adminTelegram.refresh();
+      void personalVerification.refresh();
+      void adminVerification.refresh();
       if(!providedMounted){providedMounted=true;renderCookieVault(provisionHost,providedApi,null,true);}
     });
     const targetSite = window.location.hash === '#downloader-site-cookies'
