@@ -36,7 +36,7 @@ async function api<T>(url: string, method = 'GET', data?: object): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null) as {detail?: unknown} | null;
     const detail = typeof body?.detail === 'string' ? body.detail : t('downloader_bridge', 'Downloader is unavailable. Retry in a moment.');
-    throw new Error(detail);
+    throw Object.assign(new Error(detail),{httpStatus:response.status});
   }
   return await response.json() as T;
 }

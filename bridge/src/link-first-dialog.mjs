@@ -1,5 +1,5 @@
 import {appendCookieRequirementHint} from './cookie-remedy.mjs';
-import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
+import {filesJobRequest, isTelegramSource, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
 import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
 const PAGE = 24;
@@ -398,6 +398,13 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     const generateUrl=path=>window.OC?.generateUrl ? window.OC.generateUrl(path) : path;
     status.replaceChildren();
     appendCookieRequirementHint(status,value,generateUrl);
+    status.hidden=false;
+  }
+  function showTelegramRequirement(){
+    const generateUrl=path=>globalThis.window?.OC?.generateUrl ? globalThis.window.OC.generateUrl(path) : path;
+    const link=e('a',t('downloader_bridge', 'here'));
+    link.href=generateUrl('/settings/user/downloader')+'#downloader-telegram-personal';
+    status.replaceChildren(document.createTextNode(t('downloader_bridge', 'This Telegram post needs a connected account. Connect it')+' '),link,document.createTextNode('.'));
     status.hidden=false;
   }
   const identityGallery=()=>kind==='gallery'&&preview?.extractor==='gallery-dl';
@@ -914,6 +921,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       message(linkFailureMessage(failure));
       return;
     }
+    if(kind==='telegram'){
+      details.append(e('h3',t('downloader_bridge', 'Telegram post')),
+        e('p',t('downloader_bridge', 'Download the original attachment. Its type and size are checked when the download starts.'),'dl-muted'));
+      refreshSubmit();return;
+    }
     if(kind==='torrent'){
       const token=generation;
       if(!/^magnet:\?/i.test(currentUrl)){
@@ -1041,6 +1053,24 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     if(magnet || (()=>{try{return TORRENT.test(new URL(value).pathname)}catch{return false}})()){
       await render('torrent',null);if(token===generation&&!closed)spinner.hidden=true;return;
     }
+    let telegramRequired=false;
+    if(isTelegramSource(value)){
+      // Only a positive signed eligibility response admits this candidate.
+      // A missing connection is not a reason to suppress another active
+      // extractor: retain the hint until ordinary detection is exhausted.
+      try{
+        const eligibility=await api('/telegram/connection/eligibility','POST',{url:value});
+        if(token!==generation||closed)return;
+        telegramRequired=eligibility?.required===true;
+        if(eligibility?.required===false){
+          spinner.hidden=true;
+          await render('telegram',null);return;
+        }
+      }catch{
+        if(token!==generation||closed)return;
+        // No affirmative requirement evidence. Continue ordinary detection.
+      }
+    }
     if(looksLikeDirectFile(value)){
       await render('direct',null);
       if(token===generation&&!closed)spinner.hidden=true;
@@ -1117,6 +1147,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     // Do not override a successful media/gallery/direct preview, nor a
     // definite deleted/nonmedia result. Only the unresolved path can use
     // an exact previous typed authentication failure as additional evidence.
+    if(detected==='unsupported'&&telegramRequired){
+      spinner.hidden=true;
+      showTelegramRequirement(value);
+      return;
+    }
     if(detected==='unsupported'&&failure==='cookie_auth_required'){
       spinner.hidden=true;
       showCookieRequirement(value);

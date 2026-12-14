@@ -55,6 +55,21 @@ export function galleryIdentityList(values) {
     throw new Error('Invalid gallery file selection.');
   return [...values].sort();
 }
+/** Routing hint only: Core validates the complete channel-post URL. */
+export function isTelegramSource(url) {
+  try {
+    const source=new URL(url);
+    return source.protocol==='https:' && !source.username && !source.password
+      && ['t.me','www.t.me','telegram.me','www.telegram.me'].includes(source.hostname)
+      && (!source.port || source.port==='443');
+  } catch {return false;}
+}
+function attachSubmissionIdentity(payload,id) {
+  if(id===undefined)return;
+  if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))
+    throw new Error('Invalid download retry identity.');
+  payload.submission_id=id;
+}
 export function filesJobRequest(url, folder, quality = 'best', audioOnly = false, options = {}) {
   const audioChoices = ['best', '192', '128', 'small'];
   const videoChoices = ['best', '1080', '720', '480'];
@@ -62,6 +77,18 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
     throw new Error('Unsupported audio/video quality.');
   }
   const kind = options.kind || 'auto';
+  if(kind==='telegram'){
+    // A validated eligibility response admits an original file, but does not
+    // know its media type. Leave content_type absent to use the default folder.
+    if(!isTelegramSource(url)||audioOnly||quality!=='best'||options.subtitles===true
+        ||options.extractor||options.recordingEngine||options.manifestEngine||options.bbdownEngine
+        ||(options.container&&options.container!=='original')||options.selectedIndices?.length)
+      throw new Error('Invalid Telegram post selection.');
+    const payload={url,engine:'telegram'};
+    if(folder!==null)payload.folder=folder;
+    attachSubmissionIdentity(payload,options.submissionId);
+    return payload;
+  }
   if (!SUPPORTED_SOURCE_KINDS.includes(kind)) {
     throw new Error('Unsupported content type.');
   }
@@ -96,12 +123,7 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
     if(pages.length>512)throw new Error('Select fewer separate items.');
     const result={url,engine:'bbdown',content_type:'video',overrides:{quality:'best',pages}};
     if(folder!==null)result.folder=folder;
-    if(options.submissionId!==undefined){
-      if(typeof options.submissionId!=='string'||
-         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(options.submissionId))
-        throw new Error('Invalid download retry identity.');
-      result.submission_id=options.submissionId;
-    }
+    attachSubmissionIdentity(result,options.submissionId);
     return result;
   }
   const media = !['auto','direct','torrent'].includes(kind);
@@ -116,13 +138,7 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
   const engine = manifest ? 'n-m3u8dl-re' : recording ? 'streamlink' : kind === 'torrent' ? 'aria2c' : kind === 'direct' ? 'generic' : media || format ? 'yt-dlp' : 'auto';
   const category = contentCategoryFor(kind, audioOnly);
   const payload = {url, engine, content_type: category};
-  if(options.submissionId!==undefined){
-    if(typeof options.submissionId!=='string' ||
-       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(options.submissionId)){
-      throw new Error('Invalid download retry identity.');
-    }
-    payload.submission_id=options.submissionId;
-  }
+  attachSubmissionIdentity(payload,options.submissionId);
   if (folder !== null) payload.folder = folder;
   const overrides = {};
   if(recording || manifest) overrides.quality = quality==='best'?'best':quality+'p';

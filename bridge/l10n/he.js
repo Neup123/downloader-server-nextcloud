@@ -444,5 +444,8 @@ OC.L10N.register("downloader_bridge", {
   "Connection removed here. Revoke the session in Telegram Settings → Devices.": "החיבור הוסר כאן. בטלו את ההתחברות בהגדרות Telegram ← מכשירים.",
   "Telegram connection removed.": "החיבור ל־Telegram הוסר.",
   "Telegram connection saved.": "החיבור ל־Telegram נשמר.",
-  "Check the API ID, API hash and international phone number.": "בדקו את ה־API ID, את ה־API hash ואת מספר הטלפון בפורמט בינלאומי."
+  "Check the API ID, API hash and international phone number.": "בדקו את ה־API ID, את ה־API hash ואת מספר הטלפון בפורמט בינלאומי.",
+  "This Telegram post needs a connected account. Connect it": "נדרש חשבון מחובר להורדת הפוסט הזה ב־Telegram. חברו אותו",
+  "Telegram post": "פוסט ב־Telegram",
+  "Download the original attachment. Its type and size are checked when the download starts.": "הורידו את הקובץ המצורף המקורי. סוג הקובץ וגודלו ייבדקו עם תחילת ההורדה."
 }, "nplurals=2; plural=(n != 1);");
