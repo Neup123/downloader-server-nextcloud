@@ -1,4 +1,5 @@
 import {isMangaTitle,directoryPage,createChapterPicker} from './chapter-picker.mjs';
+import {previewDay,filterLoadedRows} from './preview-filters.mjs';
 import {appendCookieRequirementHint} from './cookie-remedy.mjs';
 import {filesJobRequest, isTelegramSource, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
 import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
@@ -30,6 +31,11 @@ export function isRawManifestLink(url) {
 export function rawManifestAvailable(inventory) {
   return Array.isArray(inventory)&&inventory.some(row=>row?.name==='n-m3u8dl-re'
     &&row.installed===true&&row.enabled===true&&row.available===true);
+}
+export function audioPlaylistPreview(preview) {
+  return preview?.kind==='playlist'&&preview.playlist_media_kind==='audio'&&
+    preview.offset===0&&preview.has_more===false&&Array.isArray(preview.entries)&&preview.entries.length>0&&
+    (preview.entry_count==null||preview.entry_count===preview.entries.length);
 }
 export function bbdownPlaylistPreview(preview) {
   return preview?.kind==='playlist' && preview.extractor==='BiliBili' &&
@@ -364,7 +370,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   let previewNextOffset=null, playlistAutoSelect=true, torrentSource='none', manifestFiles=[];
   let quality=null, audioOnly=null, subtitles=null, subtitleLanguage=null, container=null;
   let subtitleLanguagesAvailable=false;
-  let cbz=null, pageChoice=null, filter=null;
+  let cbz=null, pageChoice=null, filter=null, dateFrom=null, dateTo=null, dateFrame=null, bulkCheck=null, audioCollection=false;
   let observation=null, currentUrl='', busy=false, headBusy=false;
   let lastSubmissionPayload=null, lastSubmissionId=null;
   let chapterPicker=null;const batchIds=new Map();
@@ -504,16 +510,31 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     advanced.append(optionsRow);
     return advanced;
   }
+  function visibleRows(type){
+    return filterLoadedRows(choices,filter?.value||'',dateFrom?.value||'',dateTo?.value||'',limit,
+      {newestFirst:type==='channel'||type==='gallery'});
+  }
+  function updateBulk(type){
+    if(!bulkCheck)return;
+    const scope=type==='playlist'?choices:visibleRows(type);
+    const checked=scope.filter(row=>selected.has(row.index)).length;
+    bulkCheck.checked=scope.length>0&&checked===scope.length;
+    bulkCheck.indeterminate=checked>0&&checked<scope.length;
+  }
   function drawRows(containerNode, type) {
     observation?.disconnect();
     containerNode.replaceChildren();
-    const filterText=(filter?.value||'').toLowerCase();
-    const matching=choices.filter(row=>row.title.toLowerCase().includes(filterText)).slice(0,limit);
+    const matching=visibleRows(type);
+    if(dateFrame){
+      dateFrame.hidden=!choices.some(row=>previewDay(row));
+      dateFrame.style.display=dateFrame.hidden?'none':'';
+    }
+    updateBulk(type);
     if(!matching.length)containerNode.append(e('p',t('downloader_bridge', 'No entries match the current filter.'),'dl-muted'));
     for(const row of matching){
       const card=e('label','',type==='playlist'?'dl-playlist-item':'dl-grid-item');
       const check=e('input');check.type='checkbox';check.checked=selected.has(row.index);
-      check.addEventListener('change',()=>{check.checked?selected.add(row.index):selected.delete(row.index);refreshSubmit();});
+      check.addEventListener('change',()=>{check.checked?selected.add(row.index):selected.delete(row.index);updateBulk(type);refreshSubmit();});
       const media=e('span','','dl-entry-media');
       if(row.thumbnail){
         const img=e('img'); img.src=row.thumbnail; img.alt=''; img.loading='lazy';
@@ -534,7 +555,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       }
       containerNode.append(card);
     }
-    if(previewNextOffset!==null && previewNextOffset<=MAX_OFFSET && choices.length<limit) {
+    if(previewNextOffset!==null && previewNextOffset<=MAX_OFFSET && matching.length<limit) {
       const sentinel=e('div',t('downloader_bridge', 'Loading additional entries…'),'dl-load-sentinel');
       containerNode.append(sentinel);
       if(typeof IntersectionObserver!=='undefined'){
@@ -567,7 +588,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(type==='playlist' && playlistAutoSelect)for(const row of page.fresh)selected.add(row.index);
       preview=result;
       previewNextOffset=page.nextOffset;
-      drawRows(list,type);
+      busy=false;drawRows(list,type);
       message('');
     }catch(error){
       if(token===generation&&!closed)message(t('downloader_bridge', 'Could not load more items. Please try again.'));
@@ -577,7 +598,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     const picker=e('div','','dl-picker');
     const operations=e('div','','dl-picker-controls');
     const selectedLabel=e('span','', 'dl-muted dl-picker-count');
-    const selectAll=e('input');selectAll.type='checkbox';
+    const selectAll=e('input');selectAll.type='checkbox';bulkCheck=selectAll;
     selectAll.checked=type==='playlist';
     if(type==='playlist'){
       selectAll.addEventListener('change',()=>{
@@ -595,6 +616,14 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       filter=e('input');filter.type='search';filter.placeholder=t('downloader_bridge', 'Filter loaded titles');
       filter.addEventListener('input',()=>{drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Filter loaded items'),filter));
+      if(type==='channel'||type==='gallery'){
+        dateFrame=e('fieldset','','dl-advanced-filters');
+        dateFrame.append(e('legend',t('downloader_bridge','Publication date (loaded items)')));
+        dateFrom=e('input');dateTo=e('input');dateFrom.type=dateTo.type='date';
+        dateFrom.addEventListener('change',()=>drawRows(rows,type));dateTo.addEventListener('change',()=>drawRows(rows,type));
+        dateFrame.append(labeled(t('downloader_bridge','Published from'),dateFrom),labeled(t('downloader_bridge','Published to'),dateTo));
+        filters.append(dateFrame);
+      }
       const count=pick([['all',t('downloader_bridge', 'All available')],...[25,50,100].map(value=>[String(value),localizedNumber(value)])], 'all');
       count.addEventListener('change',()=>{limit=count.value==='all'?Infinity:Number(count.value);drawRows(rows,type);});
       filters.append(labeled(t('downloader_bridge', 'Maximum visible items'),count));
@@ -602,7 +631,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       action.append(selectAll,e('span',t('downloader_bridge', 'Check / uncheck loaded items matching filter')));
       selectAll.checked=false;
       selectAll.addEventListener('change',()=>{
-        const matching=choices.filter(item=>item.title.toLowerCase().includes(filter.value.toLowerCase())).slice(0,limit);
+        const matching=visibleRows(type);
         selected=chooseFiltered(selected, matching, selectAll.checked);
         drawRows(rows,type);refreshSubmit();
       });
@@ -913,7 +942,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     kind=next;preview=result;details.replaceChildren();details.hidden=false;
     dialog.classList.toggle('dl-torrent-dialog',kind==='torrent');
     buttons.hidden=true;quality=null;audioOnly=null;subtitles=null;subtitleLanguage=null;
-    container=null;cbz=null;pageChoice=null;filter=null;selected=new Set();
+    container=null;cbz=null;pageChoice=null;filter=null;dateFrom=null;dateTo=null;dateFrame=null;bulkCheck=null;audioCollection=false;selected=new Set();
     playlistAutoSelect=true;limit=Infinity;torrentSource='none';manifestFiles=[];
     message('');
     if(kind==='unsupported'){
@@ -1030,7 +1059,8 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }else if(kind==='playlist' && bbdownPlaylistPreview(preview)){
       // Only automatic quality is exposed until owner-specific membership
       // requirements can be determined without guessing from the URL.
-    }else if(kind==='audio'){
+    }else if(kind==='audio'||(['playlist','channel'].includes(kind)&&audioPlaylistPreview(preview))){
+      audioCollection=kind!=='audio';
       const media=mediaControls(prefs,true,false);
       advanced=advancedVideo([],true);
       details.append(media,advanced);
@@ -1046,7 +1076,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(kind==='playlist'){
         for(const row of choices)selected.add(row.index);
       }else{
-        details.append(e('p',t('downloader_bridge', 'Items appear in the order received. Some previews may not include dates or pictures; more items can be loaded.'),'dl-muted'));
+        details.append(e('p',(['channel','gallery'].includes(kind)?t('downloader_bridge','Loaded items with known dates appear newest first. Other items keep source order; more can be loaded.'):t('downloader_bridge', 'Items appear in the order received. Some previews may not include dates or pictures; more items can be loaded.')),'dl-muted'));
       }
       details.append(itemPicker(kind,advanced));
     }
@@ -1229,7 +1259,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       return;
     }
     const target=currentUrl;
-    const audio=kind==='audio'||Boolean(audioOnly?.checked);
+    const audio=kind==='audio'||audioCollection||Boolean(audioOnly?.checked);
     let body;
     try{
       body=filesJobRequest(target,folder,quality?.value||'best',audio,{
