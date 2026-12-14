@@ -27,7 +27,7 @@ from nextcloud_exapp.user import (
     validate_entitlement_patch, entitlement_directory,
     read_user_preferences, write_user_preferences, validate_folder,
     job_submission, own_job, own_job_provenance, scoped_cookie_filename,
-    unscoped_cookie_filename,
+    unscoped_cookie_filename, mangadex_chapter_source, CHAPTER_CBZ_CAPABILITY,
 )
 from nextcloud_exapp.tracking import JobTracker
 from nextcloud_exapp.telegram import telegram_payload, telegram_response
@@ -402,6 +402,19 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
         or result.get("kind") != "playlist"
     ):
         raise HTTPException(status_code=502, detail="Gallery preview is unavailable on the download server")
+    if engine == "gallery-dl":
+        # Never trust a provider-supplied marker. The signed gateway only
+        # enables the existing chapter toggle on the exact supported route
+        # and when the running Core explicitly advertises its job capability.
+        result.pop("chapter_cbz", None)
+        if mangadex_chapter_source(url):
+            try:
+                options = await core_json("GET", "engines/gallery-dl/options")
+            except HTTPException:
+                options = None
+            capabilities = options.get("capabilities") if isinstance(options, dict) else None
+            if isinstance(capabilities, list) and CHAPTER_CBZ_CAPABILITY in capabilities:
+                result["chapter_cbz"] = True
     return result
 
 
