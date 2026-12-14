@@ -275,8 +275,10 @@ class Handler(BaseHTTPRequestHandler):
                 with _STATE_LOCK:
                     has_personal = personal in _COOKIE_RECORDS
                     has_shared = _PROVIDED_COOKIE_HOST in _PROVIDED_COOKIE_RECORDS
-                correct = (data.get("cookies_file") == personal and
-                           not data.get("allow_original_fallback")) if has_personal else "cookies_file" not in data
+                # The additive opt-in may now accompany a correctly scoped personal cookie.
+                # This generic fixture must still return its normal video result.
+                correct = (data.get("cookies_file") == personal) if has_personal else "cookies_file" not in data
+                correct = correct and type(data.get("allow_original_fallback", False)) is bool
                 if not correct:
                     self.respond(422, {"detail": "Incorrect synthetic credential selection",
                                        "reason_code": "could_not_check"})
