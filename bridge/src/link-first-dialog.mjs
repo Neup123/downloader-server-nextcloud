@@ -1053,24 +1053,22 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     if(magnet || (()=>{try{return TORRENT.test(new URL(value).pathname)}catch{return false}})()){
       await render('torrent',null);if(token===generation&&!closed)spinner.hidden=true;return;
     }
+    let telegramRequired=false;
     if(isTelegramSource(value)){
-      // Only a positive signed eligibility response offers the Telegram
-      // path. The endpoint validates the complete source and account scope.
-      // No source metadata or shared-account identity is disclosed here.
+      // Only a positive signed eligibility response admits this candidate.
+      // A missing connection is not a reason to suppress another active
+      // extractor: retain the hint until ordinary detection is exhausted.
       try{
         const eligibility=await api('/telegram/connection/eligibility','POST',{url:value});
         if(token!==generation||closed)return;
-        spinner.hidden=true;
-        if(eligibility?.required===true){showTelegramRequirement();return;}
-        if(eligibility?.required===false){await render('telegram',null);return;}
-        await render('unsupported',null,'could_not_check');return;
-      }catch(error){
-        if(token!==generation||closed)return;
-        // An absent candidate route is not a missing personal connection.
-        if(error?.httpStatus!==404){
+        telegramRequired=eligibility?.required===true;
+        if(eligibility?.required===false){
           spinner.hidden=true;
-          await render('unsupported',null,error?.httpStatus===422?'unsupported_domain':'could_not_check');return;
+          await render('telegram',null);return;
         }
+      }catch{
+        if(token!==generation||closed)return;
+        // No affirmative requirement evidence. Continue ordinary detection.
       }
     }
     if(looksLikeDirectFile(value)){
@@ -1149,6 +1147,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     // Do not override a successful media/gallery/direct preview, nor a
     // definite deleted/nonmedia result. Only the unresolved path can use
     // an exact previous typed authentication failure as additional evidence.
+    if(detected==='unsupported'&&telegramRequired){
+      spinner.hidden=true;
+      showTelegramRequirement(value);
+      return;
+    }
     if(detected==='unsupported'&&failure==='cookie_auth_required'){
       spinner.hidden=true;
       showCookieRequirement(value);
