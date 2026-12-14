@@ -1,5 +1,6 @@
 import {t} from './download-labels.mjs';
 import {createBackgroundServicePanel} from './background-services.mjs';
+import {createTelegramConnectionPanel} from './telegram-connection.mjs';
 import {settingLabel} from './settings-field-labels.mjs';
 import {renderCookieVault} from './cookie-vault';
 import {reconcileSettingsPatch,mergePendingPatches,overlayPendingSettings} from './settings-reconcile.mjs';
@@ -38,7 +39,7 @@ async function api<T>(path:string,method='GET',payload?:unknown):Promise<T>{
     const fallback=method==='GET'&&path==='/settings'
       ? t('downloader_bridge', 'Could not load settings.')
       : t('downloader_bridge', 'Could not save settings.');
-    throw new Error(error?.detail||fallback);
+    throw Object.assign(new Error(error?.detail||fallback),{status:response.status});
   }
   return body as T;
 }
@@ -112,6 +113,14 @@ const CSS=`
 #downloader-settings-app .downloader-advanced summary{font-weight:600;cursor:pointer}
 #downloader-settings-app .downloader-service-panel{margin:18px 0;padding:16px;border:1px solid var(--color-border,#ccc);border-radius:10px}
 #downloader-settings-app .downloader-service-panel[hidden]{display:none}
+#downloader-settings-app .downloader-telegram-panel{margin:18px 0;padding:16px;border:1px solid var(--color-border,#ccc);border-radius:10px;max-width:620px}
+#downloader-settings-app .downloader-telegram-panel[hidden],#downloader-settings-app .downloader-telegram-panel [hidden]{display:none!important}
+#downloader-settings-app .downloader-telegram-panel label{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:450px}
+#downloader-settings-app .downloader-telegram-panel input{width: min(100%, 28ch);min-height:44px}
+#downloader-settings-app .downloader-telegram-panel button{min-height:44px;margin-inline-end:6px}
+#downloader-settings-app .downloader-telegram-panel a{text-decoration:underline}
+#downloader-settings-app .downloader-telegram-panel a:focus-visible{outline:3px solid var(--color-primary,#377bd1)}
+@media(max-width:480px){#downloader-settings-app .downloader-telegram-panel label{display:grid;justify-content:stretch;gap:4px}#downloader-settings-app .downloader-telegram-panel input{width:100%}}
 #downloader-settings-app .downloader-service-group{min-width:0;margin:12px 0;padding:12px;border:1px solid var(--color-border,#ccc);border-radius:8px}
 #downloader-settings-app .downloader-service-group legend{font-weight:600;padding:0 4px}
 #downloader-settings-app .downloader-service-modes{display:flex;flex-wrap:wrap;gap:4px}
@@ -169,6 +178,9 @@ function start() {
   let needsReconciliation=false;
   let cookieAnchorVisited=false;
   const services=createBackgroundServicePanel(document,adminServiceApi);
+  const personalTelegram=createTelegramConnectionPanel(document,(action:string,payload:unknown)=>api('/telegram/connection/'+action,'POST',payload),{secure:window.isSecureContext});
+  const adminTelegram=createTelegramConnectionPanel(document,(action:string,payload:unknown)=>adminApi('/telegram/connection/'+action,'POST',payload),{admin:true,secure:window.isSecureContext});
+  let personalTelegramLoaded=false;
   let currentAdvanced:HTMLDetailsElement|null=null;
   const serviceTimer=window.setInterval(()=>{
     if(!root.isConnected){window.clearInterval(serviceTimer);return;}
@@ -562,12 +574,14 @@ function start() {
       }
     });
     const provisionHost=element('div');
-    advanced.append(toggle,services.element,provisionHost);
+    advanced.append(toggle,services.element,provisionHost,personalTelegram.element,adminTelegram.element);
     currentAdvanced=advanced;
     let providedMounted=false;
     advanced.addEventListener('toggle',()=>{
       if(!advanced.open)return;
       void services.refresh();
+      if(!personalTelegramLoaded){personalTelegramLoaded=true;void personalTelegram.refresh();}
+      void adminTelegram.refresh();
       if(!providedMounted){providedMounted=true;renderCookieVault(provisionHost,providedApi,null,true);}
     });
     const targetSite = window.location.hash === '#downloader-site-cookies'
@@ -575,6 +589,10 @@ function start() {
     renderCookieVault(advanced,api,targetSite);
     advanced.append(explanation,label(t('downloader_bridge', 'Engine settings JSON'),json),saveJson);
     root.append(advanced);
+    if (window.location.hash === '#downloader-telegram-personal') {
+      advanced.open=true;
+      window.requestAnimationFrame(()=>personalTelegram.element.scrollIntoView({block:'start'}));
+    }
     if (window.location.hash === '#downloader-site-cookies') {
       advanced.open = true;
       if (!cookieAnchorVisited) {
