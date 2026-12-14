@@ -155,7 +155,7 @@ def check_settings(page) -> None:
         lambda response: "/admin/api/engines/" in response.url
         and response.request.method == "GET", timeout=30_000
     ) as denied_service:
-        advanced.locator("summary").click()
+        advanced.locator(":scope > summary").click()
     # AppAPI can deliberately conceal an ADMIN route as 404 from a normal
     # user. The signed gateway denial and administrator success are checked
     # independently, so 404 alone cannot certify this route's existence.
@@ -187,7 +187,7 @@ def check_settings(page) -> None:
     start_fixture_login()
     page.reload(wait_until="domcontentloaded")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     expect(telegram.get_by_text("Login code requested", exact=True)).to_be_visible(timeout=30_000)
     telegram.locator("input[name=code]").fill("00000")
     with page.expect_response(lambda r: "/user/api/telegram/connection/complete" in r.url) as coded:
@@ -204,7 +204,7 @@ def check_settings(page) -> None:
     capture(page, "telegram-personal-connected.png")
     page.reload(wait_until="domcontentloaded")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     expect(telegram.get_by_text("Connection saved", exact=True)).to_be_visible(timeout=30_000)
     telegram.get_by_role("button", name="Disconnect account").click()
     telegram.get_by_role("button", name="Keep connection").click()
@@ -326,7 +326,7 @@ def personal_coverage_snapshot(page) -> tuple[str, str]:
     root = page.locator("#downloader-settings-app")
     advanced = root.locator("details.downloader-advanced")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     vault = root.locator("#downloader-site-cookies")
     telegram = root.locator("#downloader-telegram-personal")
     expect(vault.get_by_text("Not set — no site cookies saved.", exact=True)).to_be_visible(timeout=30_000)
@@ -387,7 +387,7 @@ def check_admin_background_services(page, ordinary) -> None:
     root = page.locator("#downloader-settings-app")
     advanced = root.locator("details.downloader-advanced")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     panel = advanced.locator(".downloader-service-panel")
     expect(panel).to_be_visible(timeout=30_000)
     pyload = panel.get_by_role("group", name="pyLoad service mode")
@@ -417,7 +417,7 @@ def check_admin_background_services(page, ordinary) -> None:
             lambda response: "/admin/api/engines/cobalt/settings" in response.url
             and response.request.method == "GET", timeout=30_000
         ) as reloaded:
-            advanced.locator("summary").click()
+            advanced.locator(":scope > summary").click()
         assert reloaded.value.status == 200
         assert reloaded.value.json()["settings"] == {"mode": mode}
         expect(panel).to_be_visible(timeout=30_000)
@@ -454,7 +454,7 @@ def check_admin_background_services(page, ordinary) -> None:
     expect(root.locator("#downloader-site-cookies").get_by_role("option", name="Select site cookies for " + host)).to_have_count(0)
     page.reload(wait_until="domcontentloaded")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator("summary").click()
+    advanced.locator(":scope > summary").click()
     expect(row).to_be_visible(timeout=30_000)
     capture(page, "02c-admin-provided-cookies.png")
 
@@ -489,7 +489,7 @@ def check_admin_background_services(page, ordinary) -> None:
     covered_cookie_offer(ordinary, available=True)
     ordinary.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     expect(ordinary.locator("details.downloader-advanced")).to_be_visible(timeout=30_000)
-    ordinary.locator("details.downloader-advanced summary").first.click()
+    ordinary.locator("details.downloader-advanced > summary").first.click()
     expect(own_row).to_contain_text("Saved · validity not tested", timeout=30_000)
     own_row.click()
     with ordinary.expect_response(lambda r: "/user/api/cookies/" in r.url and r.request.method == "DELETE") as removed:
