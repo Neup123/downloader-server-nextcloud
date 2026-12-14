@@ -243,3 +243,17 @@ test('Hebrew service lifecycle labels retain the service name',()=>{
     assert.equal(downloadStatus({status:'starting',progress:{phase:'stopping_service',service:'pyload'}}),'עוצר את השירות pyLoad…');
   } finally {if(previous===undefined)delete globalThis.t;else globalThis.t=previous;}
 });
+
+
+test('manual verification wait is shown as actionable, not unknown or downloading',()=>{
+  const job={url:'https://example.org/file',engine:'pyload',status:'captcha-waiting',
+    progress:{phase:'starting_service',service:'pyload',percent:42}};
+  for(const label of [downloadStatus, downloadBubbleStatus, downloadHistoryStatus, downloadStatusDetail])
+    assert.equal(label(job),'Waiting for manual verification');
+  const catalog=JSON.parse(readFileSync(new URL('../l10n/he.json',import.meta.url),'utf8')).translations;
+  const previous=globalThis.t;
+  try {
+    globalThis.t=(app,key)=>catalog[key];
+    assert.equal(downloadStatus(job),'ממתין לאימות ידני');
+  } finally {if(previous===undefined)delete globalThis.t;else globalThis.t=previous;}
+});

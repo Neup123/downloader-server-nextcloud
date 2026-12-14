@@ -304,3 +304,8 @@ their Files connection is configured and a download has actually
 completed with verified WebDAV delivery. A non-entitled user's direct
 link gets the existing friendly access message rather than the admin
 connection report.
+
+The existing native header and Library status labels recognize `captcha-waiting`
+as “Waiting for manual verification” (localized where translations exist).
+This text is not a solve action or a dedicated challenge screen. The installed
+Core must support the state; older Core releases never emit it.

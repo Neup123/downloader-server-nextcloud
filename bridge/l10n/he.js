@@ -9,6 +9,7 @@ OC.L10N.register("downloader_bridge", {
   "Check the log and try again": "בדקו את היומן ונסו שוב",
   "Cancelled": "בוטל",
   "Paused": "מושהה",
+  "Waiting for manual verification": "ממתין לאימות ידני",
   "Downloading": "בהורדה",
   "Delivering to your destination": "מעביר ליעד שנבחר",
   "Queued": "ממתין בתור",

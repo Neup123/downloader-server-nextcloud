@@ -201,6 +201,7 @@ export function downloadStatus(job) {
   });
   if (job.status === 'cancelled') return t('downloader_bridge', 'Cancelled');
   if (job.status === 'paused') return t('downloader_bridge', 'Paused');
+  if (job.status === 'captcha-waiting') return t('downloader_bridge', 'Waiting for manual verification');
   if (job.status === 'downloading' && job.engine === 'streamlink') return job.stop_requested === true
     ? t('downloader_bridge', 'Finalizing recording…') : t('downloader_bridge', 'Recording');
   if (job.status === 'downloading') return downloadingLabel(job, true);
