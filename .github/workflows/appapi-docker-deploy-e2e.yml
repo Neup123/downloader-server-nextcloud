@@ -701,6 +701,48 @@ jobs:
           assert pending_settings["app_password_configured"] is True
           assert pending_settings["first_download_verified"] is False
 
+          # Real native notification readback. The existing tracked job gets a
+          # synthetic wait from the disposable origin; the actual tracker,
+          # SDK, Nextcloud notification storage and per-user API are exercised.
+          def fixture_wait(waiting):
+              action = "verification-wait" if waiting else "verification-resume"
+              with urlopen(Request(
+                  "http://downloader-test-core:8080/fixture/" + action,
+                  method="POST", headers={"X-API-Key": os.environ["MOCK_CORE_TOKEN"]},
+              ), timeout=15) as response:
+                  assert json.load(response)["fixture_waiting"] is waiting
+
+          def wait_notifications(user):
+              auth = "Basic " + base64.b64encode(
+                  f"{user}:{os.environ['NC_USER_TEST_PASSWORD']}".encode()
+              ).decode()
+              with urlopen(Request(
+                  "http://downloader-appapi-nextcloud/ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+                  headers={"Authorization": auth, "OCS-APIRequest": "true", "Accept": "application/json"},
+              ), timeout=15) as response:
+                  rows = json.load(response)["ocs"]["data"]
+              return [row for row in rows if row.get("subject") == "Download needs verification"]
+
+          fixture_wait(True)
+          try:
+              for _ in range(25):
+                  rows = wait_notifications("alice")
+                  if rows:
+                      break
+                  time.sleep(2)
+              else:
+                  raise AssertionError("Native verification notification not received")
+              assert len(rows) == 1
+              assert rows[0]["user"] == "alice"
+              assert rows[0]["link"].endswith("/apps/downloader_bridge/library?job=ci-first-use-user-job")
+              assert not wait_notifications("bob")
+              # A complete second tracker interval must not duplicate it.
+              time.sleep(10)
+              assert len(wait_notifications("alice")) == 1
+              print("REAL_OWNER_SCOPED_VERIFICATION_NOTIFICATION_FIXTURE_PASS")
+          finally:
+              fixture_wait(False)
+
           # The mock core never performs a download. Construct a deterministic
           # media fixture in actual disposable Nextcloud DAV, verify the same
           # bytes by GET and SHA-256, then and only then let the mock core
