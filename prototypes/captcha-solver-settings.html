@@ -10,7 +10,7 @@ html[data-theme=dark]{color-scheme:dark;--surface:#202b34;--page:#121a21;--ink:#
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 .surface{background:var(--surface);border:1px solid var(--line);border-radius:12px}
 .muted{color:var(--muted)}.notice{background:var(--notice);border-radius:8px;padding:.65rem}
-button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 .control{border:1px solid var(--line);border-radius:8px;padding:.5rem .7rem;min-height:44px;background:var(--surface);color:var(--ink)}
 .primary{background:var(--accent);color:white;border-radius:8px;padding:.6rem 1rem;min-height:44px;font-weight:650}
 .icon{display:inline-grid;place-items:center;min-width:44px;height:44px;border-radius:8px}
@@ -45,12 +45,12 @@ fieldset{border:1px solid var(--line);border-radius:8px;min-width:0}legend{paddi
         <p class="muted text-sm">Manual verification remains available. No paid service is required.</p>
       </div>
       <div class="space-y-3">
-        <div class="flex flex-wrap items-baseline gap-2"><h3 class="font-semibold" id="service-heading">External verification service</h3><span class="muted text-sm">Optional · Paid</span></div>
-        <p class="text-sm">An optional external service can handle supported challenges. The provider bills the account owner per solved challenge.</p>
+        <div class="flex flex-wrap items-baseline gap-2"><h3 class="font-semibold" id="service-heading"><a id="provider-link" class="underline" href="https://2captcha.com/enterpage" target="_blank" rel="noopener noreferrer">2Captcha ↗</a></h3><span class="muted text-sm">Optional · Paid</span></div>
+        <p class="text-sm">External verification for supported challenges. The provider charges your account per solved challenge.</p>
         <p id="personal-explanation" class="muted text-sm">Your own connection takes priority for your downloads.</p>
         <p id="admin-explanation" class="notice text-sm" hidden>Your account can pay for users without their own connection. Disconnect to stop new requests.</p>
         <form id="connect-form" autocomplete="off" class="space-y-2" aria-labelledby="service-heading">
-          <p class="text-sm" id="credential-guide">Provider account setup is not available in this preview. Use the fixed example below to review the connection flow.</p>
+          <p class="text-sm" id="credential-guide">In the real app: sign in to the provider dashboard to find your API key. This preview accepts the example key only.</p>
           <div class="flex flex-wrap gap-2 items-center">
             <label for="demo-key">API key (example)</label>
             <input id="demo-key" type="password" class="control w-44 max-w-full" maxlength="64" required autocomplete="off" aria-describedby="key-help">
