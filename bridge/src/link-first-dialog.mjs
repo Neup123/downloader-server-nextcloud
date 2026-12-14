@@ -1,5 +1,5 @@
 import {appendCookieRequirementHint} from './cookie-remedy.mjs';
-import {filesJobRequest, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
+import {filesJobRequest, isTelegramSource, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION} from './files-dialog-payload.mjs';
 import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
 const PAGE = 24;
@@ -398,6 +398,13 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     const generateUrl=path=>window.OC?.generateUrl ? window.OC.generateUrl(path) : path;
     status.replaceChildren();
     appendCookieRequirementHint(status,value,generateUrl);
+    status.hidden=false;
+  }
+  function showTelegramRequirement(){
+    const generateUrl=path=>globalThis.window?.OC?.generateUrl ? globalThis.window.OC.generateUrl(path) : path;
+    const link=e('a',t('downloader_bridge', 'here'));
+    link.href=generateUrl('/settings/user/downloader')+'#downloader-telegram-personal';
+    status.replaceChildren(document.createTextNode(t('downloader_bridge', 'This Telegram post needs a connected account. Connect it')+' '),link,document.createTextNode('.'));
     status.hidden=false;
   }
   const identityGallery=()=>kind==='gallery'&&preview?.extractor==='gallery-dl';
@@ -914,6 +921,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       message(linkFailureMessage(failure));
       return;
     }
+    if(kind==='telegram'){
+      details.append(e('h3',t('downloader_bridge', 'Telegram post')),
+        e('p',t('downloader_bridge', 'Download the original attachment. Its type and size are checked when the download starts.'),'dl-muted'));
+      refreshSubmit();return;
+    }
     if(kind==='torrent'){
       const token=generation;
       if(!/^magnet:\?/i.test(currentUrl)){
@@ -1040,6 +1052,26 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     spinner.hidden=false;
     if(magnet || (()=>{try{return TORRENT.test(new URL(value).pathname)}catch{return false}})()){
       await render('torrent',null);if(token===generation&&!closed)spinner.hidden=true;return;
+    }
+    if(isTelegramSource(value)){
+      // Only a positive signed eligibility response offers the Telegram
+      // path. The endpoint validates the complete source and account scope.
+      // No source metadata or shared-account identity is disclosed here.
+      try{
+        const eligibility=await api('/telegram/connection/eligibility','POST',{url:value});
+        if(token!==generation||closed)return;
+        spinner.hidden=true;
+        if(eligibility?.required===true){showTelegramRequirement();return;}
+        if(eligibility?.required===false){await render('telegram',null);return;}
+        await render('unsupported',null,'could_not_check');return;
+      }catch(error){
+        if(token!==generation||closed)return;
+        // An absent candidate route is not a missing personal connection.
+        if(error?.httpStatus!==404){
+          spinner.hidden=true;
+          await render('unsupported',null,error?.httpStatus===422?'unsupported_domain':'could_not_check');return;
+        }
+      }
     }
     if(looksLikeDirectFile(value)){
       await render('direct',null);
