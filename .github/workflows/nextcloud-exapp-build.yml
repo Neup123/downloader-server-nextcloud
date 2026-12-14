@@ -8,6 +8,8 @@ on:
       - "appinfo/info.xml"
       - "scripts/exapp_release_manifest.py"
       - "scripts/exapp_build_inputs.py"
+      - "scripts/exapp_registry_guard.sh"
+      - "tests/test_nextcloud_registry_guard.py"
       - "tests/test_exapp_build_inputs.py"
       - "tests/test_exapp_release_manifest.py"
       - "tests/test_exapp_publication_workflow.py"
