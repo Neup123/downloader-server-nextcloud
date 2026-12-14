@@ -220,6 +220,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
             elif data == {"url": "https://example.test/video", "max_entries": 2, "owner_id": "alice"}:
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
+            elif (isinstance(data, dict) and data.get("url") == "https://provided-fixture.example/media"
+                  and data.get("owner_id") == "alice" and data.get("engine", "yt-dlp") == "yt-dlp"):
+                # The native gateway must select the matching personal cookie
+                # if present, without revealing administrator coverage.
+                personal = _COOKIE_PREFIX + _PROVIDED_COOKIE_HOST + ".txt"
+                with _STATE_LOCK:
+                    has_personal = personal in _COOKIE_RECORDS
+                    has_shared = _PROVIDED_COOKIE_HOST in _PROVIDED_COOKIE_RECORDS
+                correct = (data.get("cookies_file") == personal and
+                           not data.get("allow_original_fallback")) if has_personal else "cookies_file" not in data
+                if not correct:
+                    self.respond(422, {"detail": "Incorrect synthetic credential selection",
+                                       "reason_code": "could_not_check"})
+                elif has_personal or has_shared:
+                    self.respond(200, {"kind": "video", "extractor": "Generic", "title": "Synthetic covered clip",
+                                       "entries": [], "subtitle_languages": [],
+                                       "formats": [{"format_id": "fixture", "vcodec": "h264", "acodec": "aac"}]})
+                else:
+                    self.respond(422, {"detail": "Synthetic protected source",
+                                       "reason_code": "cookie_auth_required"})
             elif (isinstance(data, dict) and set(data) == {"url", "owner_id", "max_entries", "offset", "allow_original_fallback"}
                   and data.get("owner_id") == "alice"
                   and data.get("url") == "https://www.instagram.com/p/ABC_123/"
