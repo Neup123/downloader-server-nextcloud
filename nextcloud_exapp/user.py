@@ -53,17 +53,70 @@ def _saved_destination_route_overrides(value: Any) -> dict[str, str]:
 CHAPTER_CBZ_CAPABILITY = "selected-chapter-cbz-v1"
 
 
-def mangadex_chapter_source(url: str) -> bool:
-    # Gateway admission mirrors the narrow Core chapter capability; Core
-    # independently revalidates the exact route and saved engine settings.
+def mangadex_source_id(url: str, *, chapter: bool) -> str | None:
+    # Gateway admission mirrors the narrow Core route; Core independently
+    # revalidates the exact source and saved engine settings.
+    if not isinstance(url, str):
+        return None
     try:
         source = urlsplit(url)
-        return (source.scheme == "https"
-                and source.netloc in {"mangadex.org", "www.mangadex.org"}
-                and not source.query and not source.fragment
-                and re.fullmatch(r"/chapter/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/?", source.path) is not None)
+        if (source.scheme != "https"
+                or source.netloc not in {"mangadex.org", "www.mangadex.org"}
+                or source.query or source.fragment):
+            return None
+        uuid_pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        pattern = (rf"/chapter/({uuid_pattern})/?" if chapter
+                   else rf"/(?:title|manga)/({uuid_pattern})(?:/[^/?#]+)?/?")
+        match = re.fullmatch(pattern, source.path)
+        return match.group(1) if match else None
     except (ValueError, TypeError):
-        return False
+        return None
+
+
+def mangadex_chapter_source(url: str) -> bool:
+    return mangadex_source_id(url, chapter=True) is not None
+
+
+def chapter_directory_response(result: Any, *, offset: int, count: int) -> dict:
+    """Expose only the unresolved public chapter contract from a trusted Core."""
+    def invalid():
+        return HTTPException(status_code=502, detail="Chapter directory is unavailable on the download server")
+
+    def label(value: Any) -> bool:
+        return (isinstance(value, str) and 0 < len(value) <= 500
+                and "://" not in value and not any(ord(ch) < 32 for ch in value))
+
+    if (not isinstance(result, dict) or result.get("kind") != "chapters"
+            or result.get("extractor") != "gallery-dl" or not label(result.get("title"))
+            or type(result.get("offset")) is not int or result["offset"] != offset
+            or type(result.get("max_entries")) is not int or result["max_entries"] != count
+            or type(result.get("has_more")) is not bool
+            or not isinstance(result.get("entries"), list) or len(result["entries"]) > count):
+        raise invalid()
+    expected_next = offset + count if result["has_more"] else None
+    if (result.get("next_offset") != expected_next
+            or (expected_next is not None and type(result["next_offset"]) is not int)):
+        raise invalid()
+    rows = []
+    previous = offset
+    seen = set()
+    for entry in result["entries"]:
+        if not isinstance(entry, dict):
+            raise invalid()
+        index, source, pages = entry.get("index"), entry.get("chapter_source"), entry.get("chapter_page_count")
+        child = mangadex_source_id(source, chapter=True)
+        if (type(index) is not int or not previous < index <= offset + count
+                or not child or child in seen or source != f"https://mangadex.org/chapter/{child}"
+                or type(pages) is not int or pages <= 0 or not label(entry.get("title"))
+                or entry.get("selection_id") is not None):
+            raise invalid()
+        seen.add(child)
+        previous = index
+        rows.append({"index": index, "title": entry["title"], "chapter_source": source,
+                     "chapter_page_count": pages})
+    return {"kind": "chapters", "extractor": "gallery-dl", "title": result["title"],
+            "offset": offset, "max_entries": count, "entries": rows,
+            "has_more": result["has_more"], "next_offset": expected_next}
 
 
 ENGINES = frozenset({"yt-dlp", "aria2c", "gallery-dl", "generic", "you-get", "svtplay-dl", "get-sauce"})
