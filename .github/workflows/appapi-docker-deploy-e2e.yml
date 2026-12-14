@@ -409,6 +409,8 @@ jobs:
           for identity, scope, action, payload, expected in (
               ("alice", "user", "status", {}, {"configured": False, "pending": None}),
               ("admin", "admin", "status", {}, {"configured": True, "pending": None}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": False}),
+              ("alice", "user", "eligibility", {"url": "https://t.me/c/123456789/123"}, {"required": True}),
               ("alice", "user", "start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
               ("alice", "user", "complete", {"code": "00000"}, {"phase": "password_required"}),
               ("alice", "user", "complete", {"password": "dummy"}, {"phase": "connected"}),
