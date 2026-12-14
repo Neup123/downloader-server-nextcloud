@@ -1312,6 +1312,14 @@ def check_torrent_selector(page) -> None:
     in_viewport(page, "dialog.dl-link-dialog button.dl-primary")
     assert_compact_torrent_folder_totals(picker)
     capture(page, "12-torrent-selector-mobile.png")
+    # A remote manifest is usable only with the verified Core identity.
+    source.fill("https://example.org/fixture.torrent")
+    expect(dialog.get_by_text("Could not verify the torrent file list.", exact=True)).to_be_visible(timeout=20_000)
+    expect(submit).to_be_hidden()
+    manifest["torrent_metadata_sha256"] = "a" * 64
+    source.fill("https://example.org/verified.torrent")
+    expect(picker).to_be_visible(timeout=20_000)
+    expect(submit).to_be_enabled()
     fail_manifest = True
     source.fill("magnet:?xt=urn:btih:1123456789012345678901234567890123456789")
     expect(dialog.get_by_text("Could not load the torrent file list. Check the magnet link.",

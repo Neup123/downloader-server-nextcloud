@@ -28,7 +28,7 @@ from nextcloud_exapp.user import (
     read_user_preferences, write_user_preferences, validate_folder,
     job_submission, own_job, own_job_provenance, scoped_cookie_filename,
     unscoped_cookie_filename, mangadex_chapter_source, mangadex_source_id,
-    CHAPTER_CBZ_CAPABILITY, chapter_directory_response,
+    CHAPTER_CBZ_CAPABILITY, chapter_directory_response, remote_torrent_source, torrent_metadata_digest,
 )
 from nextcloud_exapp.tracking import JobTracker
 from nextcloud_exapp.telegram import telegram_payload, telegram_response
@@ -468,17 +468,16 @@ async def user_direct_metadata(request: Request, context: UserContext = Depends(
 
 @APP.post("/user/api/torrent-manifest")
 async def user_torrent_manifest(request: Request, context: UserContext = Depends(require_user)):
-    """Forward only a magnet or validated uploaded torrent bytes to Core.
-
-    In particular, never fetch a remote HTTP .torrent URL from the ExApp.
-    """
+    """Forward torrent metadata requests; remote bytes are fetched only by Core."""
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Invalid torrent manifest request")
+    remote = False
     if set(body) == {"url"}:
         value = body["url"]
-        if not isinstance(value, str) or not 8 <= len(value) <= 4096 or not value.lower().startswith("magnet:?"):
-            raise HTTPException(status_code=422, detail="Remote .torrent URLs are unsupported; use a magnet link or upload .torrent bytes")
+        remote = remote_torrent_source(value)
+        if not isinstance(value, str) or not 8 <= len(value) <= 4096 or not (value.lower().startswith("magnet:?") or remote):
+            raise HTTPException(status_code=422, detail="Provide a magnet link or HTTP(S) .torrent URL")
     elif set(body) == {"torrent_base64"}:
         value = body["torrent_base64"]
         if not isinstance(value, str) or not 4 <= len(value) <= 2_800_000:
@@ -491,7 +490,10 @@ async def user_torrent_manifest(request: Request, context: UserContext = Depends
             raise HTTPException(status_code=422, detail=".torrent file must be between 20 bytes and 2 MB")
     else:
         raise HTTPException(status_code=422, detail="Provide either a magnet link or uploaded .torrent bytes")
-    return await core_json("POST", "torrent/manifest", payload=body)
+    result = await core_json("POST", "torrent/manifest", payload=body)
+    if remote and (not isinstance(result, dict) or not torrent_metadata_digest(result.get("torrent_metadata_sha256"))):
+        raise HTTPException(status_code=502, detail="Download server did not verify torrent metadata")
+    return result
 
 
 @APP.get("/user/api/engines")

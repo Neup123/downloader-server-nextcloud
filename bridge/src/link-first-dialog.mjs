@@ -1,7 +1,7 @@
 import {isMangaTitle,directoryPage,createChapterPicker} from './chapter-picker.mjs';
 import {previewDay,filterLoadedRows} from './preview-filters.mjs';
 import {appendCookieRequirementHint} from './cookie-remedy.mjs';
-import {filesJobRequest, isTelegramSource, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION, mediaPlaylistIndices} from './files-dialog-payload.mjs';
+import {filesJobRequest, isTelegramSource, validGalleryIdentity, galleryIdentityList, MAX_GALLERY_SELECTION, mediaPlaylistIndices, torrentFileIndices, remoteTorrentSource} from './files-dialog-payload.mjs';
 import {DOWNLOAD_QUEUED_MESSAGE, pickerAmount as sizeLabel, localizedNumber, regionalCollator, regionalLocale, t} from './download-labels.mjs';
 
 const PAGE = 24;
@@ -367,7 +367,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
 
   let closed=false, generation=0, timer=0;
   let kind='unsupported', preview=null, choices=[], selected=new Set(), limit=Infinity;
-  let previewNextOffset=null, playlistAutoSelect=true, torrentSource='none', manifestFiles=[];
+  let previewNextOffset=null, playlistAutoSelect=true, torrentSource='none', torrentDigest, manifestFiles=[];
   let quality=null, audioOnly=null, subtitles=null, subtitleLanguage=null, container=null;
   let subtitleLanguagesAvailable=false;
   let cbz=null, pageChoice=null, filter=null, dateFrom=null, dateTo=null, dateFrame=null, bulkCheck=null, audioCollection=false;
@@ -424,7 +424,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     if(previewNextOffset!==null)return true;
     try{mediaPlaylistIndices([...selected]);return false;}catch{return true;}
   }
-  const available=()=>!busy && !headBusy && filesConnection==='ready' && kind!=='unsupported' && (kind!=='torrent'||torrentSource==='magnet') && !(kind==='manga' && cbz?.checked&&!identityGallery());
+  const available=()=>!busy && !headBusy && filesConnection==='ready' && kind!=='unsupported' && (kind!=='torrent'||torrentSource!=='none') && !(kind==='manga' && cbz?.checked&&!identityGallery());
   function refreshSubmit(){
     const count=details.querySelector('.dl-picker-count');
     let validIdentity=true;
@@ -435,6 +435,10 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     if(!identityGallery()&&['playlist','channel','gallery','manga'].includes(kind)&&selected.size&&!wholePlaylistSelected()){
       try{mediaPlaylistIndices([...selected]);}catch{validPlaylist=false;}
     }
+    if(kind==='torrent'&&selected.size){
+      try{torrentFileIndices([...selected]);}catch{validPlaylist=false;}
+      if(count&&!validPlaylist)count.textContent+=' · '+t('downloader_bridge','Select fewer separate items.');
+    }
     if(count && kind!=='torrent'){
       count.textContent=previewSelectionSummary(choices,selected);
       if(wholePlaylistSelected())count.textContent=t('downloader_bridge','All playlist items, including unloaded entries. Loaded selection: {summary}',{summary:count.textContent});
@@ -443,7 +447,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(!validIdentity)count.textContent+=' · '+t('downloader_bridge', 'Select up to {limit} distinct files.', {limit:localizedNumber(MAX_GALLERY_SELECTION)});
     }
     download.disabled=!available() || !validIdentity || !validPlaylist || (kind==='manga-series'&&!chapterPicker?.canSubmit()) || (['playlist','channel','gallery','manga','torrent'].includes(kind) && selected.size===0);
-    buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource!=='magnet');
+    buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource==='none');
   }
   function mediaControls(settingsValue, soundOnly=false, checkbox=true, recording=false) {
     const media=e('div','','dl-media-row');
@@ -949,7 +953,10 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   }
   function showTorrentManifest(manifest) {
     manifestFiles=torrentRows(manifest);
-    torrentSource=manifestFiles.length ? 'magnet' : 'none';
+    const remote=remoteTorrentSource(currentUrl);
+    torrentDigest=remote?manifest?.torrent_metadata_sha256:undefined;
+    if(remote&&!validGalleryIdentity(torrentDigest))throw new Error('Unverified torrent metadata');
+    torrentSource=manifestFiles.length ? (remote?'remote':'magnet') : 'none';
     selected=new Set(manifestFiles.map(item=>item.index));
     details.replaceChildren();
     if(!manifestFiles.length)details.append(e('p',t('downloader_bridge', 'No selectable files were reported for this torrent.'),'dl-muted'));
@@ -962,7 +969,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     dialog.classList.toggle('dl-torrent-dialog',kind==='torrent');
     buttons.hidden=true;quality=null;audioOnly=null;subtitles=null;subtitleLanguage=null;
     container=null;cbz=null;pageChoice=null;filter=null;dateFrom=null;dateTo=null;dateFrame=null;bulkCheck=null;audioCollection=false;selected=new Set();
-    playlistAutoSelect=true;limit=Infinity;torrentSource='none';manifestFiles=[];
+    playlistAutoSelect=true;limit=Infinity;torrentSource='none';torrentDigest=undefined;manifestFiles=[];
     message('');
     if(kind==='unsupported'){
       // Exactly one explanation, in the status line; no unsupported heading
@@ -992,8 +999,8 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     if(kind==='torrent'){
       const token=generation;
-      if(!/^magnet:\?/i.test(currentUrl)){
-        message(t('downloader_bridge', 'Direct .torrent URLs cannot be inspected or submitted.'));
+      if(!/^magnet:\?/i.test(currentUrl)&&!remoteTorrentSource(currentUrl)){
+        message(t('downloader_bridge', 'Invalid torrent link.'));
         return;
       }
       details.append(e('p',t('downloader_bridge', 'Loading torrent file list…'),'dl-muted'));
@@ -1006,7 +1013,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       }catch(error){
         if(token!==generation||closed)return;
         details.replaceChildren();
-        message(t('downloader_bridge', 'Could not load the torrent file list. Check the magnet link.'));
+        message(remoteTorrentSource(currentUrl)?t('downloader_bridge', 'Could not verify the torrent file list.'):t('downloader_bridge', 'Could not load the torrent file list. Check the magnet link.'));
       }finally{busy=false;refreshSubmit();}
       return;
     }
@@ -1289,6 +1296,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         subtitles:Boolean(subtitles?.checked),subtitleLanguage:subtitleLanguage?.value||
           (navigator.language||'en').split('-')[0].toLowerCase(),
         selectedIndices:[...selected],cbz:cbz?.checked,
+        ...(torrentSource==='remote'?{torrentMetadataSha256:torrentDigest}:{}),
         ...(wholePlaylistSelected()?{wholePlaylist:true}:{}),
         ...(identityGallery()?{extractor:'gallery-dl',chapterCbz:preview.chapter_cbz===true,galleryItemIds:selectedGalleryIdentities(choices,selected)}:{}),
       });

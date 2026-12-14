@@ -120,7 +120,7 @@ test('selection works within filtered entries without touching the other checked
 test('unsupported direct fallback and torrent metadata limitations are explicit',()=>{
   assert.doesNotMatch(dialog,/We could not find a supported download at this link/);
   assert.match(dialog,/Try as a direct file/);
-  assert.match(dialog,/Direct \.torrent URLs cannot be inspected or submitted/);
+  assert.match(dialog,/Invalid torrent link/);
   assert.match(dialog,/api\('\/torrent-manifest','POST'/);
   assert.match(dialog,/Packing these pages into one comic book file is not available yet/);
   assert.match(dialog,/Tree view/);
@@ -440,9 +440,9 @@ test('torrent picker is immediately visible without Inspect/upload, and failures
   assert.doesNotMatch(dialog,/dl-torrent-native-file|dl-torrent-upload-row|Choose \.torrent file|inspectUploadedTorrent|torrent_base64/);
   assert.match(dialog,/else details\.append\(torrentPicker\(\)\)/);
   assert.match(dialog,/if\(!manifestFiles\.length\)details\.append\(e\('p',t\('downloader_bridge', 'No selectable files were reported/);
-  assert.match(dialog,/details\.replaceChildren\(\);\s*message\(t\('downloader_bridge', 'Could not load the torrent file list\. Check the magnet link\.'\)\)/);
+  assert.match(dialog,/details\.replaceChildren\(\);\s*message\(remoteTorrentSource\(currentUrl\)\?/);
   assert.doesNotMatch(dialog,/details\.replaceChildren\(torrentPicker\(\)\)/);
-  assert.match(dialog,/buttons\.hidden=kind==='unsupported' \|\| \(kind==='torrent' && torrentSource!=='magnet'\)/);
+  assert.match(dialog,/buttons\.hidden=kind==='unsupported' \|\| \(kind==='torrent' && torrentSource==='none'\)/);
   assert.match(dialog,/if\(!\/\^magnet:/);
 });
 
@@ -461,7 +461,7 @@ test('channel search and selection filters are nested in the single Advanced fie
   assert.doesNotMatch(dialog,/e\('summary','Advanced filters'\)/);
 });
 
-test('Torrent submission selects actual one-based aria2 file indices and never accepts a remote URL',()=>{
+test('Torrent submission selects actual one-based aria2 file indices and requires verified remote metadata',()=>{
   const magnet='magnet:?xt=urn:btih:0123456789012345678901234567890123456789';
   const payload=filesJobRequest(magnet,null,'best',false,{kind:'torrent',selectedIndices:[3,1,2]});
   assert.equal(payload.engine,'aria2c');
@@ -471,6 +471,9 @@ test('Torrent submission selects actual one-based aria2 file indices and never a
     {kind:'torrent',selectedIndices:[1]}),/magnet link/);
   assert.throws(()=>filesJobRequest(magnet,null,'best',false,
     {kind:'torrent',selectedIndices:[]}),/Select at least/);
+  const remote=filesJobRequest('https://example.org/data.torrent',null,'best',false,
+    {kind:'torrent',selectedIndices:[1,3],torrentMetadataSha256:'a'.repeat(64)});
+  assert.deepEqual(remote.overrides,{options:{'select-file':'1,3'},torrent_metadata_sha256:'a'.repeat(64)});
 });
 
 test('advanced subtitle checkbox and label share the Audio only row alignment',()=>{
@@ -543,8 +546,8 @@ test('dialog has no visible title and hides status text unless a problem exists'
   assert.doesNotMatch(dialog,/Link checked\. Review your choices|Detecting content type…|Choose items to download|Loading more items…/);
   assert.match(dialog,/spinner\.hidden=false/);
   assert.match(dialog,/message\(linkFailureMessage\(failure\)\)/);
-  assert.match(dialog,/message\(t\('downloader_bridge', 'Direct \.torrent URLs cannot be inspected or submitted\.'\)\)/);
-  assert.match(dialog,/message\(t\('downloader_bridge', 'Could not load the torrent file list\. Check the magnet link\.'\)\)/);
+  assert.match(dialog,/message\(t\('downloader_bridge', 'Invalid torrent link\.'\)\)/);
+  assert.match(dialog,/Could not load the torrent file list\. Check the magnet link\./);
   assert.match(dialog,/message\(t\('downloader_bridge', 'Could not load more items\. Please try again\.'\)\)/);
   assert.match(dialog,/message\(value\?linkFailureMessage\(classifyLinkFailure\(value\)\):''\)/);
 });
