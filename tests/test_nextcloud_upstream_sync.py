@@ -142,6 +142,21 @@ class UpstreamSyncWorkflowTests(unittest.TestCase):
         self.assertLess(open_pr.index('headRefOid'), open_pr.index('record["pull_request"] = int(sys.argv[1])'))
         self.assertIn("if: always() && steps.candidate.outcome == 'success'", upload.split("- name:", 1)[0])
 
+    def test_manual_recovery_summary_precedes_pr_creation(self):
+        content = WORKFLOW.read_text(encoding="utf-8")
+        publish = content.index("git push origin")
+        summary = content.index("- name: Summarize tested candidate and manual recovery path")
+        create = content.index("- name: Open tested upstream candidate PR")
+        self.assertTrue(publish < summary < create)
+        step = content[summary:create]
+        self.assertIn("if: steps.candidate.outcome == 'success'", step)
+        self.assertIn("not accepted main", step)
+        self.assertIn("compare/main...%s?expand=1", step)
+        self.assertIn("GITHUB_STEP_SUMMARY", step)
+        self.assertIn("all required PR checks", step)
+        self.assertIn("use a merge commit, never squash or rebase", step)
+        self.assertNotIn("gh pr merge", step)
+
     def test_required_pr_checks_are_not_path_filtered(self):
         for name in (
             "nextcloud-preflight.yml", "live-nextcloud-preflight.yml",

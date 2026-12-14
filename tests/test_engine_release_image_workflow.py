@@ -23,8 +23,10 @@ def test_automatic_engine_release_publishes_image_before_annotated_release():
         'git switch --detach "$merged_sha"',
         'test "$(git rev-parse HEAD)" = "$merged_sha"',
         'docker manifest inspect "$IMAGE:$version"',
-        'docker build --pull',
-        'org.opencontainers.image.revision=$merged_sha',
+        'git diff --exit-code "$candidate_sha" "$merged_sha" --',
+        'scripts/label_accepted_engine_image.sh downloader-server:engine-candidate',
+        'Cannot establish registry tag absence; refusing publication',
+        'test "$(docker image inspect --format \'{{.Id}}\' "$digest_ref")" = "$release_id"',
         'docker login ghcr.io',
         'docker push "$IMAGE:$version"',
         'docker pull "$IMAGE:$version"',
@@ -35,9 +37,37 @@ def test_automatic_engine_release_publishes_image_before_annotated_release():
     for text_snippet in required:
         assert text_snippet in script
     assert script.index('docker pull "$digest_ref"') < script.index('gh release create "$tag"')
-    assert script.index('docker manifest inspect "$IMAGE:$version"') < script.index('docker push "$IMAGE:$version"')
+    assert script.index('docker login ghcr.io') < script.index('docker manifest inspect "$IMAGE:$version"') < script.index('docker push "$IMAGE:$version"')
+    assert script.index('git diff --exit-code "$candidate_sha" "$merged_sha" --') < script.index('docker push "$IMAGE:$version"')
+    assert script.index("scripts/label_accepted_engine_image.sh") < script.index('docker push "$IMAGE:$version"')
+    helper = (ROOT / "scripts/label_accepted_engine_image.sh").read_text()
+    for required in ("docker build --pull=false --network none", "FROM %s", ".RootFS.Layers", "org.opencontainers.image.revision=$source_sha"):
+        assert required in helper
+    assert helper.index('test "$(docker image inspect') < helper.index("docker build")
     assert "engine-update-release.md" in script
     assert 'Verified OCI image digest:' in script
+
+
+def test_compose_acceptance_uses_exact_candidate_image_not_a_rebuild():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pinned-engine-updates.yml").read_text())
+    steps = workflow["jobs"]["candidate-gate"]["steps"]
+    build = next(s for s in steps if s.get("name") == "Compile the production image with candidate engine versions")["run"]
+    launch = next(s for s in steps if s.get("name") == "Launch disposable Nextcloud and candidate downloader")["run"]
+    promote = next(s for s in steps if s.get("id") == "promote")["run"]
+    assert "ACCEPTED_CANDIDATE_IMAGE_ID" in build
+    assert 'scripts/start_accepted_engine_compose.sh downloader-server:engine-candidate "$ACCEPTED_CANDIDATE_IMAGE_ID"' in launch
+    helper = (ROOT / "scripts/start_accepted_engine_compose.sh").read_text()
+    assert "up -d --no-build" in helper
+    assert "up -d --build" not in helper
+    assert 'docker tag "$candidate" downloader-server:local' in helper
+    assert ".Image" in helper and "$accepted_id" in helper
+    assert helper.index('docker image inspect') < helper.index("up -d --no-build")
+    e2e = yaml.safe_load((ROOT / ".github/workflows/live-nextcloud-e2e.yml").read_text())
+    actual = next(s for s in e2e["jobs"]["live-webdav"]["steps"]
+                  if s.get("name") == "Start disposable Nextcloud and Downloader Server containers")["run"]
+    assert 'scripts/start_accepted_engine_compose.sh downloader-server:local "$ACCEPTED_CANDIDATE_IMAGE_ID"' in actual
+    assert 'scripts/start_accepted_engine_compose.sh downloader-server:local "$bogus"' in actual
+    assert promote.index('git rev-parse "$candidate_sha^"') < promote.index("gh pr merge")
 
 
 def test_rehearsal_cannot_publish_engine_image_or_release():
