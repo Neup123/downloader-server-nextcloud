@@ -570,6 +570,11 @@ jobs:
           with urlopen(signed_request("alice", "/user/api/jobs"), timeout=30) as response:
               pending_jobs = json.load(response)
           assert [job["status"] for job in pending_jobs] == ["queued"], pending_jobs
+          assert pending_jobs[0]["id"] == created["id"]
+          assert pending_jobs[0]["owner_id"] == "alice"
+          assert pending_jobs[0]["engine"] == "telegram"
+          assert pending_jobs[0]["url"] == telegram_job["url"]
+          assert "ci-only-unused-dav-secret" not in json.dumps(pending_jobs)
           with urlopen(signed_request("alice", "/user/api/settings"), timeout=30) as response:
               pending_settings = json.load(response)
           assert pending_settings["app_password_configured"] is True
