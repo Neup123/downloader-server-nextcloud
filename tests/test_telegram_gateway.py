@@ -37,6 +37,8 @@ class TelegramGatewayTests(TestCase):
         core = AsyncMock()
         cases = [
             ("status", {"owner_id": None}, 422),
+            ("eligibility", {"url": "https://t.me/fixture_channel/123", "owner_id": "bob"}, 422),
+            ("eligibility", {"url": 42}, 422),
             ("start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000",
                        "owner_id": "bob"}, 422),
             ("start", {"api_id": True, "api_hash": "0"*32, "phone": "+10000000000"}, 422),
@@ -73,6 +75,8 @@ class TelegramGatewayTests(TestCase):
     def test_valid_challenge_and_disconnect_contract(self):
         ctx = UserContext("alice", None)
         for action, payload, reply in (
+            ("eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": False}),
+            ("eligibility", {"url": "https://t.me/c/123456789/123"}, {"required": True}),
             ("start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
             ("complete", {"code": "00000"}, {"phase": "password_required"}),
             ("complete", {"password": "dummy"}, {"phase": "connected"}),
@@ -85,3 +89,23 @@ class TelegramGatewayTests(TestCase):
             self.assertEqual(result, reply)
             core.assert_awaited_once_with("POST", "telegram/connection/"+action,
                                           payload={**payload, "owner_id": "alice"})
+
+    def test_eligibility_fails_closed_for_old_core_or_malformed_reply(self):
+        ctx = UserContext("alice", None)
+        payload = {"url": "https://t.me/fixture_channel/123"}
+        for error, expected in ((404, 404), (422, 422), (503, 503), (401, 502)):
+            with self.subTest(upstream=error):
+                core = AsyncMock(side_effect=HTTPException(error, "synthetic-private-marker"))
+                with patch("nextcloud_exapp.main.core_json", core):
+                    with self.assertRaises(HTTPException) as exc:
+                        asyncio.run(user_telegram_connection("eligibility", request(payload), ctx))
+                self.assertEqual(exc.exception.status_code, expected)
+                self.assertNotIn("synthetic-private-marker", str(exc.exception.detail))
+                core.assert_awaited_once_with("POST", "telegram/connection/eligibility",
+                                              payload={**payload, "owner_id": "alice"})
+        for reply in ({}, {"required": 0}, {"required": "false"}, {"required": None}, []):
+            with self.subTest(reply=reply):
+                with patch("nextcloud_exapp.main.core_json", AsyncMock(return_value=reply)):
+                    with self.assertRaises(HTTPException) as exc:
+                        asyncio.run(user_telegram_connection("eligibility", request(payload), ctx))
+                self.assertEqual(exc.exception.status_code, 502)

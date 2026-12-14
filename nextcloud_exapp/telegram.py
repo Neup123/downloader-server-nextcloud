@@ -5,7 +5,7 @@ import json
 import re
 from fastapi import HTTPException, Request
 
-ACTIONS = frozenset({"status", "start", "complete", "cancel", "disconnect"})
+ACTIONS = frozenset({"status", "start", "complete", "cancel", "disconnect", "eligibility"})
 MAX_BODY = 4096
 
 
@@ -28,6 +28,8 @@ async def telegram_payload(request: Request, action: str) -> dict:
     valid = False
     if action in {"status", "cancel", "disconnect"}:
         valid = not body
+    elif action == "eligibility" and set(body) == {"url"}:
+        valid = type(body["url"]) is str and 8 <= len(body["url"]) <= 4096
     elif action == "start" and set(body) == {"api_id", "api_hash", "phone"}:
         valid = (
             type(body["api_id"]) is int and 1 <= body["api_id"] <= 2**31 - 1
@@ -51,6 +53,8 @@ def telegram_response(action: str, reply) -> dict:
             if ("pending" in reply and type(configured) is bool
                     and pending in (None, "code_required", "password_required")):
                 return {"configured": configured, "pending": pending}
+        elif action == "eligibility" and type(reply.get("required")) is bool:
+            return {"required": reply["required"]}
         elif action in {"start", "complete"}:
             phase = reply.get("phase")
             if phase in (("code_required",) if action == "start" else ("password_required", "connected")):
