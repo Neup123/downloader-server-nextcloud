@@ -320,8 +320,46 @@ def check_settings(page) -> None:
 
 
 
-def check_admin_background_services(page) -> None:
-    """Actual browser -> signed AppAPI -> isolated mock Core, not real daemons."""
+def personal_coverage_snapshot(page) -> tuple[str, str]:
+    """Reload the ordinary user's native settings through the signed gateway."""
+    page.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
+    root = page.locator("#downloader-settings-app")
+    advanced = root.locator("details.downloader-advanced")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator("summary").click()
+    vault = root.locator("#downloader-site-cookies")
+    telegram = root.locator("#downloader-telegram-personal")
+    expect(vault.get_by_text("Not set — no site cookies saved.", exact=True)).to_be_visible(timeout=30_000)
+    expect(telegram.get_by_text("Not connected", exact=True)).to_be_visible(timeout=30_000)
+    expect(root.locator("#downloader-provided-cookies")).to_be_hidden()
+    expect(root.locator("#downloader-telegram-admin")).to_be_hidden()
+    expect(root.locator(".downloader-service-panel")).to_be_hidden()
+    return vault.inner_text(), telegram.inner_text()
+
+
+def public_telegram_offer(page, required: bool) -> None:
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+    expect(trigger).to_be_visible(timeout=30_000)
+    trigger.click()
+    page.locator("#downloader-header-popover .dl-popover-add").click()
+    dialog = page.locator("dialog.dl-link-dialog")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/eligibility" in r.url) as reply:
+        dialog.get_by_role("textbox", name="Source link").fill("https://t.me/fixture_channel/123")
+    assert reply.value.status == 200 and reply.value.json() == {"required": required}
+    if required:
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        expect(dialog.locator(".dl-detect-status").get_by_role("link", name="here")).to_be_visible()
+    else:
+        expect(dialog.get_by_text("Telegram post", exact=True)).to_be_visible()
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+
+
+def check_admin_background_services(page, ordinary) -> None:
+    """Actual two-browser sessions -> signed AppAPI -> isolated mock Core."""
+    login(ordinary)
+    baseline = personal_coverage_snapshot(ordinary)
     login(page, "admin")
     page.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     root = page.locator("#downloader-settings-app")
@@ -397,6 +435,22 @@ def check_admin_background_services(page) -> None:
     advanced.locator("summary").click()
     expect(row).to_be_visible(timeout=30_000)
     capture(page, "02c-admin-provided-cookies.png")
+
+    # Administrator coverage is invisible in a different authenticated browser.
+    assert personal_coverage_snapshot(ordinary) == baseline
+    personal = ordinary.locator("#downloader-site-cookies")
+    personal.get_by_role("button", name="Add site cookies").click()
+    personal.get_by_placeholder("example.com").fill(host)
+    personal.get_by_placeholder("# Netscape HTTP Cookie File").fill(
+        "# Netscape HTTP Cookie File\\n" + host + "\\tFALSE\\t/\\tFALSE\\t0\\tfixture\\tPERSONAL_SYNTHETIC")
+    with ordinary.expect_response(lambda r: "/user/api/cookies/" in r.url and r.request.method == "PUT") as saved:
+        personal.get_by_role("button", name="Save site cookies").click()
+    assert saved.value.status == 200
+    own_row = personal.get_by_role("option", name="Select site cookies for " + host)
+    expect(own_row).to_contain_text("Saved · validity not tested")
+    expect(personal.get_by_text("Provided · validity not tested", exact=False)).to_have_count(0)
+    capture(ordinary, "personal-same-site-cookie.png")
+
     row.click()
     with page.expect_response(lambda response: "/admin/api/provided-cookies/" in response.url
                               and response.request.method == "DELETE") as revoked:
@@ -404,6 +458,45 @@ def check_admin_background_services(page) -> None:
     assert revoked.value.status == 200 and revoked.value.json() == {"hostname": host, "deleted": True}
     expect(row).to_have_count(0)
     print("Signed native administrator provision, isolated inventory, reload, revoke: PASS", flush=True)
+
+    # Revoking shared coverage must not delete the user's own credential or
+    # change its visible status. Reload both scopes, not just cached DOM.
+    ordinary.reload(wait_until="domcontentloaded")
+    expect(ordinary.locator("details.downloader-advanced")).to_be_visible(timeout=30_000)
+    ordinary.locator("details.downloader-advanced summary").first.click()
+    expect(own_row).to_contain_text("Saved · validity not tested", timeout=30_000)
+    own_row.click()
+    with ordinary.expect_response(lambda r: "/user/api/cookies/" in r.url and r.request.method == "DELETE") as removed:
+        personal.get_by_role("button", name="Remove selected site cookies").click()
+    assert removed.value.status == 200
+    assert personal_coverage_snapshot(ordinary) == baseline
+
+    # Shared public Telegram admission disappears on administrator revocation,
+    # but no new administrator metadata appears in the personal settings.
+    public_telegram_offer(ordinary, required=False)
+    admin_telegram.get_by_role("button", name="Disconnect account").click()
+    with page.expect_response(lambda r: "/admin/api/telegram/connection/disconnect" in r.url) as disconnected:
+        admin_telegram.get_by_role("button", name="Disconnect", exact=True).click()
+    assert disconnected.value.status == 200 and disconnected.value.json() == {"removed": True, "remote_revoked": True}
+    expect(admin_telegram.get_by_text("Not connected", exact=True)).to_be_visible()
+    assert personal_coverage_snapshot(ordinary) == baseline
+    public_telegram_offer(ordinary, required=True)
+
+    # Restore the disposable fixture through its real signed native admin UI.
+    admin_telegram.locator("input[name=api_id]").fill("1")
+    admin_telegram.locator("input[name=api_hash]").fill("0"*32)
+    admin_telegram.locator("input[name=phone]").fill("+10000000000")
+    admin_telegram.get_by_role("button", name="Request login code").click()
+    expect(admin_telegram.get_by_text("Login code requested", exact=True)).to_be_visible()
+    admin_telegram.locator("input[name=code]").fill("00000")
+    admin_telegram.get_by_role("button", name="Verify code").click()
+    expect(admin_telegram.get_by_text("Second step required", exact=True)).to_be_visible()
+    admin_telegram.locator("input[name=password]").fill("dummy")
+    admin_telegram.get_by_role("button", name="Connect account").click()
+    expect(admin_telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
+    assert personal_coverage_snapshot(ordinary) == baseline
+    public_telegram_offer(ordinary, required=False)
+    print("Real Chromium: two signed sessions, transparent shared coverage/revocation, independent same-site cookie and public Telegram admission PASS (synthetic provider)", flush=True)
 
 
 def check_header_and_dialog(page) -> None:
@@ -1949,12 +2042,15 @@ def main() -> None:
             check_mobile_rtl_and_theme(page)
             admin_context = browser.new_context(viewport={"width": 1360, "height": 900})
             admin_page = admin_context.new_page()
+            ordinary_context = browser.new_context(viewport={"width": 1360, "height": 900})
+            ordinary_page = ordinary_context.new_page()
             try:
-                check_admin_background_services(admin_page)
+                check_admin_background_services(admin_page, ordinary_page)
             except Exception:
                 capture(admin_page, "failure-admin-background-services.png")
                 raise
             finally:
+                ordinary_context.close()
                 admin_context.close()
         except Exception:
             capture(page, "failure-last-page.png")
