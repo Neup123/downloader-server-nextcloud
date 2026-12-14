@@ -171,6 +171,44 @@ def check_settings(page) -> None:
     expect(telegram.get_by_role("link", name="Telegram API development tools")).to_have_attribute("href", "https://my.telegram.org/")
     capture(page, "telegram-personal-disconnected.png")
 
+    # #159: test the native settings panel against the signed disposable
+    # gateway, not the standalone prototype or an external paid provider.
+    verification = advanced.locator("#downloader-verification-personal")
+    expect(verification).to_be_visible(timeout=30_000)
+    expect(advanced.locator("#downloader-verification-admin")).to_be_hidden()
+    expect(verification.get_by_text("Free · Built-in verification", exact=True)).to_be_visible()
+    paid = verification.locator("fieldset").filter(has_text="Optional · Paid service")
+    disclosure = paid.locator("details")
+    expect(disclosure).not_to_have_attribute("open", "")
+    expect(paid.get_by_role("link", name="2Captcha ↗")).to_have_attribute("href", "https://2captcha.com/enterpage")
+    disclosure.locator(":scope > summary").click()
+    key = paid.locator("input[type=password]")
+    expect(key).to_be_visible()
+    # The existing mock Core accepts this synthetic fixture only.
+    key.fill("fixture-verification-only")
+    with page.expect_response(lambda r: "/user/api/verification/connection/store" in r.url) as stored:
+        paid.get_by_role("button", name="Save key", exact=True).click()
+    assert stored.value.status == 200 and stored.value.json() == {"configured": True}
+    expect(paid.get_by_role("button", name="Remove key", exact=True)).to_be_enabled()
+    expect(key).to_have_value("")
+    expect(paid.get_by_text("Saving a key does not verify a provider connection.", exact=True)).to_be_visible()
+    assert "synthetic-private-upstream-marker" not in verification.inner_text()
+    capture(page, "verification-personal-saved.png")
+    page.reload(wait_until="domcontentloaded")
+    expect(advanced).to_be_visible(timeout=30_000)
+    advanced.locator(":scope > summary").click()
+    expect(verification).to_be_visible(timeout=30_000)
+    expect(disclosure.locator(":scope > summary")).to_have_text("Manage saved key")
+    disclosure.locator(":scope > summary").click()
+    expect(key).to_have_value("")
+    with page.expect_response(lambda r: "/user/api/verification/connection/disconnect" in r.url) as removed_key:
+        paid.get_by_role("button", name="Remove key", exact=True).click()
+    assert removed_key.value.status == 200 and removed_key.value.json() == {"configured": False}
+    expect(key).to_be_enabled()
+    expect(paid.get_by_text("Key removed", exact=True)).to_be_visible()
+    print("Real Chromium: signed personal verification save, masking, reload and removal PASS (synthetic fixture only)", flush=True)
+
+
     def start_fixture_login():
         telegram.locator("input[name=api_id]").fill("1")
         telegram.locator("input[name=api_hash]").fill("0"*32)
