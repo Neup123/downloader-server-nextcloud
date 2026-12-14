@@ -10,11 +10,12 @@ html[data-theme=dark]{color-scheme:dark;--surface:#202b34;--page:#121a21;--ink:#
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 .surface{background:var(--surface);border:1px solid var(--line);border-radius:12px}
 .muted{color:var(--muted)}.notice{background:var(--notice);border-radius:8px;padding:.65rem}
-button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 .control{border:1px solid var(--line);border-radius:8px;padding:.5rem .7rem;min-height:44px;background:var(--surface);color:var(--ink)}
 .primary{background:var(--accent);color:white;border-radius:8px;padding:.6rem 1rem;min-height:44px;font-weight:650}
 .icon{display:inline-grid;place-items:center;min-width:44px;height:44px;border-radius:8px}
 fieldset{border:1px solid var(--line);border-radius:8px;min-width:0}legend{padding-inline:.4rem;font-weight:650}
+summary{cursor:pointer;min-height:44px;display:list-item;padding:.6rem .5rem;box-sizing:border-box}summary::marker{color:var(--muted)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -38,33 +39,40 @@ fieldset{border:1px solid var(--line);border-radius:8px;min-width:0}legend{paddi
     <h1 id="scope-heading" class="text-xl font-semibold">Personal settings</h1>
     <p class="muted">Advanced settings</p>
     <h2 class="font-semibold">Enable with caution</h2>
-    <div class="space-y-4" aria-label="CAPTCHA verification">
+    <div class="space-y-6 max-w-xl" aria-label="CAPTCHA verification">
       <fieldset id="free-verification" class="p-3 space-y-1">
         <legend>Free · Built-in verification</legend>
         <p class="font-medium">✓ Always available</p>
-        <p class="muted text-sm">Runs only when needed. Manual verification remains available.</p>
-        <p class="text-sm">No paid service is required.</p>
+        <p class="muted text-sm">Manual verification remains available. No paid service is required.</p>
       </fieldset>
       <fieldset id="paid-verification" class="p-3 space-y-2">
         <legend>Optional · Paid service</legend>
-        <h3 class="font-semibold" id="service-heading"><a id="provider-link" class="underline" href="https://2captcha.com/enterpage" target="_blank" rel="noopener noreferrer">2Captcha ↗</a></h3>
-        <p class="text-sm">The provider charges your account per solved challenge.</p>
-        <p id="personal-explanation" class="muted text-sm">Your own connection is used first.</p>
-        <p id="admin-explanation" class="notice text-sm" hidden>Your account can pay for users without their own connection. Disconnect to stop new requests.</p>
-        <form id="connect-form" autocomplete="off" class="space-y-2" aria-labelledby="service-heading">
-          <p class="text-sm" id="credential-guide">Find your API key in the provider dashboard. Use the example key here.</p>
-          <div class="flex flex-wrap gap-2 items-center">
-            <label for="demo-key">API key (example)</label>
-            <input id="demo-key" type="password" class="control w-44 max-w-full" maxlength="64" required autocomplete="off" aria-describedby="key-help">
-            <button type="submit" class="primary">Connect example</button>
-          </div>
-          <p id="key-help" class="muted text-sm">Demo key: DEMO-KEY</p>
-        </form>
-        <div id="connected" class="flex flex-wrap items-center gap-3" hidden>
-          <span><strong>Connected (example)</strong> · <span id="masked" aria-label="Masked example key">••••••••</span></span>
-          <button type="button" class="control" id="disconnect">Disconnect</button>
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h3 class="font-semibold" id="service-heading"><a id="provider-link" class="underline" href="https://2captcha.com/enterpage" target="_blank" rel="noopener noreferrer">2Captcha ↗</a></h3>
+          <span class="muted text-sm">Charges per solved challenge</span>
         </div>
-        <p id="feedback" role="status" class="muted text-sm"></p>
+        <details id="paid-setup">
+          <summary class="control"><span id="paid-status">Set up example key</span></summary>
+          <div class="pt-3 space-y-3">
+            <p id="personal-explanation" class="muted text-sm">Your own key takes priority.</p>
+            <p id="admin-explanation" class="notice text-sm" hidden>Your account can pay for users without their own key.</p>
+            <form id="connect-form" autocomplete="off" class="space-y-2" aria-labelledby="service-heading">
+              <p class="muted text-sm" id="credential-guide">API key: provider dashboard.</p>
+              <div class="flex flex-wrap gap-2 items-center">
+                <label for="demo-key">Example key</label>
+                <input id="demo-key" type="password" class="control w-44 max-w-full" maxlength="64" required autocomplete="off" aria-describedby="key-help">
+                <button type="submit" class="primary">Save example key</button>
+              </div>
+              <p id="key-help" class="muted text-sm">DEMO-KEY only</p>
+            </form>
+            <div id="connected" class="flex flex-wrap items-center gap-3" hidden>
+              <span><strong>Key saved (example)</strong> · <span id="masked" aria-label="Masked example key">••••••••</span></span>
+              <button type="button" class="control" id="disconnect">Remove key</button>
+            </div>
+            <p class="muted text-sm">Saving a key does not verify a provider connection.</p>
+            <p id="feedback" role="status" class="muted text-sm"></p>
+          </div>
+        </details>
       </fieldset>
     </div>
   </section>
@@ -81,6 +89,7 @@ function render(){
  byId('personal-explanation').hidden=isAdmin;
  byId('connect-form').hidden=connected;
  byId('connected').hidden=!connected;
+ byId('paid-status').textContent=connected?'Manage saved example key':'Set up example key';
  byId('demo-key').value='';
 }
 function setConnection(next){connections[role()]=next;render();}
@@ -90,9 +99,9 @@ byId('connect-form').addEventListener('submit',e=>{
  const valid=byId('demo-key').value==='DEMO-KEY';
  byId('demo-key').value='';
  if(!valid){byId('feedback').textContent='Only the example key DEMO-KEY is accepted. Nothing was saved.';byId('demo-key').focus();return;}
- setConnection(true);byId('feedback').textContent='Example connected. No external service contacted.';byId('disconnect').focus();
+ setConnection(true);byId('feedback').textContent='Example key saved. No external service contacted.';byId('disconnect').focus();
 });
-byId('disconnect').addEventListener('click',()=>{setConnection(false);byId('feedback').textContent='Example disconnected. No new requests use this connection.';byId('demo-key').focus();});
+byId('disconnect').addEventListener('click',()=>{setConnection(false);byId('feedback').textContent='Example key removed.';byId('demo-key').focus();});
 byId('theme').addEventListener('click',()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark');
 byId('dir').addEventListener('click',()=>document.documentElement.dir=document.documentElement.dir==='rtl'?'ltr':'rtl');
 render();
