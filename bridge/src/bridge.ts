@@ -53,7 +53,7 @@ async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> 
       throw failure;
     }
     const detail = (body as {detail?: string} | null)?.detail;
-    throw new Error(detail || t('downloader_bridge', 'Downloader request failed ({status})', {status:res.status}));
+    throw Object.assign(new Error(detail || t('downloader_bridge', 'Downloader request failed ({status})', {status:res.status})),{httpStatus:res.status});
   }
   return body as T;
 }
