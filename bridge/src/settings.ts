@@ -203,9 +203,9 @@ function start() {
   function verificationPanel(admin:boolean){
     const tr=(s:string)=>t('downloader_bridge',s);
     const request=(action:string,payload:unknown={})=>(admin?adminApi:api)<{configured:boolean}>('/verification/connection/'+action,'POST',payload);
-    const panel=element('section');panel.className='downloader-verification-panel';panel.hidden=true;
+    const panel=element('section');panel.id=admin?'downloader-verification-admin':'downloader-verification-personal';panel.className='downloader-verification-panel';panel.hidden=true;
     const free=element('fieldset');free.className='downloader-service-group';
-    free.append(element('legend',tr('Free · Built-in verification')),element('p',tr('Runs only when needed. Manual verification remains available. No paid service is required.')));
+    free.append(element('legend',tr('Free · Built-in verification')),element('p',tr('Built-in verification runs only when available and needed. No paid service is required.')));
     const paid=element('fieldset');paid.className='downloader-service-group';
     const portal=element('a','2Captcha ↗');portal.href='https://2captcha.com/enterpage';portal.target='_blank';portal.rel='noopener noreferrer';
     const heading=element('p');heading.append(portal,document.createTextNode(' — '+tr('Charges per solved challenge')));
@@ -223,10 +223,11 @@ function start() {
     details.append(scope,form,saved,element('p',tr('Saving a key does not verify a provider connection.')),feedback,retry);
     paid.append(element('legend',tr('Optional · Paid service')),heading,details);
     panel.append(element('h3',tr(admin?'Provide verification for all users':'Enable with caution')),free,paid);
-    let configured:boolean|null=null,busy=false,authorized=false;
+    let configured:boolean|null=null,busy=false,authorized=!admin;
     const secure=window.isSecureContext;
     function render(){
       panel.hidden=!authorized;
+      feedback.hidden=false;
       summary.textContent=tr(configured===true?'Manage saved key':configured===false?'Set up API key':'Check saved key');
       form.hidden=configured!==false||!secure;saved.hidden=configured!==true;
       retry.hidden=configured!==null;retry.disabled=busy;
@@ -239,7 +240,7 @@ function start() {
         configured=reply.configured;authorized=true;return true;
       }catch(error){
         configured=null;
-        if([401,403,404].includes((error as {status?:number})?.status??0))authorized=false;
+        if(admin&&[401,403,404].includes((error as {status?:number})?.status??0))authorized=false;
         return false;
       }
     }
@@ -262,7 +263,7 @@ function start() {
         feedback.textContent=tr(verified&&accepted&&configured===(action==='store')
           ?action==='store'?'Key saved':'Key removed'
           :'Could not confirm the action. Check the current saved key before retrying.');
-      }finally{busy=false;render();if(authorized&&details.open)(configured===true?remove:configured===false?key:retry).focus();}
+      }finally{busy=false;render();if(authorized&&details.open&&secure)(configured===true?remove:configured===false?key:retry).focus();}
     }
     form.addEventListener('submit',event=>{
       event.preventDefault();
