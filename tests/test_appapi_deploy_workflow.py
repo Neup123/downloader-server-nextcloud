@@ -57,6 +57,27 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
         for dangerous in ("Authorization", "Cookie", "AUTHORIZATION-APP-API"):
             self.assertIn(dangerous, fixture)
 
+    def test_installed_signed_telegram_job_contract_has_real_gateway_checks(self):
+        source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
+        fixture = (ROOT / "tests/exapp_mock_core.py").read_text()
+        for snippet in (
+            'REAL_SIGNED_TELEGRAM_JOB_PAYLOAD_FIXTURE_PASS',
+            'Rejected requests created jobs',
+            'Invalid signed Telegram job was accepted',
+            'assert created["engine"] == "telegram"',
+            'assert created["status"] == "queued"',
+            'assert response.status == 202',
+        ):
+            self.assertIn(snippet, source)
+        for snippet in (
+            'Invalid signed Telegram fixture submission',
+            'delivery.get("username") != "alice"',
+            'data.get("overrides") != {}',
+            '/remote.php/dav/files/alice',
+        ):
+            self.assertIn(snippet, fixture)
+        self.assertIn("verify_disposable_dav_fixture", (ROOT / "tests/native_browser_acceptance.py").read_text())
+
     def test_no_exapp_deployment_claim_on_unrelated_webdav_preflight(self):
         webdav = (ROOT / ".github/workflows/live-nextcloud-preflight.yml").read_text()
         self.assertIn("appapi_readiness.py", webdav)
