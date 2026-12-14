@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {filesJobRequest,isTelegramSource} from '../src/files-dialog-payload.mjs';
 import {readFileSync} from 'node:fs';
 import {
   showLinkDialog, isValidSourceLink, classifyLinkFailure, linkFailureMessage,
@@ -33,7 +34,7 @@ function fakeDocument() {
       remove() {},
     };
   }
-  return {createElement, body: createElement('body'), documentElement:{lang:'en'}};
+  return {createElement, createTextNode:text=>({textContent:text}), body: createElement('body'), documentElement:{lang:'en'}};
 }
 
 async function detectedDialog(link, preview) {
@@ -217,4 +218,66 @@ test('bridge preserves structured preview HTTP status, not a raw Core error mess
   assert.match(bridgeSource,/throw failure;/);
   assert.match(dialogSource,/classifyLinkFailure\(value,error\)/);
   assert.doesNotMatch(dialogSource,/message\(error\.message\)|message\(error instanceof Error/);
+});
+
+test('Telegram routing hint recognizes only official HTTPS hosts, not lookalikes',()=>{
+  for(const url of ['https://t.me/fixture_channel/123','https://telegram.me/c/123456789/123','https://www.t.me/s/fixture_channel/123']){
+    assert.equal(isTelegramSource(url),true);
+  }
+  for(const url of ['http://t.me/fixture_channel/123','https://t.me.example.org/fixture_channel/123','https://user@t.me/fixture_channel/123','https://t.me:8443/fixture_channel/123']){
+    assert.equal(isTelegramSource(url),false);
+  }
+});
+test('signed Telegram eligibility admits original attachment without claiming metadata',async()=>{
+  const calls=[];
+  const result=await detectedDialog('https://t.me/fixture_channel/123',path=>{
+    calls.push(path);
+    if(path==='/telegram/connection/eligibility')return Promise.resolve({required:false});
+    throw Error('Unexpected extractor');
+  });
+  assert.deepEqual(calls,['/telegram/connection/eligibility']);
+  assert.equal(result.details.hidden,false);
+  assert.equal(result.details.children[0].textContent,'Telegram post');
+  assert.match(result.details.children[1].textContent,/type and size are checked/);
+  assert.equal(result.buttons.hidden,false);
+});
+test('missing Telegram connection supplies only a contextual settings link and no submit',async()=>{
+  const result=await detectedDialog('https://t.me/c/123456789/123',path=>{
+    assert.equal(path,'/telegram/connection/eligibility');
+    return Promise.resolve({required:true});
+  });
+  assert.equal(result.details.hidden,true);
+  assert.equal(result.buttons.hidden,true);
+  assert.equal(result.status.hidden,false);
+  assert.equal(result.status.children[1].href,'/settings/user/downloader#downloader-telegram-personal');
+  assert.equal(result.status.children[1].textContent,'here');
+});
+test('disabled Telegram route preserves ordinary detection; malformed or unavailable replies do not offer admission',async()=>{
+  const calls=[];
+  await detectedDialog('https://t.me/fixture_channel/123',path=>{
+    calls.push(path);
+    if(path==='/telegram/connection/eligibility')return Promise.reject(Object.assign(Error('unavailable'),{httpStatus:404}));
+    return Promise.reject(Object.assign(Error('unsupported'),{reasonCode:'unsupported_domain'}));
+  });
+  assert.equal(calls[0],'/telegram/connection/eligibility');
+  assert.ok(calls.includes('/media-preview'));
+  for(const failure of [{required:'false'},Object.assign(Error('private detail'),{httpStatus:503})]){
+    const result=await detectedDialog('https://t.me/fixture_channel/123',path=>{
+      assert.equal(path,'/telegram/connection/eligibility');
+      return failure instanceof Error?Promise.reject(failure):Promise.resolve(failure);
+    });
+    assert.equal(result.buttons.hidden,true);
+    assert.equal(result.status.textContent,'Could not check this link. Try again.');
+  }
+});
+test('Telegram job uses default or explicit folder, never inferred media class or conversion settings',()=>{
+  const url='https://t.me/fixture_channel/123';
+  const id='8f07d4f4-e52a-4b70-892b-ced96dd9d000';
+  assert.deepEqual(filesJobRequest(url,null,'best',false,{kind:'telegram'}),{url,engine:'telegram'});
+  assert.deepEqual(filesJobRequest(url,'My Files','best',false,{kind:'telegram',submissionId:id}),{url,engine:'telegram',folder:'My Files',submission_id:id});
+  for(const options of [{subtitles:true},{container:'mp4'},{selectedIndices:[1]},{extractor:'gallery-dl'},{submissionId:'wrong'}]){
+    assert.throws(()=>filesJobRequest(url,null,'best',false,{kind:'telegram',...options}));
+  }
+  assert.throws(()=>filesJobRequest(url,null,'720',false,{kind:'telegram'}));
+  assert.throws(()=>filesJobRequest(url,null,'best',true,{kind:'telegram'}));
 });
