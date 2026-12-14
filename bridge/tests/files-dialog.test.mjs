@@ -727,3 +727,9 @@ test('partial media selections use the real Core bounds; full playlist clears an
   assert.ok(dialog.includes("if(type==='playlist')playlistAutoSelect=false"));
   assert.ok(dialog.includes('All playlist items, including unloaded entries. Loaded selection: {summary}'));
 });
+
+test('whole-playlist checkbox does not imply unseen entries after manual rechecking',()=>{
+  assert.match(dialog,/const loadedOnly=type==='playlist'&&!bbdownPlaylistPreview\(preview\)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded/);
+  assert.match(dialog,/bulkCheck.checked=allLoaded&&!loadedOnly/);
+  assert.match(dialog,/bulkCheck.indeterminate=loadedOnly\|\|/);
+});

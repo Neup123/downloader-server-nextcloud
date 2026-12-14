@@ -531,8 +531,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     if(!bulkCheck)return;
     const scope=type==='playlist'?choices:visibleRows(type);
     const checked=scope.filter(row=>selected.has(row.index)).length;
-    bulkCheck.checked=scope.length>0&&checked===scope.length;
-    bulkCheck.indeterminate=checked>0&&checked<scope.length;
+    const allLoaded=scope.length>0&&checked===scope.length;
+    // Manually rechecking visible rows does not opt into unseen playlist entries.
+    const loadedOnly=type==='playlist'&&!bbdownPlaylistPreview(preview)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded;
+    bulkCheck.checked=allLoaded&&!loadedOnly;
+    bulkCheck.indeterminate=loadedOnly||(checked>0&&checked<scope.length);
   }
   function drawRows(containerNode, type) {
     observation?.disconnect();
