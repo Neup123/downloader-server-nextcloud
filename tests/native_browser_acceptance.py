@@ -1092,11 +1092,17 @@ def check_chapter_cbz(page) -> None:
             download.click()
         assert submissions[-1]["overrides"] == {"gallery_item_ids": ["b"*64]}
         assert submissions[-1]["submission_id"] != submissions[-2]["submission_id"]
+        # The intercepted 422 deliberately leaves the dialog open. Restore
+        # focus from any Nextcloud toast, then exercise native Escape closing.
+        dialog.get_by_role("textbox", name="Source link").focus()
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
         print("Real Chromium: signed chapter capability, default CBZ, optional individual pages and exact selection PASS (synthetic source)", flush=True)
     finally:
-        if page.locator("dialog.dl-link-dialog").count():
-            page.keyboard.press("Escape")
         page.unroute("**/user/api/jobs", submit)
+        # Isolate this fixture from the following torrent test even on failure.
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        expect(page.locator("dialog.dl-link-dialog")).to_have_count(0)
 
 
 def assert_compact_torrent_folder_totals(picker) -> None:
