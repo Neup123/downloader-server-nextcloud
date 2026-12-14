@@ -11,6 +11,8 @@
   <category>tools</category>
   <dependencies><nextcloud min-version="35" max-version="35"/><php min-version="8.2"/></dependencies>
   <settings>
+    <admin>OCA\DownloaderBridge\Settings\AdminSettings</admin>
+    <admin-section>OCA\DownloaderBridge\Settings\PersonalSection</admin-section>
     <personal>OCA\DownloaderBridge\Settings\PersonalSettings</personal>
     <personal-section>OCA\DownloaderBridge\Settings\PersonalSection</personal-section>
   </settings>
