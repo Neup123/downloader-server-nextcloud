@@ -23,6 +23,9 @@ _COOKIE_RECORDS: dict[str, dict] = {}
 _COOKIE_PREFIX = 'nc-' + hashlib.sha256(b'alice').hexdigest()[:24] + '-'
 _COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example')}
 _SERVICE_MODES = {"pyload": "off", "cobalt": "off"}
+# Disposable per-scope state, written only by the fixture connection route.
+_TELEGRAM_CONNECTIONS = {"alice": {"configured": False, "pending": None},
+                         None: {"configured": True, "pending": None}}
 _PROVIDED_COOKIE_HOST = "provided-fixture.example"
 _PROVIDED_COOKIE_ROUTE = "/api/v1/provided-cookies/" + _PROVIDED_COOKIE_HOST
 _PROVIDED_COOKIE_RECORDS: set[str] = set()
@@ -97,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(400, {"detail": "Browser credentials reached core"})
             return
         if self.path.startswith("/api/v1/telegram/connection/"):
-            # Contract fixture only; the actual Core coordinator owns login state.
+            # Disposable stateful contract fixture; the actual Core coordinator owns login state.
             action = self.path.rsplit("/", 1)[-1]
             try:
                 size = int(self.headers.get("Content-Length", "0"))
@@ -109,27 +112,36 @@ class Handler(BaseHTTPRequestHandler):
                 owner = data.pop("owner_id")
                 if owner not in ("alice", None):
                     raise ValueError()
-                if action == "status" and not data:
-                    result = {"configured": owner is None, "pending": None}
-                elif action == "eligibility" and owner == "alice" and data in (
-                    {"url": "https://t.me/fixture_channel/123"},
-                    {"url": "https://t.me/c/123456789/123"},
-                ):
-                    result = {"required": "/c/" in data["url"]}
-                elif action == "start" and owner == "alice" and data == {
-                    "api_id": 1, "api_hash": "0"*32, "phone": "+10000000000",
-                }:
-                    result = {"phase": "code_required"}
-                elif action == "complete" and owner == "alice" and data == {"code": "00000"}:
-                    result = {"phase": "password_required"}
-                elif action == "complete" and owner == "alice" and data == {"password": "dummy"}:
-                    result = {"phase": "connected"}
-                elif action == "cancel" and not data:
-                    result = {"cancelled": True}
-                elif action == "disconnect" and not data:
-                    result = {"removed": owner is None, "remote_revoked": True if owner is None else None}
-                else:
-                    raise ValueError()
+                with _STATE_LOCK:
+                    view = _TELEGRAM_CONNECTIONS[owner]
+                    if action == "status" and not data:
+                        result = dict(view)
+                    elif action == "eligibility" and owner == "alice" and data in (
+                        {"url": "https://t.me/fixture_channel/123"},
+                        {"url": "https://t.me/c/123456789/123"},
+                    ):
+                        result = {"required": not view["configured"] and (
+                            "/c/" in data["url"] or not _TELEGRAM_CONNECTIONS[None]["configured"])}
+                    elif action == "start" and not view["configured"] and view["pending"] is None and data == {
+                        "api_id": 1, "api_hash": "0"*32, "phone": "+10000000000",
+                    }:
+                        view["pending"] = "code_required"
+                        result = {"phase": "code_required"}
+                    elif action == "complete" and view["pending"] == "code_required" and data == {"code": "00000"}:
+                        view["pending"] = "password_required"
+                        result = {"phase": "password_required"}
+                    elif action == "complete" and view["pending"] == "password_required" and data == {"password": "dummy"}:
+                        view.update(configured=True, pending=None)
+                        result = {"phase": "connected"}
+                    elif action == "cancel" and not data:
+                        view["pending"] = None
+                        result = {"cancelled": True}
+                    elif action == "disconnect" and not data:
+                        removed = view["configured"]
+                        view.update(configured=False, pending=None)
+                        result = {"removed": removed, "remote_revoked": True if removed else None}
+                    else:
+                        raise ValueError()
             except (ValueError, TypeError):
                 self.respond(422, {"detail": "synthetic-private-upstream-marker"})
                 return
