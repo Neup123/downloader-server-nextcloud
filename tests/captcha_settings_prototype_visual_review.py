@@ -38,6 +38,11 @@ def exercise(browser, width, height):
     try:
         page.goto(MOCK.as_uri(), wait_until="load")
         page.wait_for_function("getComputedStyle(document.querySelector('main')).maxWidth !== 'none'")
+        expect(page.get_by_text("Optional · Paid", exact=True)).to_be_visible()
+        expect(page.locator("#provider-link")).to_have_attribute("href", "https://2captcha.com/enterpage")
+        expect(page.locator("#provider-link")).to_have_attribute("target", "_blank")
+        expect(page.locator("#credential-guide")).to_contain_text("API key")
+        expect(page.get_by_text("per solved challenge", exact=False)).to_be_visible()
         expect(page.get_by_text("Manual verification remains available.", exact=False)).to_be_visible()
         expect(page.locator("#admin-explanation")).to_be_hidden()
         expect(page.locator("#connected")).to_be_hidden()
