@@ -68,6 +68,34 @@ class FakeNc:
 
 
 class UserUnitTests(TestCase):
+
+    def test_selected_chapter_cbz_owner_scope_and_destination(self):
+        nc = FakeNc("alice", users="alice")
+        nc.preferences_ex.saved["dav_app_password"] = "synthetic-only"
+        ctx = UserContext("alice", nc)
+        body = {"url": "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef",
+                "engine": "gallery-dl", "content_type": "manga",
+                "overrides": {"gallery_item_ids": ["b"*64, "a"*64], "gallery_pack_cbz": True}}
+        job = asyncio.run(job_submission(ctx, body))
+        self.assertEqual(job["owner_id"], "alice")
+        self.assertEqual(job["delivery"]["folder"], "Downloads/Manga")
+        self.assertEqual(job["overrides"], {"gallery_item_ids": ["a"*64, "b"*64], "gallery_pack_cbz": True})
+        unpacked = asyncio.run(job_submission(ctx, {**body, "overrides": {"gallery_item_ids": ["a"*64]}}))
+        self.assertEqual(unpacked["overrides"], {"gallery_item_ids": ["a"*64]})
+        for changed in (
+            {"url": "https://example.org/chapter/123"},
+            {"url": body["url"] + "?q=1"},
+            {"content_type": "images"},
+            {"engine": "yt-dlp"},
+            {"overrides": {"gallery_pack_cbz": True}},
+            {"overrides": {**body["overrides"], "gallery_pack_cbz": "true"}},
+            {"overrides": {**body["overrides"], "cookies_file": "other.txt"}},
+            {"overrides": {**body["overrides"], "gallery_item_ids": ["a"*64, "a"*64]}},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(HTTPException) as failure:
+                asyncio.run(job_submission(ctx, {**body, **changed}))
+            self.assertEqual(failure.exception.status_code, 422)
+
     def test_signed_identity_and_missing_user(self):
         scope = {"type": "http", "headers": [], "username": "alice"}
         self.assertEqual(signed_user(Request(scope)), "alice")
