@@ -37,6 +37,8 @@ class TelegramGatewayTests(TestCase):
         core = AsyncMock()
         cases = [
             ("status", {"owner_id": None}, 422),
+            ("eligibility", {"url": "https://t.me/fixture_channel/123", "owner_id": "bob"}, 422),
+            ("eligibility", {"url": 42}, 422),
             ("start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000",
                        "owner_id": "bob"}, 422),
             ("start", {"api_id": True, "api_hash": "0"*32, "phone": "+10000000000"}, 422),
@@ -73,6 +75,8 @@ class TelegramGatewayTests(TestCase):
     def test_valid_challenge_and_disconnect_contract(self):
         ctx = UserContext("alice", None)
         for action, payload, reply in (
+            ("eligibility", {"url": "https://t.me/fixture_channel/123"}, {"required": False}),
+            ("eligibility", {"url": "https://t.me/c/123456789/123"}, {"required": True}),
             ("start", {"api_id": 1, "api_hash": "0"*32, "phone": "+10000000000"}, {"phase": "code_required"}),
             ("complete", {"code": "00000"}, {"phase": "password_required"}),
             ("complete", {"password": "dummy"}, {"phase": "connected"}),
