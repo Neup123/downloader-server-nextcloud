@@ -27,7 +27,8 @@ from nextcloud_exapp.user import (
     validate_entitlement_patch, entitlement_directory,
     read_user_preferences, write_user_preferences, validate_folder,
     job_submission, own_job, own_job_provenance, scoped_cookie_filename,
-    unscoped_cookie_filename, mangadex_chapter_source, CHAPTER_CBZ_CAPABILITY,
+    unscoped_cookie_filename, mangadex_chapter_source, mangadex_source_id,
+    CHAPTER_CBZ_CAPABILITY, chapter_directory_response,
 )
 from nextcloud_exapp.tracking import JobTracker
 from nextcloud_exapp.telegram import telegram_payload, telegram_response
@@ -342,12 +343,15 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
     body = await request.json()
     if (not isinstance(body, dict) or
             not {"url", "max_entries"}.issubset(body) or
-            set(body) - {"url", "max_entries", "offset", "engine", "allow_original_fallback"}):
+            set(body) - {"url", "max_entries", "offset", "engine", "allow_original_fallback", "allow_chapter_listing"}):
         raise HTTPException(status_code=422, detail="Invalid media inspection request")
     url, count = body["url"], body["max_entries"]
     offset = body.get("offset", 0)
     engine = body.get("engine", "yt-dlp")
     allow_original = body.get("allow_original_fallback", False)
+    allow_chapters = body.get("allow_chapter_listing", False)
+    if type(allow_chapters) is not bool:
+        raise HTTPException(status_code=422, detail="Invalid chapter directory capability")
     if type(allow_original) is not bool:
         raise HTTPException(status_code=422, detail="Invalid original preview capability")
     if (not isinstance(engine, str) or engine not in {"yt-dlp", "gallery-dl"}):
@@ -356,7 +360,12 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
             or type(count) is not int or not 1 <= count <= 100
             or type(offset) is not int or not 0 <= offset <= 100_000):
         raise HTTPException(status_code=422, detail="Invalid media inspection parameters")
+    if allow_chapters and (engine != "gallery-dl" or allow_original or offset > 1000
+                           or not mangadex_source_id(url, chapter=False)):
+        raise HTTPException(status_code=422, detail="Invalid chapter directory request")
     payload = {"url": url, "max_entries": count}
+    if allow_chapters:
+        payload["allow_chapter_listing"] = True
     if "offset" in body:
         payload["offset"] = offset
     if "engine" in body:
@@ -385,6 +394,10 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
             except Exception:
                 pass
     result = await core_json("POST", "preview", payload=payload, preview_reason_code=True)
+    if allow_chapters:
+        return chapter_directory_response(result, offset=offset, count=count)
+    if isinstance(result, dict) and result.get("kind") == "chapters":
+        raise HTTPException(status_code=502, detail="Unexpected chapter directory response")
     if isinstance(result, dict) and result.get("kind") == "original":
         items = result.get("original_item_count")
         if (payload.get("allow_original_fallback") is not True
