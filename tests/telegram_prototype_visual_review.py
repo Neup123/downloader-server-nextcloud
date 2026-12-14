@@ -60,10 +60,16 @@ def exercise(browser, width, height):
         expect(page.locator("#telegram-portal")).to_have_attribute("target", "_blank")
         expect(page.locator("#credential-guide")).to_contain_text("API ID and API hash")
         expect(page.locator("#credential-guide")).to_be_visible()
+        # The download simulation is review-only and not part of settings.
+        expect(page.locator("#review-tools")).not_to_have_attribute("open", "")
+        expect(page.locator("#link-kind")).to_be_hidden()
+        assert page.evaluate("!document.querySelector('main').contains(document.querySelector('#review-tools'))")
+        screenshot(page, label + "-personal-empty", width)
+        page.locator("#review-tools summary").click()
+        expect(page.locator("#link-kind")).to_be_visible()
         expect(page.locator("#hint")).to_contain_text("need a connected account")
         expect(page.locator("#hint a")).to_have_attribute("href", "#connection")
         expect(page.locator("#download")).to_be_hidden()
-        screenshot(page, label + "-personal-empty", width)
         page.locator("#link-kind").select_option("ordinary")
         expect(page.locator("#hint")).to_have_text("Ready to download the example.")
         expect(page.locator("#download")).to_be_visible()
@@ -118,6 +124,7 @@ def exercise(browser, width, height):
         expect(page.locator("#download")).to_be_hidden()
         page.reload(wait_until="load")
         expect(page.locator("#feedback")).to_have_text("Not connected")
+        expect(page.locator("#link-kind")).to_be_hidden()
         assert not errors, errors
         assert not blocked, blocked
         print(f"Telegram prototype {width}x{height}: mock code/2FA, error recovery, role isolation, silent public coverage, private boundary, disconnect and RTL PASS")
