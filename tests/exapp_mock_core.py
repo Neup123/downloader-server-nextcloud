@@ -101,6 +101,31 @@ class Handler(BaseHTTPRequestHandler):
         )):
             self.respond(400, {"detail": "Browser credentials reached core"})
             return
+        if self.path.startswith("/api/v1/pyload/manual/"):
+            # Disposable wire fixture only. Real ownership, expiry and replay
+            # enforcement belong to Core, not this mock origin.
+            action = self.path.rsplit("/", 1)[-1]
+            scope = {"job_id": "f341a7e6-97dc-4fb9-91d2-8d61c9f39c87", "owner_id": "alice"}
+            token = "c" * 32
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                if action == "task" and data == scope:
+                    result = {"verification_id": token, "image_mime": "image/png",
+                              "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
+                              "seconds_remaining": 60, "task_id": 41}
+                elif action == "answer" and data == {**scope, "verification_id": token, "answer": "fixture"}:
+                    result = {"accepted": True, "task_id": 41}
+                else:
+                    self.respond(404, {"detail": "synthetic-private-upstream-marker"})
+                    return
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "Invalid manual fixture"})
+                return
+            self.respond(200, result)
+            return
         if self.path.startswith("/api/v1/telegram/connection/"):
             # Disposable stateful contract fixture; the actual Core coordinator owns login state.
             action = self.path.rsplit("/", 1)[-1]
