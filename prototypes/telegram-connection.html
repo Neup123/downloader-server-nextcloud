@@ -26,27 +26,27 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 <div class="flex gap-2"><button class="control" id="direction" type="button" aria-label="Toggle right-to-left layout" title="Toggle right-to-left layout">LTR</button><button class="control" id="theme" type="button" aria-label="Switch light or dark theme" title="Switch light or dark theme">◐</button></div>
 </div></header>
 <main class="mx-auto max-w-4xl px-4 py-5 space-y-4">
-<div class="notice text-sm"><strong>Interactive design review — dummy data only.</strong> Never enter your actual Telegram details. No account is contacted or connected.</div>
+<div class="notice text-sm"><strong>Design preview.</strong> Use the example details only; no real connection is made.</div>
 <div class="flex flex-wrap gap-3 items-center">
 <label for="role" class="muted">Preview as</label>
 <select id="role" class="control"><option value="user">Regular user</option><option value="admin">Administrator</option></select>
 <label class="flex items-center gap-2 text-sm"><input id="require-2fa" type="checkbox" checked> Simulate two-step verification</label>
 </div>
 <section class="surface p-4 md:p-6 space-y-4" aria-labelledby="heading" id="connection">
-<div><h1 class="text-xl font-semibold" id="heading">Telegram connection</h1><p id="subtitle" class="muted mt-1">Connect your own account to download authorized Telegram posts.</p></div>
-<div id="admin-warning" class="notice text-sm" hidden>Your account can be used for other users' public channel downloads if they have no personal connection. Activity and rate-limit or suspension risks are yours. Private channels require each user's own connection. Disconnecting prevents future use; active sessions must also be revoked in Telegram.</div>
+<div><h1 class="text-xl font-semibold" id="heading">Telegram connection</h1><p id="subtitle" class="muted mt-1">Download Telegram posts you have permission to access. Optional for other downloads.</p></div>
+<div id="admin-warning" class="notice text-sm" hidden>Your account covers public posts for users without a connection. Private posts require their own account. Telegram may limit or suspend your account for its activity.</div>
 <div id="feedback" role="status" aria-live="polite" class="text-sm muted">Not connected</div>
 <form id="credentials" class="space-y-3" autocomplete="off">
-<p class="text-sm muted">In the real app, obtain an API ID and hash using Telegram's developer portal. This mock uses fixed example values.</p>
+<div class="space-y-1" id="credential-guide"><p class="font-medium">1. Get your Telegram app credentials</p><p class="text-sm">Sign in to <a id="telegram-portal" class="underline" href="https://my.telegram.org/" target="_blank" rel="noopener noreferrer">Telegram API development tools ↗</a>, open API development tools, and copy the API ID and API hash.</p><p class="font-medium pt-2">2. Enter your credentials and phone number</p></div>
 <div class="row-field"><label for="api-id">API ID</label><input id="api-id" class="control" value="12345" readonly aria-readonly="true"></div>
 <div class="row-field"><label for="api-hash">API hash</label><input id="api-hash" class="control" type="password" value="00000000000000000000000000000000" readonly aria-readonly="true"></div>
 <div class="row-field"><label for="phone">Phone number</label><input id="phone" class="control" type="tel" value="+10000000000" readonly aria-readonly="true"></div>
 <button class="primary" type="submit">Request login code</button>
 </form>
 <form id="code-step" class="space-y-3" hidden autocomplete="off">
-<p>Enter the example code sent in this demo.</p>
+<p>3. Confirm your Telegram login</p>
 <div class="row-field"><label for="code">Login code</label><input id="code" class="control" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="00000" required></div>
-<p class="text-sm muted">Demo code: 00000. Do not enter a real code.</p>
+<p class="text-sm muted">Demo code: 00000</p>
 <div class="flex flex-wrap gap-2"><button class="primary" type="submit">Verify code</button><button type="button" class="control cancel">Cancel</button></div>
 </form>
 <form id="password-step" class="space-y-3" hidden autocomplete="off">
@@ -60,7 +60,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 <button type="button" class="control" id="disconnect">Disconnect account</button>
 </div>
 <div id="confirm" class="notice space-y-2" hidden>
-<p>Remove this connection for future downloads? Your account can also revoke the session in Telegram Settings / Devices.</p>
+<p>Stop new downloads using this account? You can also revoke the session in Telegram Settings → Devices.</p>
 <div class="flex flex-wrap gap-2"><button type="button" class="primary" id="confirm-remove">Disconnect</button><button type="button" class="control" id="keep">Keep connection</button></div>
 </div>
 </section>
@@ -82,7 +82,7 @@ const owns=()=>demo[role()];
 function render(){
  const admin=role()==='admin';
  byId('heading').textContent=admin?'Provide Telegram for all users':'Telegram connection';
- byId('subtitle').textContent=admin?'Connect the account that may cover public posts for other users.':'Connect your own account to download authorized Telegram posts.';
+ byId('subtitle').textContent=admin?'Cover public Telegram posts for other users. Optional.':'Download Telegram posts you have permission to access. Optional for other downloads.';
  byId('admin-warning').hidden=!admin;
  byId('credentials').hidden=phase!=='idle'||owns();
  byId('code-step').hidden=phase!=='code';
