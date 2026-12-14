@@ -271,6 +271,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Unscoped job")
             if not data.get("delivery", {}).get("app_password"):
                 raise ValueError("Missing WebDAV password")
+            if data.get("engine") == "telegram":
+                delivery = data["delivery"]
+                if (data.get("url") != "https://t.me/fixture_channel/123"
+                        or data.get("submission_id") != "8f07d4f4-e52a-4b70-892b-ced96dd9d000"
+                        or data.get("overrides") != {}
+                        or delivery.get("mode") != "webdav"
+                        or delivery.get("username") != "alice"
+                        or delivery.get("folder") != "Downloads"
+                        or not str(delivery.get("webdav_url", "")).endswith("/remote.php/dav/files/alice")):
+                    raise ValueError("Invalid signed Telegram fixture submission")
         except (ValueError, AttributeError, TypeError):
             self.respond(422, {"detail": "Invalid user-scoped test job"})
             return
