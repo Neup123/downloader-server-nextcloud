@@ -55,6 +55,23 @@ used. Explicit unauthenticated gallery selections and non-authentication
 errors do not get this cookie guidance. The message does not establish that
 a stored cookie expired, and it does not change or revoke any stored file.
 
+### Test saved site cookies
+
+Select a saved site in Nextcloud's Advanced settings and submit a protected
+HTTPS media link for that site. Core first checks whether the selected link
+requires authentication, then performs a bounded yt-dlp metadata check with
+the selected encrypted cookie generation. A public link cannot prove cookie
+validity. **Valid** means the tested link worked, not that every link on the
+site will work. An inconclusive result does not certify the cookie. A typed
+authentication rejection takes precedence over earlier positive evidence
+for that upload. Replacing the file resets the evidence; a test in flight
+cannot certify the replacement.
+
+Only use links and account access for which you have permission. The API
+returns a result category, not private preview metadata or cookie values.
+Synthetic fixtures exercise the result and generation boundary without a
+real provider account; they do not prove external account access.
+
 ## When the service looks healthy but downloads do not move
 
 The HTTP `/healthz` endpoint checks process liveness only. A queue can still be unhealthy if the database, scheduler or transfer engine cannot work. Once deployed, the separately proposed `/readyz` endpoint checks database and scheduler readiness, not remote sites, host egress, or final WebDAV delivery.
@@ -150,3 +167,28 @@ Nextcloud uses the positive preview offer to show the Live tag and recording
 quality selection. Use **Stop recording** in its job controls to keep the
 recorded portion. Recording currently supports public sources. See the
 [recording integration and acceptance notes](streamlink-integration.md).
+
+
+### Wikimedia Commons gallery selection
+
+For exact Commons URLs, the gallery-dl integration identifies itself with
+a descriptive project User-Agent in accordance with
+[Wikimedia's User-Agent policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy).
+The flat preview and selected-file download both exclude subcategories;
+an ordinary whole-gallery download retains its existing recursion setting.
+Explicit operator options remain available for unselected jobs.
+
+Use a complete file page title (including the extension) or an existing
+category. A rate-limited request is not evidence that a source is absent;
+do not retry repeatedly or circumvent a provider limit. The bounded
+Commons diagnostic checks actual file delivery and remote SHA-256 but
+does not certify every category or the production QA rig.
+
+The opt-in Commons diagnostic additionally verifies an exact public-domain
+file selected by its opaque identity from a real category. The fixture is
+[Beispiel.jpg](https://commons.wikimedia.org/wiki/File:Beispiel.jpg), listed
+in [German-language image placeholders](https://commons.wikimedia.org/wiki/Category:German-language_image_placeholders).
+It checks the publisher's documented size and SHA-1, the completed JPEG
+signature and independent Nextcloud SHA-256 readback. A changed fixture or
+provider refusal fails the diagnostic; no repeated provider requests are
+triggered by ordinary CI. The original target QA environment is separate.

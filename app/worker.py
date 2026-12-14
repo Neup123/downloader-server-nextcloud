@@ -8,35 +8,49 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError, IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.aria2 import Aria2Rpc
 from app.adapters.gallery_dl import run_gallery_dl
 from app.adapters.generic import run_generic
-from app.adapters.you_get import run_you_get
+from app.adapters.you_get import effective_settings as you_get_settings, permits_youtube_fallback, run_you_get
 from app.adapters.svtplay import run_svtplay
 from app.adapters.get_sauce import run_get_sauce
 from app.adapters.yt_dlp import run_ytdlp
 from app.adapters.cobalt_tunnel import eligible_single_post, run_cobalt_tunnel
-from app.engine_failures import EngineFailure, EngineFailureKind
+from app.adapters.cobalt_cookies import selected_cookie_payload
+from app.engine_failures import EngineFailure, EngineFailureKind, YouGetFallbackFailure
 from app.adapters.streamlink import run_streamlink
 from app.adapters.raw_manifest import run_manifest
 from app.adapters.bbdown import run_bbdown
+from app.adapters.pyload_candidate import run_pyload_candidate
 from app.completion import WorkspaceRecoveryState, inspect_workspace_recovery, save_completed_files
 from app.config import Settings
 from app.background_services import BackgroundServices
-from app.db import CookieAuthRejection, EngineSetting, Job, append_log, get_queued_jobs, utcnow
+from app.db import EngineSetting, Job, append_log, get_queued_jobs, record_cookie_auth_rejection, utcnow
 from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, ENGINE_PROGRESS_STATUSES, InvalidJobTransition, transition_job
 from app.delivery import deliver_files
 from app.redaction import _redact
 from app.engine_registry import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, ENGINE_SETTING_KEYS
-from app.engine_gate import disabled_engines, engine_permitted
+from app.engine_gate import disabled_engines, engine_permitted, pyload_candidate_permitted, telegram_candidate_permitted
+from app.telegram_download import run_scoped_telegram
 from app.cookies import CookieAuthenticationRejected, provided_cookie_for_url
-from app.user_failures import user_failure_message
+from app.user_failures import user_failure_message, user_failure_reason
 from app.security import preflight_source_dns
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+def cobalt_original_settings(settings: dict, overrides: dict | None = None) -> bool:
+    """Shared preview/download contract: only unmodified, cookie-free defaults."""
+    defaults = ENGINE_DEFAULTS["yt-dlp"]
+    effective = {**defaults, **settings, **(overrides or {})}
+    # The existing standalone cookie selector sends an empty string when
+    # cleared. That is explicitly no credential, not an engine customization.
+    if effective.get("cookies_file") == "":
+        effective.pop("cookies_file")
+    return effective == defaults
 
 
 def delivery_completion_status(delivered: list[dict[str, Any]]) -> JobStatus:
@@ -175,7 +189,7 @@ class JobWorker:
         for job in queued_jobs:
             if len(selected) >= slots:
                 break
-            limit = self.settings.max_concurrent_per_engine.get(job.engine, 1)
+            limit = 1 if job.engine in {"pyload", "telegram"} else self.settings.max_concurrent_per_engine.get(job.engine, 1)
             if engine_counts.get(job.engine, 0) >= limit:
                 continue
             selected.append(job)
@@ -195,10 +209,24 @@ class JobWorker:
             self._active_jobs.pop(job_id, None)
             self._active_engines.pop(job_id, None)
 
+    def _available_slots(self) -> int:
+        # Keep the pyLoad lease and per-engine cap while an owned challenge is
+        # waiting. Other engines can progress; a resumed pyLoad can temporarily
+        # exceed the global transfer cap by one, but no new work is admitted then.
+        candidates = [job_id for job_id, task in self._active_jobs.items()
+                      if task in self._active and self._active_engines.get(job_id) == "pyload"]
+        waiting = 0
+        if candidates:
+            with self.session_factory() as session:
+                waiting = len(session.scalars(select(Job.id).where(
+                    Job.id.in_(candidates), Job.engine == "pyload",
+                    Job.status == JobStatus.CAPTCHA_WAITING)).all())
+        return max(0, self.settings.max_concurrent_downloads - len(self._active) + waiting)
+
     async def _run_loop(self) -> None:
         while not self._stopping:
             try:
-                slots = max(0, self.settings.max_concurrent_downloads - len(self._active))
+                slots = self._available_slots()
                 if slots:
                     active_counts: dict[str, int] = {}
                     for engine_name in self._active_engines.values():
@@ -212,8 +240,12 @@ class JobWorker:
                     # otherwise 100 queued items of a busy engine can hide a
                     # runnable job of another engine.
                     with self.session_factory() as session:
-                        queued = get_queued_jobs(session, max(100, slots),
-                                                 saturated_engines | disabled_engines(session))
+                        blocked = saturated_engines | disabled_engines(session)
+                        if active_counts.get("pyload", 0) or not pyload_candidate_permitted(session, self.settings):
+                            blocked.add("pyload")
+                        if active_counts.get("telegram", 0) or not telegram_candidate_permitted(self.settings):
+                            blocked.add("telegram")
+                        queued = get_queued_jobs(session, max(100, slots), blocked)
                     for job in self._select_queued_jobs(queued, slots):
                         job_id = job.id
                         task = asyncio.create_task(self._execute(job_id), name=f"download-{job_id}")
@@ -239,24 +271,89 @@ class JobWorker:
                     self._last_scheduler_warning = now
                 await asyncio.sleep(1.0)
 
+    def _reserve_youtube_fallback(self, job_id: str) -> bool:
+        """Transfer this job's existing slot, honoring target admission."""
+        if self._active_engines.get(job_id) != "you-get":
+            return False
+        limit = self.settings.max_concurrent_per_engine.get("yt-dlp", 1)
+        if sum(name == "yt-dlp" for name in self._active_engines.values()) >= limit:
+            return False
+        with self.session_factory() as session:
+            if not engine_permitted(session, "yt-dlp"):
+                return False
+            row = session.get(EngineSetting, "yt-dlp")
+            configured = {**ENGINE_DEFAULTS["yt-dlp"], **(row.settings or {})} if row else ENGINE_DEFAULTS["yt-dlp"]
+            if configured != ENGINE_DEFAULTS["yt-dlp"]:
+                return False
+        if shutil.which("yt-dlp") is None:
+            return False
+        self._active_engines[job_id] = "yt-dlp"
+        return True
+
+    async def _youtube_fallback(self, *, primary, job_id, url, workdir,
+                                global_settings, overrides, cookie_dir,
+                                on_progress, on_log, is_cancelled):
+        if await is_cancelled():
+            raise asyncio.CancelledError
+        if not self.settings.you_get_fallback_candidate:
+            raise primary
+        if not permits_youtube_fallback(url, global_settings, overrides, primary):
+            raise primary
+        if not self._reserve_youtube_fallback(job_id):
+            await on_log("yt-dlp fallback not admitted: policy, capacity, executable or settings")
+            raise primary
+        # The canonical worker publishes attribution and completion; never
+        # mix partial primary output with a verified secondary result.
+        shutil.rmtree(workdir)
+        workdir.mkdir(parents=True, exist_ok=True)
+        await on_log("you-get reported unsupported YouTube video format; trying yt-dlp")
+        selected_cookie = you_get_settings(global_settings, overrides)["cookies_file"]
+        fallback_overrides = {"cookies_file": selected_cookie} if selected_cookie else {}
+        try:
+            return await run_ytdlp(
+                executable="yt-dlp", url=url, workdir=workdir,
+                global_settings={}, overrides=fallback_overrides, cookie_dir=cookie_dir,
+                encryption_key=self.settings.encryption_key, on_progress=on_progress,
+                on_log=on_log, is_cancelled=is_cancelled,
+            )
+        except asyncio.CancelledError:
+            raise
+        except EngineFailure as secondary:
+            raise YouGetFallbackFailure(secondary.kind) from None
+        except TimeoutError:
+            raise YouGetFallbackFailure(EngineFailureKind.TIMEOUT) from None
+        except Exception:
+            raise YouGetFallbackFailure(EngineFailureKind.UNKNOWN) from None
+
     async def _cobalt_fallback(self, *, primary, job_id, url, workdir,
                                global_settings, overrides, on_progress, on_log,
-                               is_cancelled):
+                               is_cancelled, owner_id=None, cookie_dir=None):
         """One secondary attempt; preserve primary errors and job identity.
 
-        Never downgrade credentials, selections, playlists or custom format
-        contracts. The original engine slot and deadline cover both attempts.
+        Explicit selections and modified formats remain ineligible. A vault
+        credential is usable only inside a dedicated process generation.
         """
+        filename = overrides.get("cookies_file")
+        private = bool(filename and owner_id and cookie_dir is not None
+                       and not global_settings.get("cookies_file"))
+        checked_overrides = ({k: v for k, v in overrides.items() if k != "cookies_file"}
+                             if private else overrides)
         if (primary.kind not in {EngineFailureKind.UNSUPPORTED, EngineFailureKind.NO_OUTPUT}
                 or not eligible_single_post(url)
-                or {**global_settings, **overrides} != ENGINE_DEFAULTS["yt-dlp"]
+                or not cobalt_original_settings(global_settings, checked_overrides)
                 or not self.services.cobalt_candidate_allowed()
                 or self.services.mode("cobalt") == "off"):
             raise primary
         if await is_cancelled():
             raise asyncio.CancelledError
         try:
-            await self.services.acquire("cobalt", job_id)
+            private_key = None
+            if private:
+                payload = selected_cookie_payload(settings=self.settings, owner_id=owner_id,
+                                                  url=url, directory=cookie_dir, filename=filename)
+                private_key = await self.services.acquire_cobalt_private(job_id, owner_id, url, payload)
+            else:
+                await self.services.acquire("cobalt", job_id)
             try:
                 if await is_cancelled():
                     raise asyncio.CancelledError
@@ -272,7 +369,10 @@ class JobWorker:
                     on_log=on_log, is_cancelled=is_cancelled,
                 )
             finally:
-                await self.services.release("cobalt", job_id)
+                if private_key is not None:
+                    await self.services.release("cobalt", job_id, private_key=private_key)
+                else:
+                    await self.services.release("cobalt", job_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -290,7 +390,13 @@ class JobWorker:
                 return
             # Recheck after scheduler selection in case the admin changed the
             # policy between SQL selection and worker admission.
-            if not engine_permitted(session, job.engine):
+            if job.engine == "pyload":
+                if not pyload_candidate_permitted(session, self.settings):
+                    return
+            elif job.engine == "telegram":
+                if not telegram_candidate_permitted(self.settings):
+                    return
+            elif not engine_permitted(session, job.engine):
                 return
             transition_job(job, JobStatus.STARTING)
             # Preserve previously verified delivery records on crash recovery.
@@ -367,6 +473,22 @@ class JobWorker:
         verified_output = False
         output_engine = None
         try:
+            if engine == "pyload":
+                # Reject non-fixture jobs before any recovery or delivery, too.
+                from urllib.parse import urlsplit
+                parsed = urlsplit(url)
+                if (owner_id != self.settings.pyload_isolated_fixture_owner
+                        or (owner_id is not None and not (self.settings.allow_private_webdav_targets
+                                                          and self.settings.allow_insecure_webdav))
+                        or overrides or parsed.scheme != "http"
+                        or parsed.hostname != "192.0.0.9" or parsed.path != "/fixture.bin"
+                        or parsed.username or parsed.password or parsed.query or parsed.fragment):
+                    raise ValueError("Isolated pyLoad candidate accepts fixture jobs only")
+            if engine == "telegram":
+                from app.adapters.telegram_candidate import parse_telegram_post
+                parse_telegram_post(url)
+                if overrides:
+                    raise ValueError("Telegram candidate does not accept job overrides")
             # A workspace error must pass through the normal FAILED transition.
             workdir = (self.settings.data_dir / "jobs" / job_id).resolve()
             workdir.mkdir(parents=True, exist_ok=True)
@@ -434,6 +556,7 @@ class JobWorker:
                             primary=primary, job_id=job_id, url=url, workdir=workdir,
                             global_settings=global_settings, overrides=overrides,
                             on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                            owner_id=owner_id, cookie_dir=cookie_dir,
                         )
                         output_engine = "cobalt"
                 elif engine == "gallery-dl":
@@ -452,13 +575,21 @@ class JobWorker:
                         allow_private_targets=self.settings.allow_private_targets,
                     )
                 elif engine == "you-get":
-                    files = await run_you_get(
-                        executable="you-get", url=url, workdir=workdir,
-                        global_settings=global_settings, overrides=overrides,
-                        cookie_dir=cookie_dir,
-                        encryption_key=self.settings.encryption_key,
-                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
-                    )
+                    try:
+                        files = await run_you_get(
+                            executable="you-get", url=url, workdir=workdir,
+                            global_settings=global_settings, overrides=overrides,
+                            cookie_dir=cookie_dir, encryption_key=self.settings.encryption_key,
+                            on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                        )
+                    except EngineFailure as primary:
+                        files = await self._youtube_fallback(
+                            primary=primary, job_id=job_id, url=url, workdir=workdir,
+                            global_settings=global_settings, overrides=overrides,
+                            cookie_dir=cookie_dir, on_progress=on_progress, on_log=on_log,
+                            is_cancelled=is_cancelled,
+                        )
+                        output_engine = "yt-dlp"
                 elif engine == "get-sauce":
                     files = await run_get_sauce(
                         executable="get-sauce", url=url, workdir=workdir,
@@ -494,6 +625,30 @@ class JobWorker:
                         cookie_dir=cookie_dir, encryption_key=self.settings.encryption_key,
                         on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
                     )
+                elif engine == "telegram":
+                    files = await run_scoped_telegram(
+                        session_factory=self.session_factory, encryption_key=self.settings.encryption_key,
+                        owner_id=owner_id, url=url, workdir=workdir,
+                        on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                    )
+                elif engine == "pyload":
+                    # Internal fixture only; public job admission is unchanged.
+                    await self.services.acquire("pyload", job_id)
+                    try:
+                        key = self.services.pyload_candidate_authorization(job_id)
+                        async def bind_package(identity):
+                            await self.services.bind_pyload_package(job_id, identity)
+                        async def manual_wait(was_waiting):
+                            return await self.services.pyload_wait_deadline(job_id, owner_id, was_waiting=was_waiting)
+                        files = await run_pyload_candidate(
+                            url=url, api_url=self.settings.pyload_api_url, api_key=key,
+                            shared_root=self.settings.pyload_shared_root, workdir=workdir,
+                            on_progress=on_progress, on_log=on_log, is_cancelled=is_cancelled,
+                            on_owned_package=bind_package,
+                            on_manual_wait=manual_wait if owner_id else None,
+                        )
+                    finally:
+                        await self.services.release("pyload", job_id)
                 elif engine == "aria2c":
                     files = await self.get_aria2().download(
                         url=url, job_id=job_id, workdir=workdir,
@@ -579,20 +734,11 @@ class JobWorker:
                     if (not was_delivering and cookie_guidance == "selected"
                             and isinstance(exc, CookieAuthenticationRejected)
                             and personal_cookie and exc.source == self.settings.data_dir / "cookies" / personal_cookie):
-                        key = (personal_cookie, exc.fingerprint)
-                        try:
-                            if session.get(CookieAuthRejection, key) is None:
-                                with session.begin_nested():
-                                    session.add(CookieAuthRejection(filename=key[0], fingerprint=key[1]))
-                                    session.flush()
-                        except IntegrityError:
-                            # Simultaneous rejections of the same immutable
-                            # generation are idempotent, not a second state.
-                            if session.get(CookieAuthRejection, key) is None:
-                                append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
-                        except SQLAlchemyError:
+                        if not record_cookie_auth_rejection(session, personal_cookie, exc.fingerprint):
                             append_log(current, "Could not record cookie authentication evidence; retry or replace the cookie.")
-                    transition_job(current, JobStatus.FAILED)
+                    transition_job(current, JobStatus.FAILED, failure_reason=user_failure_reason(
+                        exc, during_delivery=was_delivering, cookie_guidance=cookie_guidance,
+                    ))
                     if was_delivering and current.output_files:
                         current.progress = {**(current.progress or {}),
                                             "partial_delivery": True,

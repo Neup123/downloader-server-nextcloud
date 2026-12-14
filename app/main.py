@@ -22,20 +22,22 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from sqlalchemy import select, cast, or_, Text, delete
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.adapters.aria2 import Aria2Rpc
+from app.adapters.cobalt_cookies import selected_cookie_payload
 from app.adapters.streamlink import live_page_provider, recording_offer
 from app.adapters.raw_manifest import is_manifest_url, effective_settings as manifest_settings
 from app.adapters.process_env import downloader_environment
 from app.completion import load_completed_files
 from app.config import Settings
 from app.background_services import BackgroundServices, ENGINES as BACKGROUND_SERVICES
-from app.schemas import BackgroundServiceSettingsOut
+from app.schemas import BackgroundServiceSettingsOut, CookieRemedyIn, CookieRemedyOut, CookieTestIn, CookieTestOut
 from app.cookies import (
     store_cookie_file, provided_cookie_dir, provided_hostname, validate_provided_cookie_export,
-    require_real_cookie_directory, current_cookie_auth_fingerprint,
+    require_real_cookie_directory, current_cookie_auth_fingerprint, cookie_source_path, provided_cookie_for_url,
+    validate_owner_cookie_selection, materialize_cookie_file, CookieAuthenticationRejected,
 )
 from app.version import product_version
 from app.discovery import PreviewError, inspect_ytdlp
@@ -44,14 +46,17 @@ from app.direct_metadata import inspect_direct_head
 from app.options_catalog import get_catalog
 from app.engine_registry import ENGINE_SETTING_KEYS
 from app.engine_gate import disabled_engines, engine_permitted, set_engine_enabled
-from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, utcnow
-from app.job_states import JobStatus, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
+from app.engine_failures import EngineFailure, EngineFailureKind
+from app.db import CookieAuthRejection, DeliverySetting, EngineSetting, EngineRule, Preset, Job, make_engine, make_session_factory, initialize_database, append_log, requeue_job, record_cookie_auth_rejection, record_cookie_auth_validation, cookie_authentication_status, utcnow
+from app.job_states import JobStatus, JobFailureReason, TERMINAL_STATUSES, ACTIVE_STATUSES, transition_job
 from app.delivery import DeliveryError, serialize_delivery, set_delivery_settings, encrypt_job_delivery, verify_delivery_destination
 from app.schemas import CookieUploadIn, CookieFileOut, CookieUploadedOut, CookieDeletedOut, DeliverySettingsIn, DeliverySettingsOut, DeliveryTestOut, EngineStatusOut, EngineOptionsOut, EngineSettingsIn, EngineSettingsOut, EngineRuleInput, EngineRuleOrderInput, PresetInput, JobBatchCreate, JobCreate, JobBatchOut, JobOut, MediaPreviewIn, TorrentManifestIn, MediaPreviewOut, TorrentManifestOut, DirectMetadataIn, DirectMetadataOut
 from app.security import SourceResolutionError, UnsafeUrlError, preflight_source_dns, validate_target_url, supported_url_schemes
-from app.worker import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, JobWorker
+from app.worker import ENGINE_DEFAULTS, ENGINE_DESCRIPTIONS, JobWorker, cobalt_original_settings
 from app.schemas import EnginePolicyIn, EnginePolicyOut, ProvidedCookieOut, ProvidedCookieDeletedOut
 from app.recording import can_request_stop, request_recording_stop
+from app.pyload_manual_gateway import PREFIX as PYLOAD_MANUAL_PREFIX, pyload_manual_router
+from app.telegram_gateway import PREFIX as TELEGRAM_CONNECTION_PREFIX, create_telegram_coordinator, telegram_router
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,6 +70,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     engine = make_engine(config.database_url)
     initialize_database(engine)
     session_factory = make_session_factory(engine)
+    telegram_coordinator = create_telegram_coordinator(config, session_factory)
     worker = JobWorker(session_factory, config) if start_worker else None
     standalone_services = None if worker else BackgroundServices(session_factory, config)
 
@@ -80,6 +86,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         try:
             yield
         finally:
+            if telegram_coordinator is not None:
+                await telegram_coordinator.close()
             if worker:
                 await worker.stop()
             else:
@@ -107,10 +115,24 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         if request.url.path == "/api/v1/preview":
             return JSONResponse(
                 status_code=422,
-                content={"detail": jsonable_encoder(exc.errors()), "reason_code": "malformed_link"},
+                content={"detail": [{key: value for key, value in item.items()
+                                     if key in {"loc", "type", "msg"}}
+                                    for item in exc.errors()], "reason_code": "malformed_link"},
             )
+        # Pydantic's default error details include the original input. Never
+        # echo malformed credentials (including arbitrary nested input).
+        if request.url.path.startswith(PYLOAD_MANUAL_PREFIX + "/"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid manual challenge request"},
+                                headers={"Cache-Control": "no-store"})
+        if request.url.path.startswith(TELEGRAM_CONNECTION_PREFIX + "/"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid Telegram connection request"},
+                                headers={"Cache-Control": "no-store"})
         if request.url.path.startswith("/api/v1/provided-cookies/"):
             return JSONResponse(status_code=422, content={"detail": "Invalid cookie export or hostname"})
+        if request.url.path == "/api/v1/cookie-remedy":
+            return JSONResponse(status_code=422, content={"detail": "Invalid cookie remedy request"})
+        if request.url.path.startswith("/api/v1/cookies/"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid cookie file upload"})
         return await request_validation_exception_handler(request, exc)
 
     def db_session():
@@ -121,6 +143,9 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         if not x_api_key or not secrets_compare(x_api_key, config.api_token):
             raise HTTPException(status_code=401, detail="A valid X-API-Key header is required")
         return True
+
+    app.include_router(telegram_router(telegram_coordinator, authenticate))
+    app.include_router(pyload_manual_router(config, service_manager, authenticate))
 
     @app.get("/healthz", tags=["system"])
     def healthz():
@@ -151,6 +176,45 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             })
         return {"status": "ready", "service": "downloader-server"}
 
+    async def preview_with_cookie(url, source, personal_name, session, *, max_entries, offset, **probe_options):
+        try:
+            with materialize_cookie_file(source, config.data_dir / "preview", config.encryption_key) as cookie:
+                # Do not let a multi-site browser export accompany a
+                # preview of an unrelated redirect destination.
+                validate_provided_cookie_export(cookie.read_bytes(), urlsplit(url).hostname or "")
+                try:
+                    result = await inspect_ytdlp(url, max_entries=max_entries,
+                                                offset=offset, cookie_file=cookie, **probe_options)
+                except PreviewError as exc:
+                    if exc.reason_code == "cookie_auth_required":
+                        raise EngineFailure(EngineFailureKind.AUTH_REQUIRED, "Preview authentication rejected") from None
+                    raise
+        except CookieAuthenticationRejected as exc:
+            # Only record actual rejection of the selected personal generation.
+            # Shared credentials are never disclosed, even on failure.
+            if personal_name is None:
+                raise PreviewError("Media preview could not be checked") from None
+            try:
+                if not record_cookie_auth_rejection(session, personal_name, exc.fingerprint):
+                    raise PreviewError("Media preview could not be checked") from None
+                session.commit()
+            except SQLAlchemyError:
+                session.rollback()
+                raise PreviewError("Media preview could not be checked") from None
+            # A concurrent replacement must be allowed to try.
+            if current_cookie_auth_fingerprint(source) != exc.fingerprint:
+                raise PreviewError("Media preview could not be checked") from None
+            raise PreviewError("Source requires valid site cookies", "cookie_auth_required") from None
+        except (EngineFailure, ValueError, OSError):
+            raise PreviewError("Media preview could not be checked") from None
+        # Private thumbnail URLs can carry reusable upstream
+        # capability tokens. Keep authenticated preview metadata
+        # but omit those URLs from both root and list entries.
+        result["thumbnail"] = None
+        for entry in result.get("entries", []):
+            entry["thumbnail"] = None
+        return result
+
     @app.post("/api/v1/preview", response_model=MediaPreviewOut, response_model_exclude_unset=True, tags=["jobs"])
     async def preview_media(payload: MediaPreviewIn, _: bool = Depends(authenticate),
                             session: Session = Depends(db_session)):
@@ -164,10 +228,65 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             # test installs that permit private targets for other engines.
             allow_private = config.allow_private_targets and payload.engine == "yt-dlp"
             url = validate_target_url(payload.url, payload.engine, allow_private)
+            if payload.cookies_file is not None:
+                validate_owner_cookie_selection(payload.owner_id, url, payload.cookies_file)
             if not allow_private:
                 await asyncio.to_thread(preflight_source_dns, url)
-            inspect = inspect_gallery_dl if payload.engine == "gallery-dl" else inspect_ytdlp
-            result = await inspect(url, max_entries=payload.max_entries, offset=payload.offset)
+            if payload.engine == "gallery-dl":
+                if payload.allow_chapter_listing:
+                    result = await inspect_gallery_dl(url, max_entries=payload.max_entries, offset=payload.offset,
+                                                      allow_chapter_listing=True)
+                else:
+                    result = await inspect_gallery_dl(url, max_entries=payload.max_entries, offset=payload.offset)
+            else:
+                source = None
+                try:
+                    if payload.cookies_file is not None:
+                        source = cookie_source_path(config.data_dir / "cookies", payload.cookies_file)
+                    elif payload.owner_id is not None:
+                        source = provided_cookie_for_url(config.data_dir, url)
+                except (ValueError, OSError):
+                    raise PreviewError("Media preview could not be checked") from None
+                try:
+                    if source is None:
+                        result = await inspect_ytdlp(url, max_entries=payload.max_entries, offset=payload.offset)
+                    else:
+                        result = await preview_with_cookie(url, source, payload.cookies_file, session,
+                                                           max_entries=payload.max_entries, offset=payload.offset)
+                except PreviewError as primary:
+                    # No fallback after an explicit authentication/access,
+                    # network, or ambiguous failure. Old clients retain their
+                    # existing failure contract.
+                    saved = session.get(EngineSetting, "yt-dlp")
+                    if (not payload.allow_original_fallback or payload.offset != 0
+                            or primary.reason_code not in {"unsupported_domain", "not_media"}
+                            or not cobalt_original_settings(saved.settings if saved else {})):
+                        raise
+                    try:
+                        if source is None:
+                            kinds = await service_manager().inspect_cobalt(url)
+                        else:
+                            credential = selected_cookie_payload(
+                                settings=config, owner_id=payload.owner_id, url=url,
+                                directory=source.parent, filename=source.name,
+                            )
+                            kinds = await service_manager().inspect_cobalt(url, cookie_payload=credential)
+                    except (EngineFailure, RuntimeError, TimeoutError, ValueError, OSError):
+                        raise primary from None
+                    if not 1 <= len(kinds) <= 20:
+                        raise primary
+                    # No playable format, actual filename, collection selection,
+                    # authentication detail or successful media transfer implied.
+                    return {
+                        "title": "Original attachment", "id": "", "extractor": "cobalt",
+                        "kind": "original", "entry_count": 0, "entries": [],
+                        "formats": [], "subtitle_languages": [],
+                        "thumbnail": None, "duration": None, "timestamp": None,
+                        "release_timestamp": None, "upload_date": None, "live_status": None,
+                        "is_live": None, "offset": 0, "max_entries": payload.max_entries,
+                        "ordering": "source", "has_more": False, "next_offset": None,
+                        "original_item_count": len(kinds),
+                    }
             if payload.engine != "yt-dlp" or not engine_permitted(session, "bbdown"):
                 result.pop("bbdown_engine", None)
             if (payload.engine == "yt-dlp" and payload.offset == 0
@@ -184,6 +303,51 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         return JSONResponse(status_code=422, content={"detail": detail, "reason_code": code})
 
 
+    @app.post("/api/v1/cookie-remedy", response_model=CookieRemedyOut, tags=["jobs"])
+    def cookie_remedy(payload: CookieRemedyIn, _: bool = Depends(authenticate),
+                      session: Session = Depends(db_session)):
+        """Conservative, read-only remedy from a previous exact-link failure.
+
+        No extractor, source request, DNS lookup, or cookie plaintext is needed.
+        A different link, a later attempt, or unknown credentials cannot prove
+        the current source needs a user action.
+        """
+        try:
+            url = validate_target_url(payload.url, "yt-dlp", config.allow_private_targets)
+            engine = _resolve_job_engine(url, payload.engine, session, None)
+            if engine == "n-m3u8dl-re" and not is_manifest_url(url):
+                return {"required": False}
+            if engine == "streamlink" and not live_page_provider(url):
+                return {"required": False}
+            if "cookies_file" not in ENGINE_SETTING_KEYS.get(engine, ()):
+                return {"required": False}
+            if payload.cookies_file is not None:
+                validate_owner_cookie_selection(payload.owner_id, url, payload.cookies_file)
+        except (UnsafeUrlError, ValueError):
+            raise HTTPException(status_code=422, detail="Invalid cookie remedy request") from None
+        if not engine_permitted(session, engine):
+            return {"required": False}
+        latest = session.scalars(select(Job).where(
+            Job.owner_id == payload.owner_id, Job.url == url,
+        ).order_by(Job.updated_at.desc(), Job.created_at.desc(), Job.id.desc()).limit(1)).first()
+        if (latest is None or latest.engine != engine or latest.status != JobStatus.FAILED
+                or latest.failure_reason != JobFailureReason.COOKIE_AUTH_REQUIRED):
+            return {"required": False}
+        try:
+            if payload.cookies_file is not None:
+                # A replacement generation must be allowed to try; only a
+                # current, explicitly rejected generation warrants the hint.
+                path = cookie_source_path(config.data_dir / "cookies", payload.cookies_file)
+                fingerprint = current_cookie_auth_fingerprint(path)
+                return {"required": fingerprint is not None and session.get(
+                    CookieAuthRejection, (payload.cookies_file, fingerprint)) is not None}
+            # Instance provisioning is deliberately indistinguishable from
+            # any other reason not to show a hint.
+            return {"required": provided_cookie_for_url(config.data_dir, url) is None}
+        except (ValueError, OSError):
+            return {"required": False}
+
+
     @app.post("/api/v1/direct-metadata", response_model=DirectMetadataOut, tags=["jobs"])
     async def direct_metadata(payload: DirectMetadataIn, _: bool = Depends(authenticate)):
         """One bounded, pinned-DNS HTTP HEAD; no body, cookies or redirects."""
@@ -194,19 +358,26 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             raise HTTPException(status_code=422, detail="Could not verify direct-file metadata") from exc
 
 
-    @app.post("/api/v1/torrent/manifest", response_model=TorrentManifestOut, tags=["jobs"])
+    @app.post("/api/v1/torrent/manifest", response_model=TorrentManifestOut, response_model_exclude_unset=True, tags=["jobs"])
     async def torrent_manifest(payload: TorrentManifestIn, _: bool = Depends(authenticate),
                                session: Session = Depends(db_session)):
         """Inspect magnet metadata or uploaded .torrent bytes without a download job."""
         if not engine_permitted(session, "aria2c"):
             raise HTTPException(status_code=409, detail="Selected engine is disabled")
         try:
+            from app.remote_torrent import fetch_remote_torrent, metadata_digest, remote_torrent_source
             url = None
             torrent_base64 = None
+            digest = None
             if payload.url is not None:
                 url = validate_target_url(payload.url, "aria2c", config.allow_private_targets)
                 if not url.startswith("magnet:?"):
-                    raise ValueError("Provide a magnet link or upload .torrent bytes as torrent_base64")
+                    if not remote_torrent_source(url):
+                        raise ValueError("Provide a magnet link, public .torrent URL or uploaded metadata")
+                    raw = await fetch_remote_torrent(url)
+                    digest = metadata_digest(raw)
+                    torrent_base64 = base64.b64encode(raw).decode("ascii")
+                    url = None
             else:
                 try:
                     raw = base64.b64decode(payload.torrent_base64 or "", validate=True)
@@ -220,7 +391,10 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             # apps without a worker use a lifecycle-scoped temporary daemon.
             rpc = worker.get_aria2() if worker is not None else Aria2Rpc(config.data_dir, config.aria2_rpc_port)
             try:
-                return await rpc.inspect_torrent(url=url, torrent_base64=torrent_base64)
+                result = await rpc.inspect_torrent(url=url, torrent_base64=torrent_base64)
+                if digest is not None:
+                    result["torrent_metadata_sha256"] = digest
+                return result
             finally:
                 if worker is None:
                     await rpc.close()
@@ -305,6 +479,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             result["capabilities"] = ["origin-scoped-cookies-v1"]
         elif engine_name == "streamlink":
             result["capabilities"] = ["domain-scoped-cookie-file-v1"]
+        elif engine_name == "gallery-dl":
+            result["capabilities"] = ["selected-chapter-cbz-v1"]
         return result
 
     @app.get("/api/v1/engines/{engine_name}/settings", response_model=EngineSettingsOut | BackgroundServiceSettingsOut, tags=["engines"])
@@ -352,10 +528,63 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                 continue
             row = {"filename": p.name, "size_bytes": p.stat().st_size}
             fingerprint = current_cookie_auth_fingerprint(p)
-            if fingerprint is not None and session.get(CookieAuthRejection, (p.name, fingerprint)) is not None:
-                row["authentication_status"] = "expired_or_invalid"
+            status = cookie_authentication_status(session, p.name, fingerprint)
+            if status is not None:
+                row["authentication_status"] = status
             rows.append(row)
         return rows
+
+    @app.post("/api/v1/cookies/{filename}/test", response_model=CookieTestOut, tags=["engines"])
+    async def test_cookie_file(filename: str, payload: CookieTestIn, _: bool = Depends(authenticate),
+                               session: Session = Depends(db_session)):
+        """Compare a bounded public metadata probe with an explicitly selected cookie."""
+        try:
+            url = validate_target_url(payload.url, "yt-dlp", False)
+            if urlsplit(url).scheme != "https":
+                raise ValueError("HTTPS required")
+            validate_owner_cookie_selection(payload.owner_id, url, filename)
+            source = cookie_source_path(config.data_dir / "cookies", filename)
+        except (ValueError, OSError):
+            raise HTTPException(status_code=422, detail="Invalid site cookie test request") from None
+        if not engine_permitted(session, "yt-dlp"):
+            return {"result": "inconclusive"}
+        fingerprint = current_cookie_auth_fingerprint(source)
+        if fingerprint is None:
+            return {"result": "inconclusive"}
+        try:
+            await asyncio.to_thread(preflight_source_dns, url)
+            try:
+                await inspect_ytdlp(url, max_entries=1, offset=0, timeout_seconds=10)
+            except PreviewError as exc:
+                if exc.reason_code != "cookie_auth_required":
+                    return {"result": "inconclusive"}
+            else:
+                # A public source cannot establish that the cookie worked.
+                return {"result": "inconclusive"}
+            await preview_with_cookie(url, source, filename, session,
+                                      max_entries=1, offset=0, timeout_seconds=10)
+        except PreviewError as exc:
+            if (exc.reason_code == "cookie_auth_required"
+                    and current_cookie_auth_fingerprint(source) == fingerprint
+                    and cookie_authentication_status(session, filename, fingerprint) == "expired_or_invalid"):
+                return {"result": "expired_or_invalid"}
+            return {"result": "inconclusive"}
+        except (ValueError, OSError):
+            return {"result": "inconclusive"}
+        if current_cookie_auth_fingerprint(source) != fingerprint:
+            return {"result": "inconclusive"}
+        try:
+            # Do not let a successful test erase a concurrent or prior typed rejection.
+            if not record_cookie_auth_validation(session, filename, fingerprint):
+                session.rollback()
+                return {"result": "inconclusive"}
+            session.commit()
+            if (current_cookie_auth_fingerprint(source) == fingerprint
+                    and cookie_authentication_status(session, filename, fingerprint) == "valid"):
+                return {"result": "valid"}
+        except SQLAlchemyError:
+            session.rollback()
+        return {"result": "inconclusive"}
 
     @app.put("/api/v1/cookies/{filename}", response_model=CookieUploadedOut, tags=["engines"])
     def upload_cookie_file(filename: str, payload: CookieUploadIn, _: bool = Depends(authenticate)):
@@ -654,6 +883,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
 
     @app.post("/api/v1/jobs/batch", status_code=202, response_model=JobBatchOut, tags=["jobs"])
     def submit_batch(payload: JobBatchCreate, _: bool = Depends(authenticate), session: Session = Depends(db_session)):
+        if any(item.engine == "telegram" for item in payload.items):
+            raise HTTPException(status_code=422, detail="Telegram candidate requires a single explicit submission")
         if any(item.submission_id is not None for item in payload.items):
             raise HTTPException(status_code=422, detail="Idempotency applies to single submissions only")
         jobs = []
@@ -769,6 +1000,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
                         "owner_id": owner_id,
                         "source_url": job.url,
                         "engine": job.engine,
+                        "output_engine": job.output_engine or job.engine,
                         "created_at": job.created_at.isoformat(),
                         "filename": item.get("filename", ""),
                     }
@@ -1215,7 +1447,13 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
             raise HTTPException(status_code=404, detail="Selected preset was not found")
 
     engine = _resolve_job_engine(payload.url, payload.engine, session, preset)
-    if not engine_permitted(session, engine):
+    if engine == "telegram":
+        from app.engine_gate import telegram_candidate_permitted
+        if payload.engine != "telegram" or not telegram_candidate_permitted(config):
+            raise HTTPException(status_code=422, detail="Selected engine is disabled")
+        if payload.preset_id is not None or payload.overrides:
+            raise HTTPException(status_code=422, detail="Telegram candidate does not accept presets or overrides")
+    elif not engine_permitted(session, engine):
         raise HTTPException(status_code=422, detail="Selected engine is disabled")
     if engine == "streamlink":
         if payload.engine != "streamlink":
@@ -1229,7 +1467,13 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
         )
 
     try:
-        url = validate_target_url(payload.url, engine, config.allow_private_targets)
+        url = validate_target_url(payload.url, "generic" if engine == "telegram" else engine, config.allow_private_targets)
+        if engine == "telegram":
+            from app.adapters.telegram_candidate import parse_telegram_post
+            from app.telegram_identity import select_identity_for_url
+            parse_telegram_post(url)
+            if select_identity_for_url(session, payload.owner_id, config.encryption_key, url) is None:
+                raise ValueError("Telegram connection is required")
         if engine == "n-m3u8dl-re" and not is_manifest_url(url):
             raise ValueError("This engine requires a direct .m3u8 or .mpd URL")
         if engine == "bbdown":
@@ -1238,15 +1482,28 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
                 raise ValueError("BBDown accepts only Bilibili video links")
         preset_settings = validate_engine_settings(engine, preset.settings, partial=True) if preset else {}
         raw_overrides = dict(payload.overrides)
+        from app.remote_torrent import remote_torrent_source, valid_metadata_digest
+        has_torrent_digest = engine == "aria2c" and "torrent_metadata_sha256" in raw_overrides
+        torrent_digest = raw_overrides.pop("torrent_metadata_sha256") if has_torrent_digest else None
+        if has_torrent_digest and (not remote_torrent_source(url) or not valid_metadata_digest(torrent_digest)):
+            raise ValueError("Invalid selected torrent metadata digest")
         # Selection belongs only to this job, never an engine default or preset.
         has_gallery_items = engine == "gallery-dl" and "gallery_items" in raw_overrides
         gallery_items = raw_overrides.pop("gallery_items") if has_gallery_items else None
         has_gallery_ids = engine == "gallery-dl" and "gallery_item_ids" in raw_overrides
         gallery_ids = raw_overrides.pop("gallery_item_ids") if has_gallery_ids else None
+        has_gallery_cbz = engine == "gallery-dl" and "gallery_pack_cbz" in raw_overrides
+        gallery_pack_cbz = raw_overrides.pop("gallery_pack_cbz") if has_gallery_cbz else None
+        if has_gallery_cbz and (not has_gallery_ids or gallery_pack_cbz is not True):
+            raise ValueError("CBZ packing requires selected chapter page identities")
         if has_gallery_items and has_gallery_ids:
             raise ValueError("Choose gallery indexes or file identities, not both")
-        job_overrides = validate_engine_settings(engine, raw_overrides, partial=True, job_overrides=True)
+        job_overrides = {} if engine == "telegram" else validate_engine_settings(engine, raw_overrides, partial=True, job_overrides=True)
         overrides = _merge_settings(preset_settings, job_overrides)
+        if has_torrent_digest:
+            overrides["torrent_metadata_sha256"] = torrent_digest
+        if engine == "aria2c" and remote_torrent_source(url) and overrides.get("options", {}).get("select-file") and not has_torrent_digest:
+            raise ValueError("Inspect the remote torrent before selecting its files")
         if has_gallery_items:
             from app.adapters.gallery_dl import _effective_settings
             from app.gallery_selection import validate_gallery_selection_settings
@@ -1261,13 +1518,16 @@ def build_job(payload: JobCreate, session: Session, config: Settings) -> Job:
             overrides["gallery_items"] = selection[0]
         if has_gallery_ids:
             from app.adapters.gallery_dl import _effective_settings
-            from app.gallery_selection import validate_gallery_identity_settings
+            from app.gallery_selection import validate_gallery_identity_settings, validate_gallery_cbz_settings
             overrides["gallery_item_ids"] = gallery_ids
+            if has_gallery_cbz:
+                overrides["gallery_pack_cbz"] = gallery_pack_cbz
             saved = session.get(EngineSetting, "gallery-dl")
             effective = _effective_settings(
                 {**ENGINE_DEFAULTS["gallery-dl"], **(saved.settings if saved else {})}, overrides,
             )
             overrides["gallery_item_ids"] = validate_gallery_identity_settings(effective)
+            validate_gallery_cbz_settings(url, effective)
         if engine == "yt-dlp":
             allow_playlist = overrides.get("allow_playlist")
             if allow_playlist is None:
@@ -1339,6 +1599,7 @@ def job_to_dict(job: Job) -> dict:
         "output_files": job.output_files or [],
         "log_text": job.log_text,
         "error": job.error,
+        "failure_reason": job.failure_reason if job.status == JobStatus.FAILED else None,
         "cancel_requested": job.cancel_requested,
         "stop_requested": job.stop_requested,
         "can_stop": can_request_stop(job),

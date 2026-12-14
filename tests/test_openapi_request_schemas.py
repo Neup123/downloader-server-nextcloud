@@ -13,12 +13,26 @@ import yaml
 
 from app.schemas import (
     CookieUploadIn, DeliverySettingsIn, EngineRuleInput, EngineRuleOrderInput,
-    EngineSettingsIn, EnginePolicyIn, JobBatchCreate, JobCreate, MediaPreviewIn, TorrentManifestIn, DirectMetadataIn, PresetInput,
+    EngineSettingsIn, EnginePolicyIn, JobBatchCreate, JobCreate, MediaPreviewIn, TorrentManifestIn, DirectMetadataIn, PresetInput, CookieRemedyIn, CookieTestIn,
 )
+
+from app.pyload_manual_gateway import ManualOwnerIn, ManualScopeIn, ManualAnswerIn
+from app.telegram_gateway import ScopeIn, StartIn, CompleteIn, EligibilityIn
 
 
 OPERATIONS = {
+    ("post", "/pyload/manual/waiting"): ManualOwnerIn,
+    ("post", "/pyload/manual/task"): ManualScopeIn,
+    ("post", "/pyload/manual/answer"): ManualAnswerIn,
+    ("post", "/telegram/connection/status"): ScopeIn,
+    ("post", "/telegram/connection/eligibility"): EligibilityIn,
+    ("post", "/telegram/connection/start"): StartIn,
+    ("post", "/telegram/connection/complete"): CompleteIn,
+    ("post", "/telegram/connection/cancel"): ScopeIn,
+    ("post", "/telegram/connection/disconnect"): ScopeIn,
     ("post", "/preview"): MediaPreviewIn,
+    ("post", "/cookie-remedy"): CookieRemedyIn,
+    ("post", "/cookies/{filename}/test"): CookieTestIn,
     ("post", "/direct-metadata"): DirectMetadataIn,
     ("post", "/torrent/manifest"): TorrentManifestIn,
     ("put", "/engines/{engine_name}/settings"): EngineSettingsIn,

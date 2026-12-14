@@ -15,6 +15,9 @@ class EngineFailureKind(StrEnum):
     CERTIFICATE = "certificate"
     DISK_FULL = "disk_full"
     METADATA_ONLY = "metadata_only"
+    YOUTUBE_UNSUPPORTED_FORMAT = "youtube_unsupported_format"
+    TIMEOUT = "timeout"
+    CAPTCHA_TIMEOUT = "captcha_timeout"
     UNKNOWN = "unknown"
 
 
@@ -25,6 +28,11 @@ class EngineFailure(RuntimeError):
         self.kind = kind
         # Diagnostic stays on the technical side of user_failure_message.
         super().__init__(diagnostic)
+
+
+class YouGetFallbackFailure(EngineFailure):
+    def __init__(self, kind: EngineFailureKind):
+        super().__init__(kind, f"you-get fallback to yt-dlp failed ({kind.value})")
 
 
 def classify_cli_error(line: str) -> EngineFailureKind | None:
