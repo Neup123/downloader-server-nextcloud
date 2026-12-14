@@ -342,11 +342,14 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
     body = await request.json()
     if (not isinstance(body, dict) or
             not {"url", "max_entries"}.issubset(body) or
-            set(body) - {"url", "max_entries", "offset", "engine"}):
+            set(body) - {"url", "max_entries", "offset", "engine", "allow_original_fallback"}):
         raise HTTPException(status_code=422, detail="Invalid media inspection request")
     url, count = body["url"], body["max_entries"]
     offset = body.get("offset", 0)
     engine = body.get("engine", "yt-dlp")
+    allow_original = body.get("allow_original_fallback", False)
+    if type(allow_original) is not bool:
+        raise HTTPException(status_code=422, detail="Invalid original preview capability")
     if (not isinstance(engine, str) or engine not in {"yt-dlp", "gallery-dl"}):
         raise HTTPException(status_code=422, detail="Invalid preview extractor")
     if (not isinstance(url, str) or not 8 <= len(url) <= 4096
@@ -371,7 +374,27 @@ async def user_media_preview(request: Request, context: UserContext = Depends(re
         selected = selection.get("overrides", {}).get("cookies_file")
         if selected:
             payload["cookies_file"] = selected
+        if allow_original and offset == 0 and not selected:
+            # The worker does not downgrade personal format/cookie settings.
+            # An unavailable preference read cannot establish defaults.
+            try:
+                prefs = await read_user_preferences(context)
+                if (not prefs["engine_settings"].get("yt-dlp")
+                        and prefs["default_video_quality"] == "best"):
+                    payload["allow_original_fallback"] = True
+            except Exception:
+                pass
     result = await core_json("POST", "preview", payload=payload, preview_reason_code=True)
+    if isinstance(result, dict) and result.get("kind") == "original":
+        items = result.get("original_item_count")
+        if (payload.get("allow_original_fallback") is not True
+                or result.get("extractor") != "cobalt" or type(items) is not int
+                or not 1 <= items <= 20 or result.get("entries") != []
+                or result.get("formats") != [] or result.get("has_more") is not False):
+            raise HTTPException(status_code=502, detail="Invalid original attachment preview")
+        # Browser needs only the validated count, not the underlying resolver,
+        # its metadata or transport details.
+        return {"kind": "original", "original_item_count": items}
     # Older Core versions may ignore the additive engine selector and return
     # yt-dlp data. Never pass it off as a gallery listing or enable submission.
     if engine == "gallery-dl" and (
