@@ -220,8 +220,13 @@ and returns only live job IDs and remaining seconds. The matching
 requires the current opaque verification ID and human-entered response.
 Never send a Core API key or owner ID from the browser. Refresh the task
 before use, since the wait can expire. These routes fail closed unless the
-Core isolated candidate is available. The native solve UI, notifications,
-external provider and production admission are not yet enabled or accepted.
+Core isolated candidate is available. The existing durable notification tracker alerts the signed owner on an observed
+live verification wait, once per waiting interval, independently of finished/failed
+preferences. The current notification link opens the owner-checked job details;
+the dedicated solve view still requires visual approval and implementation. Polling
+may miss an interval entirely between samples; a crash between native delivery and
+recording can repeat an alert. The native solve UI, external provider and production
+admission are not yet enabled or accepted.
 See the [Core candidate guide](https://github.com/Neup123/Media-Downloader-server/blob/main/docs/pyload-candidate.md).
 
 
