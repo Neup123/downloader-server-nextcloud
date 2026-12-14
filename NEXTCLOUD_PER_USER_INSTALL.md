@@ -15,6 +15,28 @@ The v0.1.0 release remains the administrator-only baseline and cannot accept
 per-user job submissions. **Core 0.3.1 and ExApp 0.5.3 are required** for the
 per-user UI. Never write directly into Nextcloud's data directory.
 
+## Source-SHA development bundles
+
+For explicitly authorized disposable or development installations, choose the
+successful **Publish CI-accepted ExApp image with OCI digest provenance**
+workflow run for the exact accepted main commit. Download its
+`downloader-exapp-provenance-<source-sha>` artifact. New bundles include
+`info.xml`, the matching `downloader-bridge-0.5.3.zip`,
+`image-provenance.json`, `build-inputs.json`, and `SHA256SUMS`.
+
+Extract them together and run `sha256sum -c SHA256SUMS` from that directory.
+Check the full source commit and image digest against the trusted publisher
+run. The source-SHA manifest references a SHA tag, not a native digest;
+reconcile the actual deployed image with `scripts/verify_deployed_exapp.py`
+using that exact source and the independently recorded digest.
+
+Use the manifest and bridge ZIP from the same artifact in Steps 3 and 5,
+not files from the older versioned release. Older publisher artifacts without
+the bridge ZIP are incomplete for this paired installation. A successful
+source-SHA publisher does not replace the versioned release, upgrade the
+Core, or establish production acceptance; the target and matching Core must
+be approved and verified separately.
+
 ## Step 1 — verify connectivity and published tags
 
 On the Docker host, pull the images:

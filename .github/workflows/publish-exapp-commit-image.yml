@@ -184,7 +184,35 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
+
+      - name: Build native bridge from the same accepted source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          (cd bridge && npm ci --no-audit --no-fund && npm test && npm run build)
+          test -s bridge/js/bridge.js
+          test -s bridge/js/dashboard.js
+          test -s bridge/js/library.js
+          test -s bridge/js/settings.js
+
+      - name: Package matching source-SHA deployment bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/downloader_bridge
+          cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bundle/downloader_bridge/
+          cp bridge/README.md bundle/downloader_bridge/
+          (cd bundle && zip -q -r ../exapp-release/downloader-bridge-0.5.3.zip downloader_bridge)
+          (cd exapp-release && sha256sum info.xml image-provenance.json build-inputs.json downloader-bridge-0.5.3.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downloader-exapp-provenance-${{ github.event.workflow_run.head_sha }}
+          path: exapp-release/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Publish the pullable 0.5.3 per-user AppAPI image and UI bridge
         shell: bash
@@ -217,20 +245,8 @@ jobs:
           docker pull "$IMAGE_REPO:$version"
           require_registry_digest "$IMAGE_REPO:$version" "$IMAGE_REPO@$PUBLISHED_DIGEST"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REPO:$version")" = "$SOURCE_SHA"
-          # Package native UI hooks with the versioned ExApp release.
-          (cd bridge && npm ci --no-audit --no-fund && npm test && npm run build)
-          mkdir -p bundle/downloader_bridge
-          cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bundle/downloader_bridge/
-          cp bridge/README.md bundle/downloader_bridge/
-          (cd bundle && zip -q -r ../downloader-bridge-0.5.3.zip downloader_bridge)
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "Downloader Server Nextcloud $version" \
-            appinfo/info.xml downloader-bridge-0.5.3.zip \
+            appinfo/info.xml exapp-release/downloader-bridge-0.5.3.zip \
             --notes "AppAPI ExApp image: \`$IMAGE_REPO:$version\`. The attached appinfo/info.xml refers to this pullable GHCR tag. Follow NEXTCLOUD_PER_USER_INSTALL.md and use the attached bridge ZIP for native Files/Viewer/header/Talk UI, including an opt-in one-link Talk message action and corrected first-use default destination."
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: downloader-exapp-provenance-${{ github.event.workflow_run.head_sha }}
-          path: exapp-release/
-          if-no-files-found: error
-          retention-days: 90

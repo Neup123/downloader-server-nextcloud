@@ -61,7 +61,7 @@ CI-only Docker Socket Proxy.
 1. Verify the actual target Nextcloud instance and host-level deployment capabilities.
 2. Configure the `upstream` remote in your local checkout; the one-time core-main ancestry bootstrap is already complete, as documented in NEXTCLOUD.md.
 3. Install the existing ExApp using its generated source-SHA `info.xml` from a verified release artifact **only after** the target AppAPI/Deploy Daemon passes the administrator Test Deploy. Enter the separate core service origin and secret as ExApp environment variables.
-4. Install the native PHP bridge ZIP from the matching release; it provides the Nextcloud Library route and Personal settings UI.
+4. Install the native PHP bridge ZIP from the same source-SHA publisher artifact (or use both files from one versioned release); it provides the Nextcloud Library route and Personal settings UI. Never mix a development manifest with an older release bridge. See [the installation guide](NEXTCLOUD_PER_USER_INSTALL.md#source-sha-development-bundles).
 5. Verify the Files action, Dashboard, Library, Personal settings, per-user WebDAV delivery and notifications on the target instance. If AppAPI/bridge support is unavailable, block deployment rather than opening the standalone UI.
 
 ## Delivery
