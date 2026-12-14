@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import base64
 import binascii
-import json
 import re
 
 from fastapi import HTTPException, Request
+from nextcloud_exapp.bounded_json import read_bounded_json
 
 NO_STORE = {"Cache-Control": "no-store"}
 JOB = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -16,17 +16,7 @@ TOKEN = re.compile(r"[0-9a-f]{32}")
 async def manual_payload(request: Request, action: str) -> dict:
     if action not in {"waiting", "task", "answer"}:
         raise HTTPException(404, "Manual challenge unavailable", headers=NO_STORE)
-    try:
-        raw = bytearray()
-        async for part in request.stream():
-            if len(raw) + len(part) > 4096:
-                raise HTTPException(413, "Manual challenge request too large", headers=NO_STORE)
-            raw.extend(part)
-        body = json.loads(raw)
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(422, "Invalid manual challenge request", headers=NO_STORE) from None
+    body = await read_bounded_json(request, "Manual challenge", headers=NO_STORE)
     expected = set() if action == "waiting" else ({"job_id"} if action == "task" else {"job_id", "verification_id", "answer"})
     valid = isinstance(body, dict) and set(body) == expected
     if valid and action != "waiting":

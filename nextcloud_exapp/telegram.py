@@ -1,30 +1,17 @@
 """Signed gateway connection contract; Core owns the account state and secrets."""
 from __future__ import annotations
 
-import json
 import re
 from fastapi import HTTPException, Request
+from nextcloud_exapp.bounded_json import read_bounded_json
 
 ACTIONS = frozenset({"status", "start", "complete", "cancel", "disconnect", "eligibility"})
-MAX_BODY = 4096
 
 
 async def telegram_payload(request: Request, action: str) -> dict:
     if action not in ACTIONS:
         raise HTTPException(404, detail="Unknown Telegram connection action")
-    try:
-        raw = bytearray()
-        async for part in request.stream():
-            if len(raw) + len(part) > MAX_BODY:
-                raise HTTPException(413, detail="Telegram connection request too large")
-            raw.extend(part)
-        body = json.loads(raw)
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(422, detail="Invalid Telegram connection request") from None
-    if not isinstance(body, dict):
-        raise HTTPException(422, detail="Invalid Telegram connection request")
+    body = await read_bounded_json(request, "Telegram connection")
     valid = False
     if action in {"status", "cancel", "disconnect"}:
         valid = not body

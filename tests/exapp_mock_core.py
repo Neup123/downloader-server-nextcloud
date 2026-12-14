@@ -27,6 +27,7 @@ _SERVICE_MODES = {"pyload": "off", "cobalt": "off"}
 # Disposable per-scope state, written only by the fixture connection route.
 _TELEGRAM_CONNECTIONS = {"alice": {"configured": False, "pending": None},
                          None: {"configured": True, "pending": None}}
+_VERIFICATION_CONFIGURED: set[str | None] = set()
 _PROVIDED_COOKIE_HOST = "provided-fixture.example"
 _PROVIDED_COOKIE_ROUTE = "/api/v1/provided-cookies/" + _PROVIDED_COOKIE_HOST
 _PROVIDED_COOKIE_RECORDS: set[str] = set()
@@ -101,6 +102,33 @@ class Handler(BaseHTTPRequestHandler):
             "Authorization", "Cookie", "AUTHORIZATION-APP-API",
         )):
             self.respond(400, {"detail": "Browser credentials reached core"})
+            return
+        if self.path.startswith("/api/v1/verification/connection/"):
+            # Disposable wire fixture; only presence is retained, no actual key.
+            action = self.path.rsplit("/", 1)[-1]
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict) or "owner_id" not in data:
+                    raise ValueError()
+                owner = data.pop("owner_id")
+                if owner not in ("alice", None):
+                    raise ValueError()
+                with _STATE_LOCK:
+                    if action == "store" and data == {"api_key": "fixture-verification-only"}:
+                        _VERIFICATION_CONFIGURED.add(owner)
+                    elif action == "disconnect" and not data:
+                        _VERIFICATION_CONFIGURED.discard(owner)
+                    elif action != "status" or data:
+                        raise ValueError()
+                    result = {"configured": owner in _VERIFICATION_CONFIGURED,
+                              "api_key": "synthetic-private-upstream-marker"}
+            except (ValueError, TypeError):
+                self.respond(422, {"detail": "synthetic-private-upstream-marker"})
+                return
+            self.respond(200, result)
             return
         if self.path.startswith("/api/v1/pyload/manual/"):
             # Disposable wire fixture only. Real ownership, expiry and replay

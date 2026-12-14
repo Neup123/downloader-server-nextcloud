@@ -309,3 +309,14 @@ The existing native header and Library status labels recognize `captcha-waiting`
 as “Waiting for manual verification” (localized where translations exist).
 This text is not a solve action or a dedicated challenge screen. The installed
 Core must support the state; older Core releases never emit it.
+
+### Optional verification credential configuration (candidate only)
+
+The signed `/user/api/verification/connection/{action}` and administrator-only
+`/admin/api/verification/connection/{action}` POST routes support `status`,
+`store` and `disconnect`. Status and disconnect accept an empty object;
+store accepts only `api_key`. The ExApp derives the owner itself and never
+returns the key or a shared account's presence. The Core candidate must be
+available; older or production Core rejects the request. This is encrypted
+credential configuration, not a validated provider connection or enabled
+solver. No paid request is issued, and the settings UI is not activated.
