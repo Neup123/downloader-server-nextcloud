@@ -437,7 +437,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     if(kind==='torrent'&&selected.size){
       try{torrentFileIndices([...selected]);}catch{validPlaylist=false;}
-      if(count&&!validPlaylist)count.textContent+=' · '+t('downloader_bridge','Select fewer separate items.');
+      if(count&&!validPlaylist)count.textContent+=' · '+t('downloader_bridge', 'Select fewer separate items.');
     }
     if(count && kind!=='torrent'){
       count.textContent=previewSelectionSummary(choices,selected);
