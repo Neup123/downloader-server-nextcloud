@@ -721,7 +721,13 @@ jobs:
                   headers={"Authorization": auth, "OCS-APIRequest": "true", "Accept": "application/json"},
               ), timeout=15) as response:
                   rows = json.load(response)["ocs"]["data"]
-              return [row for row in rows if row.get("subject") == "Download needs verification"]
+              # AppAPI sets a rich subject, not a parsed plain subject.
+              # OCS v2 exposes both independently; verify the exact native
+              # app identity and either documented rendered subject field.
+              return [row for row in rows
+                      if row.get("app") == "downloader-server-nextcloud"
+                      and "Download needs verification" in
+                      (row.get("subject"), row.get("subjectRich"))]
 
           fixture_wait(True)
           try:
