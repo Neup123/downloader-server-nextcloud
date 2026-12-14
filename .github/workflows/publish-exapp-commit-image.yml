@@ -30,7 +30,8 @@ jobs:
       (github.event.workflow_run.event == 'push' ||
       github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -50,6 +51,9 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          # workflow_run OIDC identifies the triggering default-branch SHA,
+          # not an arbitrary older accepted checkout. Never mis-attest it.
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main
           tag="sha-$SOURCE_SHA"

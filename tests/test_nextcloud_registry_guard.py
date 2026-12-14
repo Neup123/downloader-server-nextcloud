@@ -93,6 +93,8 @@ exit "$GH_EXIT"
         workflow = (ROOT / ".github/workflows/publish-exapp-commit-image.yml").read_text()
         self.assertLess(workflow.index("verify_published_identity"), workflow.index("uses: actions/attest@v4"))
         self.assertIn("if: env.PUBLISH_CREATED == 'true'", workflow)
+        self.assertIn("github.event.workflow_run.head_sha == github.sha", workflow)
+        self.assertIn('test "$SOURCE_SHA" = "$GITHUB_SHA"', workflow)
         self.assertIn('require_registry_digest "$IMAGE_REPO:$version" "$IMAGE_REPO@$PUBLISHED_DIGEST"', workflow)
         self.assertIn('docker tag "$IMAGE_REPO@$PUBLISHED_DIGEST"', workflow)
 
