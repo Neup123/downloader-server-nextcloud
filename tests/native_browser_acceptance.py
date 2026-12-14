@@ -7,6 +7,7 @@ or production Nextcloud is contacted. Failures retain redacted page screenshots.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright, expect
@@ -372,6 +373,43 @@ def check_header_and_dialog(page) -> None:
     expect(popover).to_be_hidden()
     expect(trigger).to_be_focused()
 
+
+
+def check_telegram_link_admission(page) -> None:
+    """Installed native dialog -> real signed AppAPI -> existing Core fixture.
+
+    Read-only eligibility; no actual provider connection or download.
+    The separate signed submission workflow covers the queue boundary.
+    """
+    header = page.locator("#downloader-topbar-progress")
+    expect(header.locator("button.dl-trigger")).to_be_visible(timeout=30_000)
+    header.locator("button.dl-trigger").click()
+    page.locator("#downloader-header-popover .dl-popover-add").click()
+    dialog = page.locator("dialog.dl-link-dialog")
+    source = dialog.get_by_role("textbox", name="Source link")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/eligibility" in r.url) as public:
+        source.fill("https://t.me/fixture_channel/123")
+    assert public.value.status == 200 and public.value.json() == {"required": False}
+    expect(dialog.get_by_text("Telegram post", exact=True)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    expect(dialog.locator(".dl-options")).to_have_count(0)
+    capture(page, "telegram-original-attachment.png")
+    with page.expect_response(lambda r: "/user/api/telegram/connection/eligibility" in r.url) as private:
+        source.fill("https://t.me/c/123456789/123")
+    assert private.value.status == 200 and private.value.json() == {"required": True}
+    expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+    link = dialog.locator(".dl-detect-status").get_by_role("link", name="here")
+    expect(link).to_be_visible()
+    expect(link).to_have_attribute("href", re.compile(r"/settings/user/downloader#downloader-telegram-personal$"))
+    capture(page, "telegram-connection-required.png")
+    link.click()
+    panel = page.locator("#downloader-telegram-personal")
+    expect(panel).to_be_visible(timeout=30_000)
+    expect(panel.get_by_text("Not connected", exact=True)).to_be_visible()
+    expect(page.locator("#downloader-telegram-admin")).to_be_hidden()
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    expect(header.locator("button.dl-trigger")).to_be_visible(timeout=30_000)
+    print("Real Chromium: signed Telegram eligibility, original attachment, requirement deep link and hidden admin scope PASS", flush=True)
 
 
 def check_subtitle_layout(page) -> None:
@@ -1819,6 +1857,7 @@ def main() -> None:
             check_settings(page)
             check_cookie_failure_remedy(page)
             check_header_and_dialog(page)
+            check_telegram_link_admission(page)
             check_subtitle_layout(page)
             check_live_recording_controls(page)
             check_raw_manifest_controls(page)
