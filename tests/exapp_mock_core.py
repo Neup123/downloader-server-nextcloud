@@ -211,7 +211,23 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 self.respond(422, {"detail": "Invalid preview fixture"})
                 return
-            if (isinstance(data, dict) and data.get("url") == "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
+            if (isinstance(data, dict) and data.get("url") == "https://mangadex.org/title/01234567-89ab-cdef-0123-456789abcdef"
+                    and data.get("engine") == "gallery-dl" and data.get("allow_chapter_listing") is True
+                    and data.get("max_entries") == 2 and data.get("offset") in (0, 2)
+                    and set(data) == {"url", "engine", "max_entries", "offset", "allow_chapter_listing"}):
+                offset = data["offset"]
+                if offset == 0:
+                    entries = [{"index": 1, "title": "Chapter 1", "chapter_page_count": 3,
+                                "chapter_source": "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000001",
+                                "private_marker": "synthetic-media-must-not-leak"}]
+                else:
+                    entries = [{"index": 3, "title": "Chapter 3", "chapter_page_count": 4,
+                                "chapter_source": "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000003"}]
+                self.respond(200, {"extractor": "gallery-dl", "kind": "chapters", "title": "Synthetic series",
+                                   "entries": entries, "offset": offset, "max_entries": 2,
+                                   "has_more": offset == 0, "next_offset": 2 if offset == 0 else None,
+                                   "private_marker": "synthetic-root-must-not-leak"})
+            elif (isinstance(data, dict) and data.get("url") == "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
                     and data.get("engine") == "gallery-dl" and data.get("offset") == 0
                     and data.get("max_entries") == 24 and set(data) == {"url", "engine", "max_entries", "offset"}):
                 self.respond(200, {"extractor": "gallery-dl", "kind": "playlist", "title": "Synthetic chapter",
