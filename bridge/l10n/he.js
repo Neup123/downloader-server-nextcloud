@@ -447,5 +447,7 @@ OC.L10N.register("downloader_bridge", {
   "Check the API ID, API hash and international phone number.": "בדקו את ה־API ID, את ה־API hash ואת מספר הטלפון בפורמט בינלאומי.",
   "This Telegram post needs a connected account. Connect it": "נדרש חשבון מחובר להורדת הפוסט הזה ב־Telegram. חברו אותו",
   "Telegram post": "פוסט ב־Telegram",
-  "Download the original attachment. Its type and size are checked when the download starts.": "הורידו את הקובץ המצורף המקורי. סוג הקובץ וגודלו ייבדקו עם תחילת ההורדה."
+  "Download the original attachment. Its type and size are checked when the download starts.": "הורידו את הקובץ המצורף המקורי. סוג הקובץ וגודלו ייבדקו עם תחילת ההורדה.",
+  "Original attachments": "הקבצים המצורפים המקוריים",
+  "All {count} items in this post will be downloaded.": "כל {count} הפריטים בפוסט הזה יורדו."
 }, "nplurals=2; plural=(n != 1);");
