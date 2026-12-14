@@ -238,6 +238,23 @@ jobs:
           echo "sha=$candidate" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
+      - name: Summarize tested candidate and manual recovery path
+        if: steps.candidate.outcome == 'success'
+        shell: bash
+        env:
+          CANDIDATE_BRANCH: ${{ steps.candidate.outputs.branch }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
+          CANDIDATE_CORE_SHA: ${{ steps.candidate.outputs.core_sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo '### Tested Core sync candidate — not accepted main'
+            printf 'Core SHA: `%s`\n\n' "$CANDIDATE_CORE_SHA"
+            printf 'Candidate SHA: `%s`\n\n' "$CANDIDATE_SHA"
+            printf '[Review candidate / open PR if automatic creation fails](%s/%s/compare/main...%s?expand=1)\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$CANDIDATE_BRANCH"
+            echo 'If repository policy blocks PR creation, an authorized maintainer can open the same branch. Recheck the exact head, current base, and all required PR checks; use a merge commit, never squash or rebase. No change to repository permissions is required for manual recovery.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Open tested upstream candidate PR
         if: steps.candidate.outcome == 'success'
         shell: bash
