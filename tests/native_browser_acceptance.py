@@ -472,6 +472,35 @@ def check_admin_background_services(page, ordinary) -> None:
     expect(admin_telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
     expect(admin_telegram.get_by_text("Cover public Telegram posts for other users. Optional.", exact=True)).to_be_visible()
     capture(page, "telegram-admin-status.png")
+
+    # Separate administrator configuration must not change the ordinary
+    # user's personal stored-key state. All operations use synthetic Core.
+    shared_verification = root.locator("#downloader-verification-admin")
+    expect(shared_verification).to_be_visible(timeout=30_000)
+    shared_details = shared_verification.locator("details")
+    expect(shared_details.locator(":scope > summary")).to_have_text("Set up API key")
+    shared_details.locator(":scope > summary").click()
+    shared_key = shared_verification.locator("input[type=password]")
+    shared_key.fill("fixture-verification-only")
+    with page.expect_response(lambda r: "/admin/api/verification/connection/store" in r.url) as shared_saved:
+        shared_verification.get_by_role("button", name="Save key", exact=True).click()
+    assert shared_saved.value.status == 200 and shared_saved.value.json() == {"configured": True}
+    expect(shared_verification.get_by_role("button", name="Remove key", exact=True)).to_be_enabled()
+    expect(shared_key).to_have_value("")
+    ordinary.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
+    ordinary_advanced = ordinary.locator("details.downloader-advanced")
+    expect(ordinary_advanced).to_be_visible(timeout=30_000)
+    ordinary_advanced.locator(":scope > summary").click()
+    ordinary_verification = ordinary_advanced.locator("#downloader-verification-personal")
+    expect(ordinary_verification.locator("details > summary")).to_have_text("Set up API key", timeout=30_000)
+    expect(ordinary_advanced.locator("#downloader-verification-admin")).to_be_hidden()
+    capture(page, "verification-admin-saved.png")
+    with page.expect_response(lambda r: "/admin/api/verification/connection/disconnect" in r.url) as shared_removed:
+        shared_verification.get_by_role("button", name="Remove key", exact=True).click()
+    assert shared_removed.value.status == 200 and shared_removed.value.json() == {"configured": False}
+    expect(shared_key).to_be_enabled()
+    print("Real Chromium: signed administrator verification and isolated personal configuration PASS (synthetic fixture only)", flush=True)
+
     print("Real Chromium: signed administrator Telegram status PASS (read-only fixture)", flush=True)
 
     provided = root.locator("#downloader-provided-cookies")
