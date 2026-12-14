@@ -7,6 +7,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AppApiDeployWorkflowTests(unittest.TestCase):
+    def test_every_main_push_reaches_appapi_acceptance(self):
+        source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
+        trigger = source.split("\n  push:\n", 1)[1].split("\n  pull_request:\n", 1)[0]
+        self.assertIn("branches: [main]", trigger)
+        self.assertNotIn("paths:", trigger)
+        self.assertNotIn("paths-ignore:", trigger)
+
     def test_disposable_docker_deploy_checks_lifecycle(self):
         source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
         for required in (
@@ -86,7 +93,6 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
     def test_native_activity_localization_runs_inside_installed_nextcloud(self):
         source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
         fixture = (ROOT / "tests/native_activity_localization.php").read_text()
-        self.assertIn('- "tests/native_activity_localization.php"', source)
         self.assertIn(
             "docker exec -i --user www-data downloader-appapi-nextcloud php < tests/native_activity_localization.php",
             source,
@@ -102,7 +108,6 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
     def test_native_dashboard_localization_runs_inside_installed_nextcloud(self):
         source = (ROOT / ".github/workflows/appapi-docker-deploy-e2e.yml").read_text()
         fixture = (ROOT / "tests/native_dashboard_localization.php").read_text()
-        self.assertIn('- "tests/native_dashboard_localization.php"', source)
         self.assertIn(
             "docker exec -i --user www-data downloader-appapi-nextcloud php < tests/native_dashboard_localization.php",
             source,
