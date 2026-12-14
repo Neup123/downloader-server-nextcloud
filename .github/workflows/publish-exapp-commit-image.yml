@@ -203,7 +203,7 @@ jobs:
           set -euo pipefail
           mkdir -p bundle/downloader_bridge
           cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bundle/downloader_bridge/
-          cp bridge/README.md bundle/downloader_bridge/
+          cp bridge/README.md bridge/LICENSE bundle/downloader_bridge/
           (cd bundle && zip -q -r ../exapp-release/downloader-bridge-0.5.3.zip downloader_bridge)
           (cd exapp-release && sha256sum info.xml image-provenance.json build-inputs.json downloader-bridge-0.5.3.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
 

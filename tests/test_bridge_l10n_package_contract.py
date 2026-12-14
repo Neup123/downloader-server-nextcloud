@@ -17,6 +17,10 @@ def test_native_l10n_catalogs_enter_both_install_paths() -> None:
     assert "bridge/l10n package/downloader_bridge/" in release
     assert "bridge/l10n bridge-install/downloader_bridge/" in disposable
     assert "bridge/l10n bundle/downloader_bridge/" in publisher
+    assert "bridge/README.md bridge/LICENSE package/downloader_bridge/" in release
+    assert "bridge/README.md bridge/LICENSE bridge-install/downloader_bridge/" in disposable
+    assert "bridge/README.md bridge/LICENSE bundle/downloader_bridge/" in publisher
+    assert (ROOT / "bridge/LICENSE").is_file()
     assert "Util::addTranslations(Application::APP_ID);" in listener
     assert listener.index("Util::addTranslations") < listener.index("Util::addInitScript")
     assert (ROOT / "bridge/l10n/he.js").is_file()
