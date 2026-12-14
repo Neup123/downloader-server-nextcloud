@@ -112,7 +112,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < size <= 4096:
                     raise ValueError()
                 data = json.loads(self.rfile.read(size))
-                if action == "task" and data == scope:
+                if action == "waiting" and data == {"owner_id": "alice"}:
+                    result = [{"job_id": scope["job_id"], "seconds_remaining": 60,
+                               "task_id": 41, "verification_id": token}]
+                elif action == "task" and data == scope:
                     result = {"verification_id": token, "image_mime": "image/png",
                               "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
                               "seconds_remaining": 60, "task_id": 41}
