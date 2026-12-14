@@ -25,6 +25,10 @@ class ResolverPolicyTests(unittest.TestCase):
                          {".github/workflows/manual-commons-webdav.yml": "theirs"})
         with self.assertRaises(ValueError):
             plan_conflicts([".github/workflows/manual-commons-webdav-copy.yml"])
+        self.assertEqual(plan_conflicts([".github/workflows/pyload-candidate.yml"]),
+                         {".github/workflows/pyload-candidate.yml": "theirs"})
+        with self.assertRaises(ValueError):
+            plan_conflicts([".github/workflows/pyload-candidate-copy.yml"])
         self.assertNotIn(".github/workflows/pinned-engine-updates-copy.yml", CORE_TEST_ONLY)
         self.assertEqual(UPSTREAM, frozenset({
             "web/package-lock.json",
