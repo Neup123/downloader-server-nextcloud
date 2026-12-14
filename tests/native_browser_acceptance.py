@@ -312,6 +312,17 @@ def check_admin_background_services(page) -> None:
         expect(pyload.get_by_role("button", name="Off", exact=True)).to_have_attribute("aria-pressed", "true")
     capture(page, "02b-admin-background-services.png")
     print("Signed native administrator service modes and unavailable activation: PASS", flush=True)
+
+    # Read-only native Telegram status must respect the two existing signed
+    # scopes. The disposable fixture advertises a shared account but never
+    # exposes a provider identity or any connection material to Alice.
+    admin_telegram = root.locator("#downloader-telegram-admin")
+    expect(admin_telegram).to_be_visible(timeout=30_000)
+    expect(admin_telegram.get_by_text("Connection saved", exact=True)).to_be_visible()
+    expect(admin_telegram.get_by_text("Cover public Telegram posts for other users. Optional.", exact=True)).to_be_visible()
+    capture(page, "telegram-admin-status.png")
+    print("Real Chromium: signed administrator Telegram status PASS (read-only fixture)", flush=True)
+
     provided = root.locator("#downloader-provided-cookies")
     expect(provided).to_be_visible(timeout=30_000)
     expect(provided.get_by_text("Provide for all users", exact=True)).to_be_visible()
