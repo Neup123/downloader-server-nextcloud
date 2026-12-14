@@ -112,8 +112,14 @@ def chapter_directory_response(result: Any, *, offset: int, count: int) -> dict:
             raise invalid()
         seen.add(child)
         previous = index
-        rows.append({"index": index, "title": entry["title"], "chapter_source": source,
-                     "chapter_page_count": pages})
+        row = {"index": index, "title": entry["title"], "chapter_source": source,
+               "chapter_page_count": pages}
+        timestamp = entry.get("timestamp")
+        if timestamp is not None:
+            if type(timestamp) is not int or not 0 <= timestamp <= 253402300799:
+                raise invalid()
+            row["timestamp"] = timestamp
+        rows.append(row)
     return {"kind": "chapters", "extractor": "gallery-dl", "title": result["title"],
             "offset": offset, "max_entries": count, "entries": rows,
             "has_more": result["has_more"], "next_offset": expected_next}

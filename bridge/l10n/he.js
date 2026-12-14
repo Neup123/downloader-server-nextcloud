@@ -483,5 +483,8 @@ OC.L10N.register("downloader_bridge", {
   "No selectable pages were reported.": "לא נמצאו עמודים שניתן לבחור.",
   "Queued {count} chapters.": "{count} פרקים נוספו לתור.",
   "Queued {count} chapters. Remaining selections were kept; check the link and try again.": "{count} פרקים נוספו לתור. יתר הבחירות נשמרו; בדקו את הקישור ונסו שוב.",
-  "A selected person or group no longer exists. Remove it from your selection and try again. Your draft is kept.": "משתמש או קבוצה שנבחרו אינם קיימים עוד. הסירו אותם מהבחירה ונסו שוב. הטיוטה נשמרת."
+  "A selected person or group no longer exists. Remove it from your selection and try again. Your draft is kept.": "משתמש או קבוצה שנבחרו אינם קיימים עוד. הסירו אותם מהבחירה ונסו שוב. הטיוטה נשמרת.",
+  "Publication date (loaded chapters)": "תאריך פרסום (פרקים שנטענו)",
+  "Published from": "פורסם החל מ־",
+  "Published to": "פורסם עד"
 }, "nplurals=2; plural=(n != 1);");

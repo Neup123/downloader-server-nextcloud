@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isMangaTitle,directoryPage,pageMetadata,selectedPageCount,togglePage,chapterPayload} from '../src/chapter-picker.mjs';
+import {isMangaTitle,directoryPage,pageMetadata,selectedPageCount,togglePage,chapterPayload,chapterDay,filterChapters} from '../src/chapter-picker.mjs';
 const chapter='https://mangadex.org/chapter/00000000-0000-4000-8000-000000000001';
 const row={index:2,title:'Chapter 2',chapter_source:chapter,chapter_page_count:3};
 const directory={kind:'chapters',extractor:'gallery-dl',offset:0,max_entries:24,has_more:true,next_offset:24,entries:[row]};
@@ -22,4 +22,13 @@ test('all-except selection preserves unseen pages; partial mode uses stable iden
   const page={kind:'playlist',extractor:'gallery-dl',chapter_cbz:true,offset:0,has_more:false,next_offset:null,entries:[{index:1,selection_id:id}]};
   assert.equal(pageMetadata(page,0).rows[0].selection_id,id);
   assert.throws(()=>pageMetadata({...page,chapter_cbz:false},0));
+});
+
+test('publication filtering preserves source order and never guesses missing dates',()=>{
+  const dated={...row,timestamp:1797228000};
+  const old={...row,title:'Old',timestamp:1796083200};
+  assert.equal(chapterDay(dated),'2026-12-14');assert.equal(chapterDay(row),'');
+  assert.deepEqual(filterChapters([dated,row,old],'','2026-12-10','2026-12-14'),[dated]);
+  assert.deepEqual(filterChapters([dated,row,old],'','','',2),[dated,row]);
+  assert.throws(()=>directoryPage({...directory,entries:[{...row,timestamp:'secret'}]},0));
 });
