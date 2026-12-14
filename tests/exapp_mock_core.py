@@ -220,6 +220,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
             elif data == {"url": "https://example.test/video", "max_entries": 2, "owner_id": "alice"}:
                 self.respond(200, {"extractor": "Generic", "kind": "video", "entries": []})
+            elif (isinstance(data, dict) and set(data) == {"url", "owner_id", "max_entries", "offset", "allow_original_fallback"}
+                  and data.get("owner_id") == "alice"
+                  and data.get("url") == "https://www.instagram.com/p/ABC_123/"
+                  and data.get("offset") == 0 and data.get("allow_original_fallback") is True
+                  and data.get("max_entries") in (2, 24)):
+                self.respond(200, {"kind": "original", "extractor": "cobalt",
+                                   "original_item_count": 2, "entries": [], "formats": [],
+                                   "has_more": False, "private_marker": "synthetic-transport-must-not-leak"})
             elif (isinstance(data, dict) and data.get("owner_id") == "alice"
                   and data.get("url") == "https://example.org/fixture-first-auth"
                   and data.get("engine", "yt-dlp") == "yt-dlp"):
