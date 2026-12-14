@@ -221,6 +221,7 @@ class JobTracker:
             )
             if result.rowcount != 1:
                 raise RuntimeError("Could not record verification notification")
+        self._record_success("notification")
 
     def _record_failure(self, stage: str, error: Exception) -> None:
         self._errors[stage] += 1
