@@ -139,7 +139,7 @@ export function createChapterPicker({api,initial,source,folder,isCurrent,onChang
       if(!current())return;
       const prior=new Set(rows.map(row=>row.chapter_source));
       if(result.rows.some(row=>prior.has(row.chapter_source)))throw Error();
-      rows.push(...result.rows);next=result.next;renderGrid();
+      rows.push(...result.rows);next=result.next;loading=false;renderGrid();
     }catch{if(current()){observer?.disconnect();warning.textContent=t('downloader_bridge','Could not load more items. Please try again.');}}
     finally{loading=false;}
   }

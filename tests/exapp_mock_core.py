@@ -227,6 +227,28 @@ class Handler(BaseHTTPRequestHandler):
                                    "entries": entries, "offset": offset, "max_entries": 2,
                                    "has_more": offset == 0, "next_offset": 2 if offset == 0 else None,
                                    "private_marker": "synthetic-root-must-not-leak"})
+            elif (isinstance(data, dict) and data.get("url") == "https://mangadex.org/title/01234567-89ab-cdef-0123-456789abcdef"
+                    and data.get("engine") == "gallery-dl" and data.get("allow_chapter_listing") is True
+                    and data.get("max_entries") == 24 and data.get("offset") in (0, 24)
+                    and set(data) == {"url", "engine", "max_entries", "offset", "allow_chapter_listing"}):
+                first = data["offset"] == 0
+                suffix = 1 if first else 3
+                self.respond(200, {"extractor": "gallery-dl", "kind": "chapters", "title": "Synthetic series",
+                                   "entries": [{"index": 1 if first else 25, "title": f"Chapter {suffix}",
+                                                "chapter_page_count": 3 if first else 4,
+                                                "chapter_source": f"https://mangadex.org/chapter/00000000-0000-4000-8000-{suffix:012d}"}],
+                                   "offset": data["offset"], "max_entries": 24,
+                                   "has_more": first, "next_offset": 24 if first else None})
+            elif (isinstance(data, dict) and data.get("url") in (
+                    "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000001",
+                    "https://mangadex.org/chapter/00000000-0000-4000-8000-000000000003")
+                    and data.get("engine") == "gallery-dl" and data.get("offset") == 0
+                    and data.get("max_entries") == 24 and set(data) == {"url", "engine", "max_entries", "offset"}):
+                letters = "abc" if data["url"].endswith("001") else "def0"
+                self.respond(200, {"extractor": "gallery-dl", "kind": "playlist", "title": "Synthetic chapter",
+                                   "entries": [{"index": i + 1, "title": f"Page {i + 1}", "selection_id": letter * 64}
+                                               for i, letter in enumerate(letters)],
+                                   "offset": 0, "has_more": False, "next_offset": None})
             elif (isinstance(data, dict) and data.get("url") == "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
                     and data.get("engine") == "gallery-dl" and data.get("offset") == 0
                     and data.get("max_entries") == 24 and set(data) == {"url", "engine", "max_entries", "offset"}):
