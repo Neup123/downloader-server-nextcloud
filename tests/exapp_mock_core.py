@@ -21,7 +21,7 @@ _STATE_LOCK = Lock()
 _TEST_JOB: dict | None = None
 _COOKIE_RECORDS: dict[str, dict] = {}
 _COOKIE_PREFIX = 'nc-' + hashlib.sha256(b'alice').hexdigest()[:24] + '-'
-_COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example')}
+_COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example', 'provided-fixture.example')}
 _SERVICE_MODES = {"pyload": "off", "cobalt": "off"}
 # Disposable per-scope state, written only by the fixture connection route.
 _TELEGRAM_CONNECTIONS = {"alice": {"configured": False, "pending": None},
