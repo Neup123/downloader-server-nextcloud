@@ -523,16 +523,44 @@ jobs:
               raise AssertionError("Non-admin Alice accessed the admin Files readiness report")
           print("Real AppAPI admin: entitled user+group Files status, no secret, nonadmin forbidden")
 
-          # The mock core DOES NOT download. Its POST response is an
-          # independent gate that the ExApp's real nc_py_api Files calls
-          # successfully created the missing /Downloads folder.
+          # Exercise the actual installed signed job route with an explicit
+          # guarded Telegram candidate. The fixture checks the exact owner,
+          # delivery, source, submission identity and absence of overrides.
+          # It never contacts Telegram. The later native Chromium flow still
+          # submits the ordinary generic direct-file job.
+          telegram_job = {"url": "https://t.me/fixture_channel/123", "engine": "telegram",
+                          "submission_id": "8f07d4f4-e52a-4b70-892b-ced96dd9d000"}
+          for user, payload, expected in (
+              ("bob", telegram_job, 403),
+              ("alice", {**telegram_job, "owner_id": "bob"}, 422),
+              ("alice", {**telegram_job, "delivery": {"username": "bob"}}, 422),
+              ("alice", {**telegram_job, "overrides": {"cookies_file": "bob.txt"}}, 422),
+              ("alice", {**telegram_job, "audio_only": True}, 422),
+              ("alice", {**telegram_job, "submission_id": "invalid"}, 422),
+          ):
+              try:
+                  urlopen(signed_request(user, "/user/api/jobs", method="POST",
+                                         payload=payload), timeout=45)
+              except HTTPError as exc:
+                  assert exc.code == expected, (user, exc.code, expected)
+              else:
+                  raise AssertionError("Invalid signed Telegram job was accepted")
+          with urlopen(signed_request("alice", "/user/api/jobs"), timeout=30) as response:
+              assert json.load(response) == [], "Rejected requests created jobs"
+          # The fixture does not download. Its acceptance independently
+          # checks the signed payload after real Nextcloud folder creation.
           with urlopen(signed_request(
-              "alice", "/user/api/jobs", method="POST",
-              payload={"url": "https://example.test/dummy.pdf", "engine": "generic"}
+              "alice", "/user/api/jobs", method="POST", payload=telegram_job
           ), timeout=45) as response:
+              assert response.status == 202
               created = json.load(response)
           assert created["owner_id"] == "alice", created
-          assert created["delivery"]["folder"] == "Downloads", created
+          assert created["engine"] == "telegram"
+          assert created["url"] == telegram_job["url"]
+          assert created["delivery"] == {"mode": "webdav", "folder": "Downloads"}
+          assert created["status"] == "queued"
+          assert "ci-only-unused-dav-secret" not in json.dumps(created)
+          print("REAL_SIGNED_TELEGRAM_JOB_PAYLOAD_FIXTURE_PASS")
           with urlopen(dav_folder(), timeout=30) as response:
               assert response.status == 207, response.status
               assert b"collection" in response.read().lower()
@@ -542,6 +570,11 @@ jobs:
           with urlopen(signed_request("alice", "/user/api/jobs"), timeout=30) as response:
               pending_jobs = json.load(response)
           assert [job["status"] for job in pending_jobs] == ["queued"], pending_jobs
+          assert pending_jobs[0]["id"] == created["id"]
+          assert pending_jobs[0]["owner_id"] == "alice"
+          assert pending_jobs[0]["engine"] == "telegram"
+          assert pending_jobs[0]["url"] == telegram_job["url"]
+          assert "ci-only-unused-dav-secret" not in json.dumps(pending_jobs)
           with urlopen(signed_request("alice", "/user/api/settings"), timeout=30) as response:
               pending_settings = json.load(response)
           assert pending_settings["app_password_configured"] is True
