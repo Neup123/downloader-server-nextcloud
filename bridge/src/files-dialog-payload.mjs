@@ -77,14 +77,14 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
     throw new Error('Unsupported audio/video quality.');
   }
   const kind = options.kind || 'auto';
-  if(kind==='telegram'){
-    // A validated eligibility response admits an original file, but does not
-    // know its media type. Leave content_type absent to use the default folder.
-    if(!isTelegramSource(url)||audioOnly||quality!=='best'||options.subtitles===true
+  if(kind==='telegram'||kind==='original'){
+    // Original attachments have no proven media type or selectable formats.
+    // The existing worker independently admits its default yt-dlp fallback.
+    if((kind==='telegram'&&!isTelegramSource(url))||audioOnly||quality!=='best'||options.subtitles===true
         ||options.extractor||options.recordingEngine||options.manifestEngine||options.bbdownEngine
         ||(options.container&&options.container!=='original')||options.selectedIndices?.length)
-      throw new Error('Invalid Telegram post selection.');
-    const payload={url,engine:'telegram'};
+      throw new Error('Invalid original attachment selection.');
+    const payload={url,engine:kind==='telegram'?'telegram':'yt-dlp'};
     if(folder!==null)payload.folder=folder;
     attachSubmissionIdentity(payload,options.submissionId);
     return payload;

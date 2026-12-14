@@ -483,6 +483,43 @@ jobs:
               assert json.load(response)["kind"] == "video"
           print("Real AppAPI signed gallery preview: window, entitlement, compatibility PASS")
 
+          original = {"url": "https://www.instagram.com/p/ABC_123/", "max_entries": 2,
+                      "offset": 0, "allow_original_fallback": True}
+          with urlopen(signed_request("alice", path, method="POST", payload=original), timeout=30) as response:
+              assert json.load(response) == {"kind": "original", "original_item_count": 2}
+          for user, payload, expected in (
+              ("bob", original, 403),
+              ("alice", {**original, "allow_original_fallback": "true"}, 422),
+              ("alice", {**original, "owner_id": "bob"}, 422),
+              ("alice", {**original, "cookies_file": "bob.txt"}, 422),
+              ("alice", {**original, "allow_original_fallback": False}, 422),
+          ):
+              try:
+                  urlopen(signed_request(user, path, method="POST", payload=payload), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == expected, (user, exc.code, expected)
+              else:
+                  raise AssertionError("Invalid original preview request was accepted")
+          # Personal quality settings must not be silently downgraded by fallback.
+          settings_path = "/user/api/settings"
+          with urlopen(signed_request("alice", settings_path), timeout=30) as response:
+              original_quality = json.load(response)["default_video_quality"]
+          try:
+              with urlopen(signed_request("alice", settings_path, method="PUT",
+                           payload={"default_video_quality": "720"}), timeout=30) as response:
+                  assert json.load(response)["default_video_quality"] == "720"
+              try:
+                  urlopen(signed_request("alice", path, method="POST", payload=original), timeout=30)
+              except HTTPError as exc:
+                  assert exc.code == 422
+              else:
+                  raise AssertionError("Original fallback bypassed saved quality")
+          finally:
+              with urlopen(signed_request("alice", settings_path, method="PUT",
+                           payload={"default_video_quality": original_quality}), timeout=30) as response:
+                  assert json.load(response)["default_video_quality"] == original_quality
+          print("Real AppAPI signed original attachment preview negotiation and redaction PASS")
+
           with urlopen(signed_request("alice", "/user/api/settings"), timeout=30) as response:
               settings = json.load(response)
           assert settings["app_password_configured"] is False

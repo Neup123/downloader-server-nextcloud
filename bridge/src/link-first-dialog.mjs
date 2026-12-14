@@ -56,6 +56,8 @@ export function classifyPreview(url, preview) {
   if (looksLikeDirectFile(input)) return 'direct';
   if (!preview || typeof preview !== 'object') return 'unsupported';
   if (preview.kind === 'direct') return 'direct';
+  if (preview.kind === 'original') return Number.isInteger(preview.original_item_count)
+    && preview.original_item_count>=1 && preview.original_item_count<=20 ? 'original' : 'unsupported';
   if (preview.kind === 'playlist' && Array.isArray(preview.entries)) {
     if(preview.extractor==='gallery-dl')return galleryPreviewIsSelectable(preview)?'gallery':'unsupported';
     const path = new URL(input).pathname;
@@ -921,9 +923,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       message(linkFailureMessage(failure));
       return;
     }
-    if(kind==='telegram'){
-      details.append(e('h3',t('downloader_bridge', 'Telegram post')),
-        e('p',t('downloader_bridge', 'Download the original attachment. Its type and size are checked when the download starts.'),'dl-muted'));
+    if(kind==='telegram'||kind==='original'){
+      details.append(e('h3',kind==='telegram'?t('downloader_bridge', 'Telegram post'):t('downloader_bridge', 'Original attachments')));
+      if(kind==='original'&&preview.original_item_count>1)
+        details.append(e('p',t('downloader_bridge', 'All {count} items in this post will be downloaded.',{count:localizedNumber(preview.original_item_count)})));
+      details.append(e('p',t('downloader_bridge', 'Download the original attachment. Its type and size are checked when the download starts.'),'dl-muted'));
       refreshSubmit();return;
     }
     if(kind==='torrent'){
@@ -1102,7 +1106,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     let original=null, detected='unsupported', failure='could_not_check';
     try{
-      original=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0});
+      original=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0,allow_original_fallback:true});
       if(token!==generation||closed)return;
       if(bbdownPlaylistPreview(original)){
         try {
@@ -1134,7 +1138,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     }
     // Do not disturb a successful video/audio/list extractor. Only an
     // unsupported or unconfirmed direct guess gets the public gallery probe.
-    if((detected==='unsupported'||detected==='direct')&&failure!=='malformed'&&failure!=='item_not_found'){
+    if((detected==='unsupported'||detected==='direct'||detected==='original')&&failure!=='malformed'&&failure!=='item_not_found'){
       try{
         const gallery=await api('/media-preview','POST',{url:value,max_entries:PAGE,offset:0,engine:'gallery-dl'});
         if(token!==generation||closed)return;
