@@ -16,7 +16,7 @@ def test_legacy_admin_entrypoints_redirect_to_nextcloud_settings():
     for endpoint in (dashboard,reference):
         response=asyncio.run(endpoint(admin))
         assert response.status_code == 303
-        assert response.headers["location"] == "/settings/admin/declarative_settings"
+        assert response.headers["location"] == "/settings/admin/downloader"
         assert response.headers["cache-control"] == "no-store"
 
 
@@ -54,7 +54,7 @@ def test_browser_routes_never_serve_old_bundled_html_or_core_api_keys():
     assert 'DIST / "admin.html"' not in main
     assert 'DIST / "api-reference.html"' not in main
     assert '"/apps/downloader_bridge/library"' in main
-    assert '"/settings/admin/declarative_settings"' in main
+    assert '"/settings/admin/downloader"' in main
     assert 'os.environ.get("DOWNLOADER_API_TOKEN"' in main
     assert "url: str" not in main  # no browser-supplied service origin
 

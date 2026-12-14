@@ -53,31 +53,13 @@ def config() -> ProxySettings:
 
 
 async def enabled_handler(enabled: bool, nc: AsyncNextcloudApp) -> str:
-    """Remove obsolete raw personal form; native PHP bridge hosts it instead.
-
-    The administrator-only entitlement form remains declarative. The per-user
-    settings API is still authoritative and exclusively signed by AppAPI.
-    """
-    try:
-        await nc.ui.settings.unregister_form("downloader_user_preferences")
-    except Exception:
-        # The old form may never have been registered on a fresh install.
-        pass
-    admin_form = {
-        "id": "downloader_admin_access", "section_type": "admin",
-        "section_id": "declarative_settings", "title": "Downloader access",
-        "description": "Assign entitlement by Nextcloud user IDs and/or group IDs; leave blank to deny.",
-        "fields": [
-            {"id": "allowed_users", "title": "Entitled user IDs (comma separated)",
-             "type": "text", "default": ""},
-            {"id": "allowed_groups", "title": "Entitled group IDs (comma separated)",
-             "type": "text", "default": ""},
-        ],
-    }
-    if enabled:
-        await nc.ui.settings.register_form(admin_form)
-    else:
-        await nc.ui.settings.unregister_form(admin_form["id"])
+    """Retire both raw declarative forms; the native bridge owns access UI."""
+    for form_id in ("downloader_user_preferences", "downloader_admin_access"):
+        try:
+            await nc.ui.settings.unregister_form(form_id)
+        except Exception:
+            # A form may never have been registered on a fresh install.
+            pass
     return ""
 
 
@@ -123,7 +105,7 @@ async def dashboard(_admin: UserContext = Depends(require_admin)):
     # Administer service access in Nextcloud, never a standalone Core UI.
     # Core URL and token are installed in AppAPI configuration server-side.
     return RedirectResponse(
-        url="/settings/admin/declarative_settings", status_code=303,
+        url="/settings/admin/downloader", status_code=303,
         headers={"Cache-Control": "no-store"},
     )
 
@@ -132,7 +114,7 @@ async def dashboard(_admin: UserContext = Depends(require_admin)):
 async def reference(_admin: UserContext = Depends(require_admin)):
     # Legacy HTML API-reference entry must not open a separate raw UI.
     return RedirectResponse(
-        url="/settings/admin/declarative_settings", status_code=303,
+        url="/settings/admin/downloader", status_code=303,
         headers={"Cache-Control": "no-store"},
     )
 

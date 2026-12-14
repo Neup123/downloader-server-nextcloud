@@ -1,4 +1,5 @@
 import {t} from './download-labels.mjs';
+import {mountEntitlementPicker} from './entitlement-picker.mjs';
 import {createBackgroundServicePanel} from './background-services.mjs';
 import {createTelegramConnectionPanel} from './telegram-connection.mjs';
 import {settingLabel} from './settings-field-labels.mjs';
@@ -158,6 +159,8 @@ function sizeFolderField(field:HTMLInputElement){
   field.size=Math.max(1,Math.min(56,field.value.length+1));
 }
 function start() {
+  const adminRoot=document.getElementById('downloader-admin-entitlements');
+  if(adminRoot){mountEntitlementPicker(adminRoot,adminApi);return;}
   const root=document.getElementById('downloader-settings-app');
   if(!root)return;
   document.head.append(Object.assign(element('style'),{textContent:CSS}));

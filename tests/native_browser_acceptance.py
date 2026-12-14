@@ -2157,6 +2157,38 @@ def check_library_action_localization(page) -> None:
 
 
 
+def check_native_entitlement_picker(page, ordinary) -> None:
+    url = BASE + "/index.php/settings/admin/downloader"
+    page.goto(url, wait_until="domcontentloaded")
+    root = page.locator("#downloader-admin-entitlements")
+    expect(root.get_by_text("No unsaved changes", exact=True)).to_be_visible(timeout=30_000)
+    search = root.get_by_role("searchbox", name="Search directory")
+    search.fill("bob")
+    bob = root.get_by_role("checkbox", name="bob", exact=True)
+    expect(bob).to_be_visible(timeout=30_000)
+    expect(bob).not_to_be_checked()
+    bob.check()
+    expect(root.get_by_text("Unsaved access changes", exact=True)).to_be_visible()
+    root.get_by_role("button", name="Discard changes").click()
+    expect(bob).not_to_be_checked()
+    bob.check()
+    root.get_by_role("button", name="Save access changes").click()
+    expect(root.get_by_text("Access changes saved", exact=True)).to_be_visible(timeout=30_000)
+    page.reload(wait_until="domcontentloaded")
+    expect(root.get_by_text("No unsaved changes", exact=True)).to_be_visible(timeout=30_000)
+    search.fill("bob")
+    expect(bob).to_be_checked(timeout=30_000)
+    bob.uncheck()
+    root.get_by_role("button", name="Save access changes").click()
+    expect(root.get_by_text("Access changes saved", exact=True)).to_be_visible(timeout=30_000)
+    root.get_by_role("combobox", name="Directory type").select_option("group")
+    search.fill("downloader-allowed")
+    expect(root.get_by_role("checkbox", name="downloader-allowed", exact=True)).to_be_checked(timeout=30_000)
+    ordinary.goto(url, wait_until="domcontentloaded")
+    expect(ordinary.locator("#downloader-admin-entitlements")).to_have_count(0)
+    capture(page, "native-admin-entitlements.png")
+
+
 def main() -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
@@ -2193,6 +2225,7 @@ def main() -> None:
             ordinary_page = ordinary_context.new_page()
             try:
                 check_admin_background_services(admin_page, ordinary_page)
+                check_native_entitlement_picker(admin_page, ordinary_page)
             except Exception:
                 capture(admin_page, "failure-admin-background-services.png")
                 raise
