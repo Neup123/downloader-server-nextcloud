@@ -337,6 +337,28 @@ def personal_coverage_snapshot(page) -> tuple[str, str]:
     return vault.inner_text(), telegram.inner_text()
 
 
+def covered_cookie_offer(page, available: bool) -> None:
+    """The identical native response must work with shared or personal coverage."""
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+    trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+    expect(trigger).to_be_visible(timeout=30_000)
+    trigger.click()
+    page.locator("#downloader-header-popover .dl-popover-add").click()
+    dialog = page.locator("dialog.dl-link-dialog")
+    with page.expect_response(lambda r: "/user/api/media-preview" in r.url
+                              and r.request.post_data_json.get("engine", "yt-dlp") == "yt-dlp") as reply:
+        dialog.get_by_role("textbox", name="Source link").fill("https://provided-fixture.example/media")
+    if available:
+        assert reply.value.status == 200 and reply.value.json()["title"] == "Synthetic covered clip"
+        expect(dialog.get_by_text("Synthetic covered clip", exact=False)).to_be_visible()
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_visible()
+    else:
+        assert reply.value.status == 422
+        expect(dialog.get_by_role("button", name="Download", exact=True)).to_be_hidden()
+        expect(dialog.locator(".dl-detect-status").get_by_role("link", name="here")).to_be_visible()
+    page.keyboard.press("Escape")
+
+
 def public_telegram_offer(page, required: bool) -> None:
     page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
     trigger = page.locator("#downloader-topbar-progress .dl-trigger")
@@ -438,6 +460,8 @@ def check_admin_background_services(page, ordinary) -> None:
 
     # Administrator coverage is invisible in a different authenticated browser.
     assert personal_coverage_snapshot(ordinary) == baseline
+    covered_cookie_offer(ordinary, available=True)
+    assert personal_coverage_snapshot(ordinary) == baseline
     personal = ordinary.locator("#downloader-site-cookies")
     personal.get_by_role("button", name="Add site cookies").click()
     personal.get_by_placeholder("example.com").fill(host)
@@ -450,6 +474,7 @@ def check_admin_background_services(page, ordinary) -> None:
     expect(own_row).to_contain_text("Saved · validity not tested")
     expect(personal.get_by_text("Provided · validity not tested", exact=False)).to_have_count(0)
     capture(ordinary, "personal-same-site-cookie.png")
+    covered_cookie_offer(ordinary, available=True)
 
     row.click()
     with page.expect_response(lambda response: "/admin/api/provided-cookies/" in response.url
@@ -461,7 +486,8 @@ def check_admin_background_services(page, ordinary) -> None:
 
     # Revoking shared coverage must not delete the user's own credential or
     # change its visible status. Reload both scopes, not just cached DOM.
-    ordinary.reload(wait_until="domcontentloaded")
+    covered_cookie_offer(ordinary, available=True)
+    ordinary.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     expect(ordinary.locator("details.downloader-advanced")).to_be_visible(timeout=30_000)
     ordinary.locator("details.downloader-advanced summary").first.click()
     expect(own_row).to_contain_text("Saved · validity not tested", timeout=30_000)
@@ -470,6 +496,7 @@ def check_admin_background_services(page, ordinary) -> None:
         personal.get_by_role("button", name="Remove selected site cookies").click()
     assert removed.value.status == 200
     assert personal_coverage_snapshot(ordinary) == baseline
+    covered_cookie_offer(ordinary, available=False)
 
     # Shared public Telegram admission disappears on administrator revocation,
     # but no new administrator metadata appears in the personal settings.
