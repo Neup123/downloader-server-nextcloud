@@ -92,17 +92,21 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
   if (!SUPPORTED_SOURCE_KINDS.includes(kind)) {
     throw new Error('Unsupported content type.');
   }
-  if (kind === 'manga' && options.cbz !== false) {
+  const chapter = kind === 'manga' && options.extractor === 'gallery-dl' && options.chapterCbz === true;
+  if (kind === 'manga' && !chapter && options.cbz !== false) {
     throw new Error('The extractor does not provide a CBZ packaging capability.');
   }
   if(kind==='torrent' && !/^magnet:\?/i.test(url)) {
     throw new Error('Torrent download requires a magnet link.');
   }
   if(options.extractor==='gallery-dl'){
-    if(kind!=='gallery'||audioOnly)throw new Error('Invalid image gallery selection.');
+    if((kind!=='gallery'&&!chapter)||audioOnly||(chapter&&typeof options.cbz!=='boolean'))
+      throw new Error('Invalid image gallery selection.');
     const result={url,engine:'gallery-dl',content_type:contentCategoryFor(kind,false),
       overrides:{gallery_item_ids:galleryIdentityList(options.galleryItemIds)}};
+    if(chapter&&options.cbz)result.overrides.gallery_pack_cbz=true;
     if(folder!==null)result.folder=folder;
+    attachSubmissionIdentity(result,options.submissionId);
     return result;
   }
   if(options.bbdownEngine==='bbdown'){
