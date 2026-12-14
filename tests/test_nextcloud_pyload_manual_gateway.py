@@ -40,9 +40,29 @@ class ManualGatewayTests(TestCase):
             self.assertEqual(response.headers["cache-control"], "no-store")
             core.assert_awaited_once_with("POST", "pyload/manual/" + action, payload={**body, "owner_id": "alice"})
 
+    def test_waiting_summary_uses_signed_owner_and_filters_private_fields(self):
+        row = {"job_id": JOB, "seconds_remaining": 60}
+        for upstream, expected in (([], []), ([{**row, "task_id": 41, "verification_id": TOKEN,
+                                                "image_base64": IMAGE}], [row])):
+            core = AsyncMock(return_value=upstream)
+            with patch("nextcloud_exapp.main.core_json", core):
+                response = asyncio.run(user_pyload_manual("waiting", request({}), UserContext("alice", None)))
+            self.assertEqual(json.loads(response.body), expected)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            core.assert_awaited_once_with("POST", "pyload/manual/waiting", payload={"owner_id": "alice"})
+        for invalid in ({}, [row, row], [{**row, "seconds_remaining": True}],
+                        [{**row, "seconds_remaining": 0}], [{**row, "job_id": "../other"}]):
+            with patch("nextcloud_exapp.main.core_json", AsyncMock(return_value=invalid)):
+                with self.assertRaises(HTTPException) as exc:
+                    asyncio.run(user_pyload_manual("waiting", request({}), UserContext("alice", None)))
+            self.assertEqual(exc.exception.status_code, 502)
+            self.assertEqual(exc.exception.headers["Cache-Control"], "no-store")
+
     def test_input_rejection_never_contacts_core(self):
         core = AsyncMock()
         cases = [
+            ("waiting", {"owner_id": "bob"}, 422),
+            ("waiting", {"job_id": JOB}, 422),
             ("task", {"job_id": JOB, "owner_id": "bob"}, 422),
             ("task", {"job_id": JOB, "task_id": 7}, 422),
             ("task", {"job_id": "../other"}, 422),

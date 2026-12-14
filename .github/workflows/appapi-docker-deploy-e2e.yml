@@ -453,6 +453,9 @@ jobs:
           def manual_call(identity, action, payload):
               return urlopen(signed_request(identity, f"/user/api/pyload/manual/{action}",
                                             method="POST", payload=payload), timeout=30)
+          with manual_call("alice", "waiting", {}) as response:
+              assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+              assert json.load(response) == [{"job_id": manual_job, "seconds_remaining": 60}]
           with manual_call("alice", "task", manual_scope) as response:
               assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
               task = json.load(response)
@@ -463,6 +466,8 @@ jobs:
           }
           answer = {**manual_scope, "verification_id": task["verification_id"], "answer": "fixture"}
           for identity, action, payload, expected in (
+              ("bob", "waiting", {}, 403),
+              ("alice", "waiting", {"owner_id": "bob"}, 422),
               ("bob", "task", manual_scope, 403),
               ("alice", "task", {**manual_scope, "owner_id": "bob"}, 422),
               ("alice", "task", {**manual_scope, "task_id": 41}, 422),

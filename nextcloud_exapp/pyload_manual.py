@@ -14,7 +14,7 @@ TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
 async def manual_payload(request: Request, action: str) -> dict:
-    if action not in {"task", "answer"}:
+    if action not in {"waiting", "task", "answer"}:
         raise HTTPException(404, "Manual challenge unavailable", headers=NO_STORE)
     try:
         raw = bytearray()
@@ -27,9 +27,10 @@ async def manual_payload(request: Request, action: str) -> dict:
         raise
     except Exception:
         raise HTTPException(422, "Invalid manual challenge request", headers=NO_STORE) from None
-    expected = {"job_id"} if action == "task" else {"job_id", "verification_id", "answer"}
-    valid = (isinstance(body, dict) and set(body) == expected
-             and type(body["job_id"]) is str and JOB.fullmatch(body["job_id"]))
+    expected = set() if action == "waiting" else ({"job_id"} if action == "task" else {"job_id", "verification_id", "answer"})
+    valid = isinstance(body, dict) and set(body) == expected
+    if valid and action != "waiting":
+        valid = type(body["job_id"]) is str and JOB.fullmatch(body["job_id"])
     if valid and action == "answer":
         valid = (type(body["verification_id"]) is str and TOKEN.fullmatch(body["verification_id"])
                  and type(body["answer"]) is str and 1 <= len(body["answer"]) <= 128
@@ -39,7 +40,20 @@ async def manual_payload(request: Request, action: str) -> dict:
     return body
 
 
-def manual_response(action: str, reply) -> dict:
+def manual_response(action: str, reply) -> dict | list[dict]:
+    if action == "waiting" and isinstance(reply, list) and len(reply) <= 100:
+        rows, seen = [], set()
+        for row in reply:
+            if not isinstance(row, dict):
+                break
+            job, seconds = row.get("job_id"), row.get("seconds_remaining")
+            if (type(job) is not str or not JOB.fullmatch(job) or job in seen
+                    or type(seconds) is not int or not 1 <= seconds <= 3600):
+                break
+            seen.add(job)
+            rows.append({"job_id": job, "seconds_remaining": seconds})
+        else:
+            return rows
     if isinstance(reply, dict):
         if action == "answer" and reply.get("accepted") is True:
             return {"accepted": True}
