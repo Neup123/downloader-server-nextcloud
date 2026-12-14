@@ -516,11 +516,14 @@ async def job_submission(
                      else prefs["destination_folder"])
     folder = validate_folder(target_folder)
     engine = data.get("engine", "auto")
-    if engine not in ENGINES and engine not in {"auto", "streamlink", "n-m3u8dl-re", "bbdown"}:
+    if engine not in ENGINES and engine not in {"auto", "streamlink", "n-m3u8dl-re", "bbdown", "telegram"}:
         raise HTTPException(status_code=422, detail="Unsupported engine")
     options = data.get("overrides", {})
     if not isinstance(options, dict) or len(json.dumps(options)) > 16000:
         raise HTTPException(status_code=422, detail="Invalid engine overrides")
+    if engine == "telegram":
+        if options or "audio_only" in data or "quality" in data:
+            raise HTTPException(status_code=422, detail="Telegram posts do not accept download overrides")
     if engine == "streamlink":
         if (content_type != "video" or set(options) != {"quality"}
                 or not isinstance(options.get("quality"), str)
@@ -580,7 +583,7 @@ async def job_submission(
     # newer Core versions reject ineffective settings instead of ignoring them.
     if engine == "auto" and source.lower().startswith("magnet:"):
         engine = "aria2c"
-    chosen = {} if gallery_identity_selection or engine in {"streamlink", "n-m3u8dl-re", "bbdown"} else prefs["engine_settings"].get(engine, {})
+    chosen = {} if gallery_identity_selection or engine in {"streamlink", "n-m3u8dl-re", "bbdown", "telegram"} else prefs["engine_settings"].get(engine, {})
     overrides = {**chosen, **options}
     if engine == "aria2c":
         saved_options = chosen.get("options", {})
