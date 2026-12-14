@@ -25,15 +25,16 @@ export function selectedMediaFormat(quality = 'best', audioOnly = false, contain
     audioExt + ']/best' + limit + '[ext=' + container + ']/' + (base || 'bv*+ba/b');
 }
 
-export function playlistIndices(indices) {
-  if (!Array.isArray(indices) || !indices.length || indices.length > 100100 ||
-      indices.some(index => !Number.isInteger(index) || index < 1 || index > 100100)) {
+export function playlistIndices(indices,{maxIndex=100100,maxLength=14000}={}) {
+  if (!Array.isArray(indices) || !indices.length || indices.length > maxIndex ||
+      indices.some(index => !Number.isInteger(index) || index < 1 || index > maxIndex)) {
     throw new Error('Select at least one listed item.');
   }
   const ordered=[...new Set(indices)].sort((a,b)=>a-b);
   // Keep old small-list formatting stable. Large collections must not exceed
   // the signed gateway's 16k options limit when "all" was selected.
-  if(ordered.length<=100) return ordered.join(',');
+  const explicit=ordered.length<=100?ordered.join(','):null;
+  if(explicit!==null&&explicit.length<=maxLength)return explicit;
   const ranges=[];
   for(let i=0;i<ordered.length;){
     let j=i;while(j+1<ordered.length && ordered[j+1]===ordered[j]+1)j++;
@@ -41,9 +42,13 @@ export function playlistIndices(indices) {
     i=j+1;
   }
   const expression=ranges.join(',');
-  if(expression.length>14000)throw new Error('Select fewer separate items.');
+  if(expression.length>maxLength)throw new Error('Select fewer separate items.');
   return expression;
 }
+
+// The pinned Core yt-dlp/BBDown adapters accept at most four-digit indices
+// and a 512-character expression. Torrent indices use their distinct limit.
+export const mediaPlaylistIndices=indices=>playlistIndices(indices,{maxIndex:9999,maxLength:512});
 
 export const MAX_GALLERY_SELECTION=200;
 export function validGalleryIdentity(value) {
@@ -123,8 +128,8 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
     const indices=options.selectedIndices;
     if(!Array.isArray(indices)||indices.some(index=>!Number.isInteger(index)||index<1||index>9999))
       throw new Error('Invalid Bilibili part selection.');
-    const pages=playlistIndices(indices);
-    if(pages.length>512)throw new Error('Select fewer separate items.');
+    if(options.wholePlaylist===true)throw new Error('BBDown requires explicit selected parts.');
+    const pages=mediaPlaylistIndices(indices);
     const result={url,engine:'bbdown',content_type:'video',overrides:{quality:'best',pages}};
     if(folder!==null)result.folder=folder;
     attachSubmissionIdentity(result,options.submissionId);
@@ -162,7 +167,12 @@ export function filesJobRequest(url, folder, quality = 'best', audioOnly = false
   }
   if (['playlist','channel','gallery','manga'].includes(kind)) {
     overrides.allow_playlist = true;
-    overrides.playlist_items = playlistIndices(options.selectedIndices);
+    if(options.wholePlaylist===true){
+      if(kind!=='playlist'||!Array.isArray(options.selectedIndices)||!options.selectedIndices.length)
+        throw new Error('Invalid full playlist selection.');
+      // Override any server default filter explicitly.
+      overrides.playlist_items='';
+    }else overrides.playlist_items = mediaPlaylistIndices(options.selectedIndices);
   }
   if(kind==='torrent') {
     overrides.options = {'select-file': playlistIndices(options.selectedIndices)};

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {SKIPPED_DETAIL, recordingCanStop, downloadStatus, downloadBubbleStatus} from '../src/download-labels.mjs';
-import {filesJobRequest, selectedMediaFormat, playlistIndices} from '../src/files-dialog-payload.mjs';
+import {filesJobRequest, selectedMediaFormat, playlistIndices, mediaPlaylistIndices} from '../src/files-dialog-payload.mjs';
 import {classifyPreview, looksLikeDirectFile, recordingPreview, audioPlaylistPreview, bbdownPlaylistPreview, bbdownAvailable, chooseFiltered, previewRows, previewMeta,
   appendPreviewPage, localizedPreviewDate, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
   shouldDisableSubtitleLanguage} from '../src/link-first-dialog.mjs';
@@ -711,4 +711,19 @@ test('only complete positively typed audio playlists hide video controls',()=>{
   const job=filesJobRequest('https://example.org/music',null,'128',true,{kind:'playlist',selectedIndices:[1]});
   assert.equal(job.content_type,'audio');assert.equal(job.overrides.playlist_items,'1');assert.equal(job.overrides.format,'bestaudio[abr<=128]');
   assert.match(dialog,/const audio=kind==='audio'\|\|audioCollection/);
+});
+
+
+test('partial media selections use the real Core bounds; full playlist clears any default filter',()=>{
+  const indices=Array.from({length:110},(_,i)=>9890+i);
+  assert.equal(mediaPlaylistIndices(indices),'9890-9999');
+  assert.throws(()=>mediaPlaylistIndices([10000]));
+  assert.throws(()=>mediaPlaylistIndices(Array.from({length:300},(_,i)=>i*2+1)));
+  assert.equal(playlistIndices([10000]),'10000','torrent retains larger indices');
+  const full=filesJobRequest('https://example.org/playlist',null,'best',false,{kind:'playlist',selectedIndices:[1,2],wholePlaylist:true});
+  assert.equal(full.overrides.allow_playlist,true);assert.equal(full.overrides.playlist_items,'');
+  assert.throws(()=>filesJobRequest('https://example.org/channel',null,'best',false,{kind:'channel',selectedIndices:[1],wholePlaylist:true}));
+  assert.throws(()=>filesJobRequest('https://example.org/playlist',null,'best',false,{kind:'playlist',selectedIndices:[],wholePlaylist:true}));
+  assert.ok(dialog.includes("if(type==='playlist')playlistAutoSelect=false"));
+  assert.ok(dialog.includes('All playlist items, including unloaded entries. Loaded selection: {summary}'));
 });
