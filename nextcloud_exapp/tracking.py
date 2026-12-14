@@ -48,7 +48,7 @@ def notification_link(job: dict, owner_id: str) -> str:
             continue
         try:
             path = urlsplit(raw).path
-            prefix, suffix = path.split("/remote.php/dav/files/", 1)
+            _, suffix = path.split("/remote.php/dav/files/", 1)
             parts = suffix.split("/")
             if len(parts) < 2 or unquote(parts[0]) != owner_id:
                 continue
@@ -57,7 +57,7 @@ def notification_link(job: dict, owner_id: str) -> str:
                    for part in segments):
                 continue
             directory = "/" + "/".join(segments[:-1])
-            url = prefix + "/apps/files/files?dir=" + quote(directory, safe="")
+            url = "/apps/files/files?dir=" + quote(directory, safe="")
             file_id = item.get("file_id")
             if isinstance(file_id, (int, str)) and str(file_id).isdecimal():
                 url += "&openfile=" + quote(str(file_id), safe="")
@@ -65,6 +65,22 @@ def notification_link(job: dict, owner_id: str) -> str:
         except (ValueError, TypeError):
             continue
     return fallback
+
+
+def native_notification_link(job: dict, owner_id: str) -> str:
+    """Nextcloud 35 requires an absolute notification URL, not a relative path."""
+    base = os.environ.get("NEXTCLOUD_URL", "").strip().rstrip("/")
+    try:
+        parsed = urlsplit(base)
+        valid = (parsed.scheme in ("https", "http") and bool(parsed.hostname)
+                 and not parsed.username and not parsed.password
+                 and not parsed.query and not parsed.fragment
+                 and not any(ord(ch) < 33 or ch == "\\" for ch in base))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RuntimeError("Nextcloud base URL unavailable for notification")
+    return base + notification_link(job, owner_id)
 
 
 class JobTracker:
@@ -212,7 +228,7 @@ class JobTracker:
         await nc.notifications.create(
             subject="Download needs verification",
             message="A download is waiting for manual verification. Open the download for details.",
-            link=notification_link(job, owner_id),
+            link=native_notification_link(job, owner_id),
         )
         with self._connect() as db:
             result = db.execute(
@@ -297,7 +313,7 @@ class JobTracker:
                         await nc.notifications.create(
                             subject=subject,
                             message=message,
-                            link=notification_link(job, owner_id),
+                            link=native_notification_link(job, owner_id),
                         )
                     # Notification is durable once published (or opted out).
                     self.mark(job_id)

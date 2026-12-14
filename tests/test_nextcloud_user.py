@@ -609,6 +609,11 @@ class UserUnitTests(TestCase):
 
 
 class TrackingTests(TestCase):
+    def setUp(self):
+        env = patch.dict("os.environ", {"NEXTCLOUD_URL": "https://cloud.test"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_tracker_uses_nextcloud_persistent_volume_without_unwritable_home(self):
         import os
         with tempfile.TemporaryDirectory() as temp:
@@ -683,7 +688,7 @@ class TrackingTests(TestCase):
                     await tracker.tick(core)
                     self.assertEqual(len(created), 1)
                     self.assertEqual(created[0][0:2], ("alice", "Download needs verification"))
-                    self.assertEqual(created[0][3], "/apps/downloader_bridge/library?job=a")
+                    self.assertEqual(created[0][3], "https://cloud.test/apps/downloader_bridge/library?job=a")
                     self.assertNotIn("private", str(created))
                     self.assertEqual(tracker.flags("a"), (False, False))
                     tracker = JobTracker(path)
