@@ -69,6 +69,31 @@ class FakeNc:
 
 class UserUnitTests(TestCase):
 
+    def test_chapter_directory_redacts_and_rejects_bad_windows(self):
+        from nextcloud_exapp.user import chapter_directory_response
+        source = "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
+        row = {"index": 2, "title": "Chapter 2", "chapter_source": source,
+               "chapter_page_count": 3, "private_marker": "hidden"}
+        result = {"kind": "chapters", "extractor": "gallery-dl", "title": "Synthetic",
+                  "offset": 0, "max_entries": 2, "has_more": True, "next_offset": 2,
+                  "entries": [row], "private_marker": "hidden"}
+        safe = chapter_directory_response(result, offset=0, count=2)
+        self.assertEqual(safe["entries"], [{k: v for k, v in row.items() if k != "private_marker"}])
+        self.assertNotIn("hidden", json.dumps(safe))
+        for changed in (
+            {"kind": "playlist"}, {"offset": False}, {"max_entries": 3},
+            {"next_offset": 1}, {"has_more": 1},
+            {"entries": [{**row, "index": 3}]},
+            {"entries": [{**row, "chapter_source": source + "?secret=1"}]},
+            {"entries": [{**row, "chapter_page_count": True}]},
+            {"entries": [{**row, "selection_id": "a"*64}]},
+            {"entries": [{**row, "index": 1}, row]},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(HTTPException) as failure:
+                chapter_directory_response({**result, **changed}, offset=0, count=2)
+            self.assertEqual(failure.exception.status_code, 502)
+
+
     def test_selected_chapter_cbz_owner_scope_and_destination(self):
         nc = FakeNc("alice", users="alice")
         nc.preferences_ex.saved["dav_app_password"] = "synthetic-only"
