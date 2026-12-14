@@ -38,7 +38,15 @@ def exercise(browser, width, height):
     try:
         page.goto(MOCK.as_uri(), wait_until="load")
         page.wait_for_function("getComputedStyle(document.querySelector('main')).maxWidth !== 'none'")
-        expect(page.get_by_text("Optional · Paid", exact=True)).to_be_visible()
+        free = page.locator("#free-verification")
+        paid = page.locator("#paid-verification")
+        expect(free.locator("legend")).to_have_text("Free · Built-in verification")
+        expect(paid.locator("legend")).to_have_text("Optional · Paid service")
+        expect(free).to_contain_text("No paid service is required.")
+        expect(free.locator("input,button,#provider-link")).to_have_count(0)
+        expect(paid.locator("#demo-key")).to_be_visible()
+        assert free.bounding_box()["y"] + free.bounding_box()["height"] + 8 <= paid.bounding_box()["y"]
+        assert page.evaluate("document.querySelector('#free-verification').parentElement === document.querySelector('#paid-verification').parentElement")
         expect(page.locator("#provider-link")).to_have_attribute("href", "https://2captcha.com/enterpage")
         expect(page.locator("#provider-link")).to_have_attribute("target", "_blank")
         expect(page.locator("#credential-guide")).to_contain_text("API key")
