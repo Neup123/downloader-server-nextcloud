@@ -3,30 +3,9 @@ name: Disposable AppAPI Docker ExApp deployment acceptance
 on:
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/appapi-docker-deploy-e2e.yml"
-      - "tests/test_appapi_deploy_workflow.py"
-      - "nextcloud_exapp/**"
-      - "appinfo/info.xml"
-      - "scripts/exapp_release_manifest.py"
-      - "scripts/exapp_build_inputs.py"
-      - "scripts/exapp_registry_guard.sh"
-      - "tests/test_nextcloud_registry_guard.py"
-      - "tests/test_exapp_build_inputs.py"
-      - "tests/test_exapp_release_manifest.py"
-      - "tests/test_exapp_publication_workflow.py"
-      - ".github/workflows/publish-exapp-commit-image.yml"
-      - "tests/exapp_mock_core.py"
-      - "tests/native_browser_acceptance.py"
-      - "tests/native_activity_localization.php"
-      - "tests/native_dashboard_localization.php"
-      - "tests/native_search_localization.php"
-      - "tests/test_native_browser_workflow.py"
-      - "web/**"
-      - "bridge/**"
-      - "app/delivery.py"
-      - "tests/test_delivery_paths.py"
-      - "tests/test_nextcloud_delivery_flat.py"
+    # Every accepted main SHA must have a native push acceptance run. Core-only
+    # imports also need a source-SHA release; a bot-dispatched run may not
+    # fan out to the workflow_run publisher under GITHUB_TOKEN rules.
   # Required checks must not remain pending on path-filtered PRs.
   pull_request:
     branches: [main]

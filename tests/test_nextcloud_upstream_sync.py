@@ -94,6 +94,16 @@ class UpstreamSyncWorkflowTests(unittest.TestCase):
             content.index('gh workflow run appapi-docker-deploy-e2e.yml --repo "$GITHUB_REPOSITORY" --ref main'),
         )
 
+    def test_existing_exact_push_acceptance_is_not_dispatched_twice(self):
+        content = WORKFLOW.read_text(encoding="utf-8")
+        step = content.split("- name: Dispatch full AppAPI acceptance for the accepted main", 1)[1]
+        self.assertIn('if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]', step)
+        self.assertIn('--workflow appapi-docker-deploy-e2e.yml --branch main', step)
+        self.assertIn('--event push --commit "$accepted_sha" --limit 1', step)
+        self.assertIn('if [[ "$push_run" =~ ^[0-9]+$ ]]', step)
+        self.assertLess(step.index("exit 0"), step.index("gh workflow run appapi-docker-deploy-e2e.yml"))
+        self.assertIn("publication requires a separately observed publisher run", step)
+
     def test_revalidation_rechecks_tests_and_docker_before_scoped_dispatch(self):
         content = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("revalidate_current_main:", content)

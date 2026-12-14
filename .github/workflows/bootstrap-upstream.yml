@@ -330,8 +330,9 @@ jobs:
           fi
           # A push made with GITHUB_TOKEN does not start normal push workflows.
           # workflow_dispatch is an explicitly permitted GitHub Actions event.
-          # The AppAPI lifecycle test then runs on actual main and the
-          # separate publisher requires its success plus main ancestry.
+          # The AppAPI lifecycle test then runs on actual main. The separately
+          # triggered publisher requires its success plus main ancestry;
+          # a bot-dispatched acceptance does not guarantee publisher fan-out.
           if [[ "${GITHUB_REPOSITORY:-}" != "Neup123/downloader-server-nextcloud" ]]; then
             echo "Refusing AppAPI dispatch outside the authorized Nextcloud repository" >&2
             exit 1
@@ -339,5 +340,18 @@ jobs:
           # A Git checkout with an upstream remote can make gh select core by
           # default; always use the exact downstream repository explicitly.
           gh workflow view appapi-docker-deploy-e2e.yml --repo "$GITHUB_REPOSITORY" >/dev/null
+          # A normal merge now triggers AppAPI for every main SHA. Reuse that
+          # exact push run (even if it failed; do not hide failures with a
+          # second dispatch). Explicit manual revalidation still dispatches.
+          if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
+            push_run="$(gh run list --repo "$GITHUB_REPOSITORY" \
+              --workflow appapi-docker-deploy-e2e.yml --branch main \
+              --event push --commit "$accepted_sha" --limit 1 \
+              --json databaseId --jq '.[0].databaseId // empty')"
+            if [[ "$push_run" =~ ^[0-9]+$ ]]; then
+              echo "Exact main push AppAPI run already exists: $push_run"
+              exit 0
+            fi
+          fi
           gh workflow run appapi-docker-deploy-e2e.yml --repo "$GITHUB_REPOSITORY" --ref main
-          echo "Dispatched real ExApp AppAPI acceptance on verified Nextcloud main"
+          echo "Dispatched real ExApp AppAPI acceptance on verified Nextcloud main (publication requires a separately observed publisher run)"
