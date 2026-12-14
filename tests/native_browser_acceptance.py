@@ -1046,6 +1046,59 @@ def check_gallery_identity_selector(page) -> None:
         page.unroute("**/user/api/jobs", submit)
 
 
+def check_chapter_cbz(page) -> None:
+    """Installed signed preview plus real UI mapping; job capture is synthetic."""
+    chapter = "https://mangadex.org/chapter/01234567-89ab-cdef-0123-456789abcdef"
+    submissions = []
+
+    def submit(route):
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        submissions.append(route.request.post_data_json)
+        route.fulfill(status=422, json={"detail": "Fixture submission captured"})
+
+    page.route("**/user/api/jobs", submit)
+    try:
+        page.locator("#downloader-topbar-progress button.dl-trigger").click()
+        page.locator("#downloader-header-popover .dl-popover-add").click()
+        dialog = page.locator("dialog.dl-link-dialog")
+        with page.expect_response(lambda r: r.url.endswith("/user/api/media-preview")
+                                  and r.request.post_data_json.get("engine") == "gallery-dl") as preview:
+            dialog.get_by_role("textbox", name="Source link").fill(chapter)
+        assert preview.value.status == 200 and preview.value.json()["chapter_cbz"] is True
+        expect(dialog.get_by_text("Manga / comics · Synthetic chapter", exact=True)).to_be_visible()
+        grid = dialog.locator(".dl-gallery-grid")
+        checks = grid.locator("input[type='checkbox']")
+        expect(checks).to_have_count(2)
+        download = dialog.get_by_role("button", name="Download", exact=True)
+        expect(download).to_be_disabled()
+        dialog.locator("details.dl-options summary").click()
+        pack = dialog.get_by_role("checkbox", name="Pack as a single CBZ file")
+        expect(pack).to_be_checked()
+        expect(dialog.get_by_text("Audio only", exact=True)).to_have_count(0)
+        expect(dialog.get_by_placeholder("Page selection is not available yet")).to_have_count(0)
+        checks.nth(1).check()
+        expect(download).to_be_enabled()
+        capture(page, "18b-chapter-cbz-selection.png")
+        with page.expect_response(lambda r: r.url.endswith("/user/api/jobs") and r.request.method == "POST"):
+            download.click()
+        assert submissions[-1]["engine"] == "gallery-dl"
+        assert submissions[-1]["content_type"] == "manga"
+        assert submissions[-1]["overrides"] == {"gallery_item_ids": ["b"*64], "gallery_pack_cbz": True}
+        expect(download).to_be_enabled()
+        pack.uncheck()
+        with page.expect_response(lambda r: r.url.endswith("/user/api/jobs") and r.request.method == "POST"):
+            download.click()
+        assert submissions[-1]["overrides"] == {"gallery_item_ids": ["b"*64]}
+        assert submissions[-1]["submission_id"] != submissions[-2]["submission_id"]
+        print("Real Chromium: signed chapter capability, default CBZ, optional individual pages and exact selection PASS (synthetic source)", flush=True)
+    finally:
+        if page.locator("dialog.dl-link-dialog").count():
+            page.keyboard.press("Escape")
+        page.unroute("**/user/api/jobs", submit)
+
+
 def assert_compact_torrent_folder_totals(picker) -> None:
     # Check real layout, not a CSS source substring. Works in either direction.
     for row in picker.locator("details.dl-torrent-folder > summary").all():
@@ -2058,6 +2111,7 @@ def main() -> None:
             check_bbdown_playlist_picker(page)
             check_preview_metadata_localization(page)
             check_gallery_identity_selector(page)
+            check_chapter_cbz(page)
             check_torrent_selector(page)
             check_torrent_regional_order(page)
             check_progress_localization(page)
