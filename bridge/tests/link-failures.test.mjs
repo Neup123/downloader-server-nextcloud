@@ -45,9 +45,9 @@ async function detectedDialog(link, preview) {
   try {
     const dialog=showLinkDialog({
       folder: null, suggested: link,
-      api: path => path === '/settings'
+      api: (path,method,body) => path === '/settings'
         ? Promise.resolve({default_video_quality:'best', default_audio_quality:'best'})
-        : preview(path),
+        : preview(path,method,body),
       notify: () => { throw new Error('Unexpected toast'); },
       queued: () => { throw new Error('Unexpected job'); },
     });
@@ -303,5 +303,40 @@ test('a positive Telegram requirement never hides an active ordinary media resul
     assert.equal(result.buttons.hidden,false);
     assert.equal(result.status.hidden,true);
     assert.match(result.details.children[0].textContent,/Available clip/);
+  }
+});
+
+
+test('original fallback preview negotiates capability and offers no conversion or item selector',async()=>{
+  const calls=[];
+  const source='https://www.instagram.com/p/ABC_123/';
+  const result=await detectedDialog(source,(path,method,body)=>{
+    calls.push({path,method,body});
+    if(path==='/media-preview'&&body.engine!=='gallery-dl')
+      return Promise.resolve({kind:'original',original_item_count:2});
+    return Promise.reject(Error('no gallery listing'));
+  });
+  assert.equal(calls[0].body.allow_original_fallback,true);
+  assert.equal(calls[1].body.engine,'gallery-dl');
+  assert.equal(result.details.hidden,false);
+  assert.equal(result.buttons.hidden,false);
+  assert.equal(result.details.children[0].textContent,'Original attachments');
+  assert.match(result.details.children[1].textContent,/All 2 items/);
+  assert.equal(result.details.children.length,3);
+  assert.deepEqual(filesJobRequest(source,null,'best',false,{kind:'original'}),{url:source,engine:'yt-dlp'});
+  assert.deepEqual(filesJobRequest(source,'Folder','best',false,{kind:'original'}),{url:source,engine:'yt-dlp',folder:'Folder'});
+  assert.throws(()=>filesJobRequest(source,null,'720',false,{kind:'original'}));
+  assert.throws(()=>filesJobRequest(source,null,'best',false,{kind:'original',selectedIndices:[1]}));
+});
+
+test('invalid original preview count never offers a download',async()=>{
+  for(const count of [0,21,'2',null]){
+    const result=await detectedDialog('https://www.instagram.com/p/ABC_123/',(path,method,body)=>{
+      if(path==='/media-preview'&&body.engine!=='gallery-dl')
+        return Promise.resolve({kind:'original',original_item_count:count});
+      return Promise.reject(Error('unavailable'));
+    });
+    assert.equal(result.details.hidden,true);
+    assert.equal(result.buttons.hidden,true);
   }
 });
