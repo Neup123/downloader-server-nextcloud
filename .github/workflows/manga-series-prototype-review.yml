@@ -1,0 +1,28 @@
+name: Manga series prototype visual review
+on:
+  pull_request:
+    paths:
+      - "prototypes/manga-series-picker.html"
+      - "tests/manga_series_prototype_visual_review.py"
+      - ".github/workflows/manga-series-prototype-review.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --disable-pip-version-check playwright==1.57.0
+          google-chrome --version
+      - run: python3 tests/manga_series_prototype_visual_review.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manga-series-prototype-evidence
+          path: manga-prototype-evidence/
+          if-no-files-found: warn
