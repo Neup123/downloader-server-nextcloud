@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Depends
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from nc_py_api.ex_app import AppAPIAuthMiddleware, run_app, set_handlers
 from nc_py_api.nextcloud import AsyncNextcloudApp
@@ -32,6 +32,7 @@ from nextcloud_exapp.user import (
 )
 from nextcloud_exapp.tracking import JobTracker
 from nextcloud_exapp.telegram import telegram_payload, telegram_response
+from nextcloud_exapp.pyload_manual import NO_STORE as MANUAL_NO_STORE, manual_payload, manual_response
 from nextcloud_exapp.search_index import update_index
 from nextcloud_exapp.onboarding import reconcile_first_verified
 from nextcloud_exapp.proxy import (
@@ -968,6 +969,21 @@ async def user_telegram_connection(action: str, request: Request,
 async def admin_telegram_connection(action: str, request: Request,
                                     admin: UserContext = Depends(require_admin)):
     return await _telegram_connection(action, request, None)
+
+
+@APP.post("/user/api/pyload/manual/{action}")
+async def user_pyload_manual(action: str, request: Request,
+                             context: UserContext = Depends(require_user)):
+    # Do not accept owner identity or native package/task identifiers from
+    # the browser. The Core candidate rechecks the canonical owner and live lease.
+    body = await manual_payload(request, action)
+    try:
+        reply = await core_json("POST", "pyload/manual/" + action,
+                                payload={**body, "owner_id": context.user_id})
+    except HTTPException as exc:
+        status = exc.status_code if exc.status_code in {404, 422, 503} else 502
+        raise HTTPException(status, "Manual challenge unavailable", headers=MANUAL_NO_STORE) from None
+    return JSONResponse(manual_response(action, reply), headers=MANUAL_NO_STORE)
 
 
 # Explicitly scoped administration of Core-owned background service modes.
