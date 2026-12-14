@@ -1132,9 +1132,16 @@ def check_manga_series_picker(page) -> None:
         first = picker.get_by_role("checkbox", name="Chapter 1", exact=True)
         second = picker.get_by_role("checkbox", name="Chapter 3", exact=True)
         expect(first).to_be_visible()
-        if picker.get_by_role("button", name="Load next batch").count() and not second.count():
-            picker.get_by_role("button", name="Load next batch").first.click()
+        # The real IntersectionObserver may finish paging between a locator
+        # count and click, replacing the sentinel and detaching its button.
+        # Bring the sentinel into view if still present, then assert the
+        # actual observable result rather than racing an obsolete control.
+        picker.evaluate("""root => {
+            const sentinel = root.querySelector('.dl-load-sentinel');
+            if (sentinel) sentinel.scrollIntoView({block: 'nearest'});
+        }""")
         expect(second).to_be_visible(timeout=30_000)
+        expect(picker.get_by_role("button", name="Load next batch")).to_have_count(0)
         download = dialog.get_by_role("button", name="Download", exact=True)
         expect(download).to_be_disabled()
         first.check()
