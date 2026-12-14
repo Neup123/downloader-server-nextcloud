@@ -20,3 +20,11 @@ test('admin settings are native and use only signed gateway',()=>{
   assert.match(ui,/api\('\/entitlements','PUT',patch\)/);
   assert.doesNotMatch(ui,/innerHTML|localStorage|X-API-Key|DOWNLOADER_API_TOKEN/);
 });
+
+test('unknown directory identities have an actionable native error',()=>{
+  const settings=readFileSync(new URL('../src/settings.ts',import.meta.url),'utf8');
+  const ui=readFileSync(new URL('../src/entitlement-picker.mjs',import.meta.url),'utf8');
+  assert.ok(settings.includes('Unknown Nextcloud (user|group) IDs:'));
+  assert.ok(ui.includes('error?.unknownIdentity===true'));
+  assert.ok(ui.includes('Remove it from your selection and try again. Your draft is kept.'));
+});
