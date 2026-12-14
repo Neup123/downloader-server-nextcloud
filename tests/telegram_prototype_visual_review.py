@@ -55,6 +55,11 @@ def exercise(browser, width, height):
         page.goto(MOCK.as_uri(), wait_until="load", timeout=60000)
         page.wait_for_function("getComputedStyle(document.querySelector('main')).maxWidth !== 'none'")
         assert any(200 <= code < 400 for code in cdn), "Actual Tailwind CDN not loaded"
+        expect(page.locator("#subtitle")).to_contain_text("Optional for other downloads")
+        expect(page.locator("#telegram-portal")).to_have_attribute("href", "https://my.telegram.org/")
+        expect(page.locator("#telegram-portal")).to_have_attribute("target", "_blank")
+        expect(page.locator("#credential-guide")).to_contain_text("API ID and API hash")
+        expect(page.locator("#credential-guide")).to_be_visible()
         expect(page.locator("#hint")).to_contain_text("need a connected account")
         expect(page.locator("#hint a")).to_have_attribute("href", "#connection")
         expect(page.locator("#download")).to_be_hidden()
