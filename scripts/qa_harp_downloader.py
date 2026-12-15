@@ -349,7 +349,18 @@ with sync_playwright() as pw:
                               "unknown": 0, "partial": False}]
     for session, h in ((alice, alice_headers), (bob, bob_headers)):
         assert request(session, "/admin/api/files-connections", h).status == 403
-    assert request(anonymous, "/admin/api/files-connections").status in (401, 403, 404, 302)
+    # A fresh unauthenticated context avoids any session state from previous
+    # anonymous probes. Check the actual denial status; do not treat 5xx as
+    # authorization success or merely check absence of a credential.
+    fresh_anonymous = browser.new_context()
+    try:
+        denied = request(fresh_anonymous, "/admin/api/files-connections")
+        print("HARP_ANONYMOUS_FILES_READINESS_HTTP", denied.status, flush=True)
+        assert denied.status in (401, 403, 404, 302), "Anonymous readiness HTTP " + str(denied.status)
+        assert marker not in denied.text(), "Credential exposed in anonymous response"
+    finally:
+        fresh_anonymous.close()
+    assert readiness() == data, "Readiness changed after anonymous probe"
     assert save_password(alice, alice_headers, "")["app_password_configured"] is False
     rows = {row["user_id"]: row for row in readiness()["users"]}
     assert rows["alice"]["connection"] == "not_connected"
