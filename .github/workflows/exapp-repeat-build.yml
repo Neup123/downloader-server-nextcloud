@@ -40,7 +40,8 @@ jobs:
           set -euo pipefail
           for build in first second; do
             tag="exapp-rebuild:$build"
-            docker build --pull --no-cache --platform "linux/$ARCH" \
+            docker buildx build --pull --no-cache --platform "linux/$ARCH" \
+              --output "type=docker,rewrite-timestamp=true" \
               --build-arg "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" \
               --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
               -f nextcloud_exapp/Dockerfile -t "$tag" .
