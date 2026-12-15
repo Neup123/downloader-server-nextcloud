@@ -197,6 +197,89 @@ with sync_playwright() as pw:
             complete[owner] = manifest
             print("HARP_REAL_CORE_OWNER_WEBDAV_BYTES_PASS", owner, len(expected),
                   hashlib.sha256(expected).hexdigest(), flush=True)
+        # Repeat the quota-error acceptance using the real Core's own
+        # downloader, delivery error mapping, and retry transition.
+        missing = "qa19-real-missing-folder"
+        denied = alice.request.post(ROOT + "/user/api/jobs", headers=alice_headers,
+            data={"url": source, "engine": "generic", "submission_id": str(uuid4()), "folder": missing},
+            timeout=30000, max_redirects=0)
+        assert denied.status == 409 and "Destination folder is missing" in denied.json()["detail"]
+        unchanged = request(alice, "/user/api/jobs", alice_headers)
+        assert unchanged.status == 200 and {j["id"] for j in unchanged.json()} == {accepted["alice"]}
+        assert request(alice, "/user/api/folders?path=" + missing, alice_headers).status == 409
+
+        def failure_notices(session, h, job_id):
+            response = session.request.get(BASE + "/ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+                headers={**h, "OCS-APIRequest": "true"}, timeout=15000, max_redirects=0)
+            assert response.status == 200
+            return [n for n in response.json()["ocs"]["data"]
+                    if n.get("app") == APP and
+                    "Download could not be saved" in (n.get("subject"), n.get("subjectRich")) and
+                    n.get("link", "").endswith("/apps/downloader_bridge/library?job=" + job_id)]
+
+        occ("user:setting", "alice", "files", "quota", "1 KB")
+        try:
+            submitted = alice.request.post(ROOT + "/user/api/jobs", headers=alice_headers,
+                data={"url": source, "engine": "generic", "submission_id": str(uuid4())},
+                timeout=30000, max_redirects=0)
+            assert submitted.status == 202, "Real Core quota job submission HTTP " + str(submitted.status)
+            failed_id = submitted.json()["id"]
+            assert submitted.json()["owner_id"] == "alice" and failed_id != accepted["alice"]
+            failed_path = "/user/api/jobs/" + failed_id
+            deadline = time.monotonic() + 180
+            while time.monotonic() < deadline:
+                response = request(alice, failed_path, alice_headers)
+                assert response.status == 200
+                failed = response.json()
+                if failed["status"] == "failed":
+                    break
+                assert failed["status"] not in ("completed", "skipped", "cancelled")
+                time.sleep(2)
+            else:
+                raise AssertionError("Real Core did not report quota failure")
+            assert "quota exceeded" in failed["error"].lower()
+            assert failed["output_files"] == [] and alice_password not in response.text()
+            assert request(bob, failed_path, bob_headers).status in (403, 404)
+            target = BASE + "/remote.php/dav/files/alice/Downloads/" + failed_id + "/dummy.pdf"
+            absent = alice.request.get(target, headers=alice_headers, timeout=15000, max_redirects=0)
+            assert absent.status == 404, "Failed quota file HTTP " + str(absent.status)
+            deadline = time.monotonic() + 50
+            while time.monotonic() < deadline:
+                notices = failure_notices(alice, alice_headers, failed_id)
+                if notices:
+                    break
+                time.sleep(2)
+            else:
+                raise AssertionError("Native real Core quota notification absent")
+            assert len(notices) == 1 and notices[0]["user"] == "alice"
+            message = notices[0].get("message", "").lower()
+            assert "quota exceeded" in message and "retry" in message
+            assert alice_password not in str(notices) and source not in str(notices)
+            assert not failure_notices(bob, bob_headers, failed_id)
+            print("HARP_REAL_CORE_QUOTA_FAILURE_AND_OWNER_NATIVE_NOTICE_PASS", flush=True)
+        finally:
+            occ("user:setting", "alice", "files", "quota", "none")
+        retry = alice.request.post(ROOT + failed_path + "/retry", headers=alice_headers,
+                                   data={}, timeout=30000, max_redirects=0)
+        assert retry.status == 202 and retry.json()["id"] == failed_id
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            response = request(alice, failed_path, alice_headers)
+            assert response.status == 200
+            row = response.json()
+            if row["status"] == "completed":
+                break
+            assert row["status"] not in ("failed", "cancelled", "skipped"), "Retry did not recover"
+            time.sleep(2)
+        else:
+            raise AssertionError("Real Core retry timed out")
+        manifest = row["output_files"]
+        assert len(manifest) == 1 and manifest[0]["verified"] is True
+        readback = alice.request.get(target, headers=alice_headers, timeout=30000, max_redirects=0)
+        assert readback.status == 200 and readback.body() == fixture_pdf_bytes()
+        assert request(bob, failed_path, bob_headers).status in (403, 404)
+        print("HARP_REAL_CORE_QUOTA_RETRY_VERIFIED_BYTES_PASS", flush=True)
+
         old_start = subprocess.check_output(["docker", "inspect", "qa19-core", "--format",
                                              "{{.State.StartedAt}}"], text=True).strip()
         subprocess.run(["docker", "restart", "--time", "10", "qa19-core"], check=True,
