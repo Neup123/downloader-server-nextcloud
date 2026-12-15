@@ -44,6 +44,7 @@ jobs:
               -f nextcloud_exapp/Dockerfile -t "$tag" .
             test "$(docker image inspect --format '{{.Architecture}}' "$tag")" = "$ARCH"
             docker image inspect --format '{{.Id}}' "$tag" > "rebuild-evidence/$build.image-id"
+            docker image inspect --format '{{json .RootFS.Layers}}' "$tag" > "rebuild-evidence/$build.rootfs-layers.json"
             docker run --rm --network none --read-only --entrypoint python "$tag" -m pip check
             docker run --rm -i --network none --read-only --entrypoint python "$tag" -B - \
               < scripts/exapp_rebuild_payload.py > "rebuild-evidence/$build.payload.json"
@@ -57,6 +58,8 @@ jobs:
           first, second = [json.loads((root / (name + ".payload.json")).read_text()) for name in ("first", "second")]
           ids = [(root / (name + ".image-id")).read_text().strip() for name in ("first", "second")]
           assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", item) for item in ids)
+          layers = [json.loads((root / (name + ".rootfs-layers.json")).read_text()) for name in ("first", "second")]
+          assert all(isinstance(items, list) and items and all(re.fullmatch(r"sha256:[0-9a-f]{64}", item) for item in items) for items in layers)
           matches = first == second
           result = {
               "source_commit": json.loads((root / "build-inputs.json").read_text())["source_commit"],
@@ -64,6 +67,9 @@ jobs:
               "payloads_match": matches,
               "local_image_ids": ids,
               "local_image_ids_match": ids[0] == ids[1],
+              "rootfs_diff_ids": layers,
+              "rootfs_diff_ids_match": layers[0] == layers[1],
+              "first_different_layer": next((index for index, (a, b) in enumerate(zip(layers[0], layers[1])) if a != b), min(map(len, layers)) if len(layers[0]) != len(layers[1]) else None),
               "different_payload_fields": sorted(k for k in first.keys() | second.keys() if first.get(k) != second.get(k)),
               "published_registry_digest_verified": False,
               "production_target_verified": False,
