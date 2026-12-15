@@ -87,11 +87,14 @@ jobs:
           echo "::add-mask::$secret"
           for phase in start stop; do
             docker run --rm --network qa154 -e EXAPP_SECRET="$secret" -e EXAPP_PORT="$port" -e CORE_TOKEN="$CORE_TOKEN" -e PHASE="$phase" -v "$PWD/scripts/qa_native_core_activation.py:/probe.py:ro" python:3.13-alpine python /probe.py
+            # Docker top requires a PID column; capture successful enumeration
+            # separately so a failed inspection cannot masquerade as stopped.
+            processes="$(docker top qa154-core -eo pid,args)"
             if [ "$phase" = start ]; then
-              docker top qa154-core -eo args | grep -E '[n]ode .*cobalt|[n]ode .*index.js'
+              grep -Eq '[n]ode .*cobalt|[n]ode .*index.js' <<< "$processes"
               echo NATIVE_COBALT_PROCESS_RUNNING_PASS
             else
-              if docker top qa154-core -eo args | grep -E '[n]ode .*cobalt|[n]ode .*index.js'; then exit 1; fi
+              if grep -Eq '[n]ode .*cobalt|[n]ode .*index.js' <<< "$processes"; then exit 1; fi
               echo NATIVE_COBALT_PROCESS_STOPPED_PASS
             fi
           done
