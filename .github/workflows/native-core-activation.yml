@@ -57,7 +57,22 @@ jobs:
           done
           docker exec --user www-data qa154-nc php occ status --output=json | python3 -c 'import json,sys; assert json.load(sys.stdin)["installed"]'
           docker exec --user www-data qa154-nc php occ app:enable app_api
-          docker exec --user www-data -e OC_PASS="$NC_PASS" qa154-nc php occ user:add --password-from-env alice
+          # Installation may still hold SQLite's write lock after status reports installed.
+          # Retry only that transient error; confirm the user exists before proceeding.
+          for attempt in $(seq 1 15); do
+            if result="$(docker exec --user www-data -e OC_PASS="$NC_PASS" qa154-nc php occ user:add --password-from-env alice 2>&1)"; then
+              break
+            fi
+            if docker exec --user www-data qa154-nc php occ user:info alice >/dev/null 2>&1; then
+              break
+            fi
+            if ! grep -Fq 'database is locked' <<< "$result"; then
+              printf '%s\n' "$result" >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          docker exec --user www-data qa154-nc php occ user:info alice >/dev/null
           docker exec --user www-data qa154-nc php occ app_api:daemon:register qa154-dsp "Disposable native activation" docker-install http qa154-dsp:2375 http://qa154-nc/index.php --net=qa154 --haproxy_password="$DSP_PASS" --set-default
           docker exec --user www-data qa154-nc php occ app_api:daemon:registry:add qa154-dsp --registry-from=ghcr.io --registry-to=local
           docker cp /tmp/qa154-info.xml qa154-nc:/tmp/info.xml
