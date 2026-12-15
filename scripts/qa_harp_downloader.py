@@ -362,6 +362,33 @@ with sync_playwright() as pw:
         anonymous_readiness_status = denied.status
     finally:
         fresh_anonymous.close()
+    # Distinguish application death from an unavailable HaRP frontend.
+    # Inspect only process names and socket metadata; never dump env or logs.
+    if anonymous_readiness_status == 502:
+        for attempt in range(6):
+            state = subprocess.check_output(
+                ["docker", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.RestartCount}}", container],
+                text=True, timeout=15).strip()
+            print("HARP_POST_ANONYMOUS_CONTAINER", state, flush=True)
+            processes = subprocess.run(["docker", "top", container, "-eo", "comm"],
+                                       capture_output=True, text=True, timeout=15)
+            names = processes.stdout.splitlines()
+            print("HARP_POST_ANONYMOUS_PROCESS_COUNTS",
+                  sum("frpc" in n for n in names),
+                  sum("python" in n for n in names), flush=True)
+            local = subprocess.run(
+                ["docker", "exec", container, "python", "-c",
+                 "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect('/tmp/exapp.sock'); s.close()"],
+                capture_output=True, timeout=10)
+            print("HARP_POST_ANONYMOUS_LOCAL_SOCKET", local.returncode, flush=True)
+            try:
+                probe = request(context, "/admin/api/files-connections", headers)
+                print("HARP_POST_ANONYMOUS_AUTH_HTTP", probe.status, flush=True)
+                if probe.status == 200:
+                    break
+            except ProbeTransportError:
+                print("HARP_POST_ANONYMOUS_TRANSPORT_ERROR", flush=True)
+            time.sleep(2)
     assert readiness() == data, "Readiness changed after anonymous probe"
     assert save_password(alice, alice_headers, "")["app_password_configured"] is False
     rows = {row["user_id"]: row for row in readiness()["users"]}
