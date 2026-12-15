@@ -35,15 +35,31 @@ with sync_playwright() as pw:
     headers = {"requesttoken": csrf, "Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
 
     def enabled():
-        # HaRP reserves heartbeat for AppAPI, not browser users. Successful
-        # registration independently exercises that signed lifecycle probe.
-        denied_heartbeat = request(anonymous, "/heartbeat")
-        assert denied_heartbeat.status in (401, 403, 404, 405), denied_heartbeat.status
-        jobs = request(context, "/api/v1/jobs", headers)
-        assert jobs.status == 200, jobs.status
+        # Establish positive end-to-end availability before testing denial.
+        # Registration has already exercised the AppAPI-only heartbeat.
+        for attempt in range(12):
+            jobs = request(context, "/api/v1/jobs", headers)
+            print("HARP_AUTHENTICATED_JOBS_HTTP", jobs.status, flush=True)
+            if jobs.status == 200:
+                break
+            if jobs.status not in (502, 503):
+                break
+            time.sleep(2)
+        assert jobs.status == 200, "Authenticated jobs: " + str(jobs.status)
         assert jobs.json()[0]["id"] == "ci-proxy-verified"
+        print("HARP_AUTHENTICATED_CORE_PROXY_PASS", flush=True)
         denied = request(anonymous, "/api/v1/jobs")
-        assert denied.status in (401, 403, 404, 302), denied.status
+        print("HARP_ANONYMOUS_JOBS_HTTP", denied.status, flush=True)
+        assert denied.status in (401, 403, 404, 302), "Anonymous jobs: " + str(denied.status)
+        # HaRP may close the connection on a prohibited internal endpoint;
+        # Apache then reports 502. Do not equate this with a healthy proxy.
+        denied_heartbeat = request(anonymous, "/heartbeat")
+        print("HARP_ANONYMOUS_HEARTBEAT_HTTP", denied_heartbeat.status, flush=True)
+        assert denied_heartbeat.status in (401, 403, 404, 405, 502), denied_heartbeat.status
+        # Independently recheck availability after the negative probes.
+        again = request(context, "/api/v1/jobs", headers)
+        assert again.status == 200 and again.json()[0]["id"] == "ci-proxy-verified"
+        print("HARP_AUTHENTICATED_PROXY_AFTER_DENIAL_PASS", flush=True)
 
     enabled()
     print("HARP_DOWNLOADER_HEARTBEAT_AND_AUTH_PROXY_PASS", flush=True)
