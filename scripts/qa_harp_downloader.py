@@ -190,6 +190,30 @@ with sync_playwright() as pw:
         own = request(session, "/user/api/jobs/" + job_ids[owner], h)
         assert own.status == 200 and own.json()["status"] == "cancelled"
         print("HARP_SIGNED_JOB_MUTATION_BOUNDARY_PASS", owner, flush=True)
+    # Both signed users write distinct non-secret preferences while entitled.
+    prefs = {
+        "alice": {"destination_folder": "haRP-private-alice", "existing_file_behavior": "skip",
+                  "notify_finished": False, "notify_failed": True},
+        "bob": {"destination_folder": "haRP-private-bob", "existing_file_behavior": "rename",
+                "notify_finished": True, "notify_failed": False},
+    }
+    def check_preferences(session, h, owner):
+        result = request(session, "/user/api/settings", h)
+        assert result.status == 200, "Personal settings HTTP " + str(result.status)
+        assert {k: result.json()[k] for k in prefs[owner]} == prefs[owner]
+        assert "app_password" not in result.json()
+    for session, h, owner in ((alice, alice_headers, "alice"), (bob, bob_headers, "bob")):
+        result = session.request.put(ROOT + "/user/api/settings", headers=h,
+                                     data=prefs[owner], timeout=15000, max_redirects=0)
+        assert result.status == 200, "Save preferences HTTP " + str(result.status)
+    check_preferences(alice, alice_headers, "alice")
+    check_preferences(bob, bob_headers, "bob")
+    rejected = alice.request.put(ROOT + "/user/api/settings", headers=alice_headers,
+                                  data={"owner_id": "bob", "notify_finished": True},
+                                  timeout=15000, max_redirects=0)
+    assert rejected.status == 422, "Forged preferences owner HTTP " + str(rejected.status)
+    check_preferences(alice, alice_headers, "alice")
+    check_preferences(bob, bob_headers, "bob")
     # Persist a non-default entitlement across an actual container restart.
     grant("alice")
     container = "nc_app_" + APP
@@ -220,6 +244,12 @@ with sync_playwright() as pw:
     assert listing.status == 200
     assert "haRP-private-alice" in {row["path"] for row in listing.json()["folders"]}
     print("HARP_RESTART_ENTITLEMENT_AND_FILES_PERSISTENCE_PASS", flush=True)
+    check_preferences(alice, alice_headers, "alice")
+    assert request(bob, "/user/api/settings", bob_headers).status == 403
+    grant("alice,bob")
+    check_preferences(alice, alice_headers, "alice")
+    check_preferences(bob, bob_headers, "bob")
+    print("HARP_PERSONAL_SETTINGS_RESTART_ISOLATION_PASS", flush=True)
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
