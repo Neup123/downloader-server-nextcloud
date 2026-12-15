@@ -64,7 +64,7 @@ test('real Chromium retains focused action through two refreshes and recovers on
   const dir=mkdtempSync(join(tmpdir(),'downloader-focus-test-'));
   try{
     const file=join(dir,'index.html');writeFileSync(file,html);
-    const result=spawnSync(executable,['--headless=new','--no-sandbox','--disable-dev-shm-usage',
+    const result=spawnSync(executable,['--headless=new', '--user-data-dir='+join(dir,'chrome-profile'),'--no-sandbox','--disable-dev-shm-usage',
       '--disable-gpu','--disable-background-networking','--dump-dom','file://'+file],
       {encoding:'utf8',timeout:20000,maxBuffer:8*1024*1024});
     assert.equal(result.status,0,result.stderr);
