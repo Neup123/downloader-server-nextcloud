@@ -316,6 +316,45 @@ with sync_playwright() as pw:
     assert request(bob, "/user/api/me", bob_headers).status == 200
     grant("alice,bob")
     print("HARP_LIVE_GROUP_MEMBERSHIP_ENTITLEMENT_PASS", flush=True)
+    # Admin readiness must reveal only connection status, not stored values.
+    # Use a fresh synthetic marker, never a real WebDAV credential.
+    marker = "qa-readiness-" + secrets.token_hex(24)
+    def save_password(session, h, value):
+        response = session.request.put(ROOT + "/user/api/settings", headers=h,
+                                       data={"app_password": value}, timeout=15000,
+                                       max_redirects=0)
+        assert response.status == 200, "Connection setting HTTP " + str(response.status)
+        assert "app_password" not in response.json()
+        assert marker not in response.text(), "Credential exposed in settings response"
+        return response.json()
+    assert save_password(alice, alice_headers, marker)["app_password_configured"] is True
+    assert save_password(bob, bob_headers, "")["app_password_configured"] is False
+    result = set_group(group, "alice")
+    assert result.status == 200
+    def readiness():
+        response = request(context, "/admin/api/files-connections", headers)
+        assert response.status == 200, "Admin readiness HTTP " + str(response.status)
+        assert marker not in response.text(), "Credential exposed in readiness"
+        return response.json()
+    data = readiness()
+    assert data["partial"] is False
+    rows = {row["user_id"]: row for row in data["users"]}
+    assert set(rows) == {"alice", "bob"}
+    assert rows["alice"] == {"user_id": "alice", "via_groups": [],
+                             "explicit": True, "connection": "connected"}
+    assert rows["bob"] == {"user_id": "bob", "via_groups": [group],
+                           "explicit": False, "connection": "not_connected"}
+    assert data["groups"] == [{"name": group, "members_checked": 1,
+                              "connected": 0, "not_connected": 1,
+                              "unknown": 0, "partial": False}]
+    for session, h in ((alice, alice_headers), (bob, bob_headers)):
+        assert request(session, "/admin/api/files-connections", h).status == 403
+    assert request(anonymous, "/admin/api/files-connections").status in (401, 403, 404, 302)
+    assert save_password(alice, alice_headers, "")["app_password_configured"] is False
+    rows = {row["user_id"]: row for row in readiness()["users"]}
+    assert rows["alice"]["connection"] == "not_connected"
+    grant("alice,bob")
+    print("HARP_ADMIN_FILES_READINESS_REDACTION_PASS", flush=True)
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
