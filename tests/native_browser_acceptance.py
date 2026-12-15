@@ -428,6 +428,10 @@ def check_admin_background_services(page, ordinary) -> None:
     advanced.locator(":scope > summary").click()
     panel = advanced.locator(".downloader-service-panel")
     expect(panel).to_be_visible(timeout=30_000)
+    expect(panel.get_by_role("heading", name="Enable with caution")).to_be_visible()
+    expect(panel.get_by_text("Downloads from file hosting sites. Estimated idle memory: 50–150 MB.", exact=True)).to_be_visible()
+    expect(panel.get_by_text("Fallback for supported social media downloads. Estimated idle memory: 100–150 MB.", exact=True)).to_be_visible()
+    expect(panel.get_by_text("These administrator settings apply to everyone.", exact=False)).to_be_visible()
     pyload = panel.get_by_role("group", name="pyLoad service mode")
     cobalt = panel.get_by_role("group", name="cobalt service mode")
     for group in (pyload, cobalt):
@@ -494,6 +498,7 @@ def check_admin_background_services(page, ordinary) -> None:
     ordinary_verification = ordinary_advanced.locator("#downloader-verification-personal")
     expect(ordinary_verification.locator("details > summary")).to_have_text("Set up API key", timeout=30_000)
     expect(ordinary_advanced.locator("#downloader-verification-admin")).to_be_hidden()
+    expect(ordinary_advanced.locator(".downloader-service-panel")).to_be_hidden()
     capture(page, "verification-admin-saved.png")
     with page.expect_response(lambda r: "/admin/api/verification/connection/disconnect" in r.url) as shared_removed:
         shared_verification.get_by_role("button", name="Remove key", exact=True).click()
