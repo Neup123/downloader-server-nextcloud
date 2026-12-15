@@ -473,17 +473,65 @@ with sync_playwright() as pw:
     assert queued.status == 200 and queued.json()["status"] == "queued"
     assert settings_snapshot(alice, alice_headers)["first_download_verified"] is False
 
-    def fixture_transition(action, field):
+    def fixture_transition(action, field, expected=True):
         # The fixture token stays inside its Docker container.
         script = (
             "import json,os;from urllib.request import Request,urlopen;"
             "response=urlopen(Request('http://127.0.0.1:8080/fixture/" + action + "',"
             "method='POST',headers={'X-API-Key':os.environ['MOCK_CORE_TOKEN']}),timeout=20);"
-            "assert response.status==200 and json.load(response)[" + repr(field) + "] is True"
+            "assert response.status==200 and json.load(response)[" + repr(field) + "] is " + repr(expected)
         )
         subprocess.run(["docker", "exec", "qa19-core", "python", "-c", script],
                        check=True, capture_output=True, timeout=30)
 
+    # The mock deliberately enters a synthetic verification wait; only the
+    # actual ExApp background tracker may publish the native notification.
+    # Inspect the per-user Nextcloud OCS store, not a mock notification route.
+    notifications_url = BASE + "/ocs/v2.php/apps/notifications/api/v2/notifications?format=json"
+
+    def notices(session, h, subject):
+        result = session.request.get(notifications_url,
+                                     headers={**h, "OCS-APIRequest": "true"},
+                                     timeout=15000, max_redirects=0)
+        assert result.status == 200, "Native notification OCS HTTP " + str(result.status)
+        rows = result.json()["ocs"]["data"]
+        assert isinstance(rows, list)
+        return [row for row in rows
+                if row.get("app") == APP and
+                subject in (row.get("subject"), row.get("subjectRich"))]
+
+    verification_subject = "Download needs verification"
+    assert not notices(alice, alice_headers, verification_subject)
+    assert not notices(bob, bob_headers, verification_subject)
+    fixture_transition("verification-wait", "fixture_waiting")
+    try:
+        # The 120-second synthetic challenge exceeds the bounded polling
+        # window and one subsequent complete tracker interval.
+        waiting = request(alice, path, alice_headers)
+        assert waiting.status == 200 and waiting.json()["status"] == "captcha-waiting"
+        deadline = time.monotonic() + 50
+        while time.monotonic() < deadline:
+            native = notices(alice, alice_headers, verification_subject)
+            if native:
+                break
+            time.sleep(2)
+        else:
+            raise AssertionError("Native verification notification not received")
+        assert len(native) == 1
+        assert native[0]["user"] == "alice"
+        assert native[0]["link"].endswith("/apps/downloader_bridge/library?job=" + HARP_DELIVERY_JOB_ID)
+        assert HARP_DELIVERY_SOURCE not in str(native) and alice_password not in str(native)
+        assert not notices(bob, bob_headers, verification_subject)
+        time.sleep(10)  # More than one full tracker monitor interval.
+        after = notices(alice, alice_headers, verification_subject)
+        assert len(after) == 1 and after[0]["notification_id"] == native[0]["notification_id"]
+        assert not notices(bob, bob_headers, verification_subject)
+        print("HARP_NATIVE_OWNER_VERIFICATION_NOTIFICATION_FIXTURE_PASS", flush=True)
+    finally:
+        fixture_transition("verification-resume", "fixture_waiting", False)
+    resumed = request(alice, path, alice_headers)
+    assert resumed.status == 200 and resumed.json()["status"] == "queued"
+    assert resumed.json()["engine"] == "generic"
     fixture_transition("mark-delivering", "fixture_delivering")
     delivering = request(alice, path, alice_headers)
     assert delivering.status == 200 and delivering.json()["status"] == "delivering"
@@ -509,6 +557,19 @@ with sync_playwright() as pw:
     # No simulated verified-completion manifest is emitted before the real
     # GET, content equality, hash and independent owner boundary checks.
     fixture_transition("complete-after-dav-readback", "fixture_completed")
+    # Prove background reconciliation without a history GET (which also
+    # reconciles onboarding by design). Alice opted out of finished notices.
+    deadline = time.monotonic() + 50
+    while time.monotonic() < deadline:
+        if settings_snapshot(alice, alice_headers)["first_download_verified"]:
+            break
+        time.sleep(2)
+    else:
+        raise AssertionError("Background tracker did not verify onboarding")
+    assert not notices(alice, alice_headers, "Download complete")
+    assert not notices(bob, bob_headers, "Download complete")
+    assert settings_snapshot(bob, bob_headers)["first_download_verified"] is False
+    print("HARP_BACKGROUND_VERIFIED_ONBOARDING_AND_FINISHED_OPTOUT_PASS", flush=True)
     completed = request(alice, "/user/api/jobs", alice_headers)
     assert completed.status == 200 and alice_password not in completed.text()
     rows = {row["id"]: row for row in completed.json()}
