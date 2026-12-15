@@ -356,8 +356,10 @@ with sync_playwright() as pw:
     try:
         denied = request(fresh_anonymous, "/admin/api/files-connections")
         print("HARP_ANONYMOUS_FILES_READINESS_HTTP", denied.status, flush=True)
-        assert denied.status in (401, 403, 404, 302), "Anonymous readiness HTTP " + str(denied.status)
         assert marker not in denied.text(), "Credential exposed in anonymous response"
+        # Preserve the strict acceptance criterion, but defer the assertion
+        # until after credential removal and lifecycle checks for evidence.
+        anonymous_readiness_status = denied.status
     finally:
         fresh_anonymous.close()
     assert readiness() == data, "Readiness changed after anonymous probe"
@@ -365,7 +367,7 @@ with sync_playwright() as pw:
     rows = {row["user_id"]: row for row in readiness()["users"]}
     assert rows["alice"]["connection"] == "not_connected"
     grant("alice,bob")
-    print("HARP_ADMIN_FILES_READINESS_REDACTION_PASS", flush=True)
+    print("HARP_ADMIN_FILES_READINESS_REDACTION_AND_REMOVAL_PASS", flush=True)
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
@@ -422,3 +424,7 @@ with sync_playwright() as pw:
     assert denied.status in (401, 403, 404, 503), denied.status
     print("HARP_DOWNLOADER_REMOVAL_PASS", flush=True)
     browser.close()
+    assert anonymous_readiness_status in (401, 403, 404, 302), (
+        "Anonymous readiness HTTP " + str(anonymous_readiness_status)
+    )
+    print("HARP_ANONYMOUS_FILES_READINESS_DENIAL_PASS", flush=True)
