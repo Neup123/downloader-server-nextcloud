@@ -57,10 +57,15 @@ class TargetExappImageTests(unittest.TestCase):
         self.assertTrue(result["target_image_reconciled"])
         self.assertFalse(result["appapi_native_digest_pinned"])
         self.assertEqual(len(calls), 4)
+        # Once the tag is resolved, all identity evidence must come from the
+        # immutable image ID rather than a potentially reassigned tag.
+        self.assertEqual(calls[2][2], IMAGE_ID)
+        self.assertEqual(calls[3][2], IMAGE_ID)
 
     def test_wrong_image_or_source_fails_closed(self):
         for payloads in (
             [IMAGE_ID, "sha256:" + "1" * 64, SHA, json.dumps([REF])],
+            ["sha256:invalid", "sha256:invalid", SHA, json.dumps([REF])],
             [IMAGE_ID, IMAGE_ID, "d" * 40, json.dumps([REF])],
             [IMAGE_ID, IMAGE_ID, SHA, json.dumps([])],
         ):
