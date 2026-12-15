@@ -10,11 +10,11 @@ permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      HARP_REAL_CORE: ${{ github.head_ref == 'qa/19-harp-real-core-delivery' && '1' || '0' }}
+      HARP_REAL_CORE: ${{ (github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
