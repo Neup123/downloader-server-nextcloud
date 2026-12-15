@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

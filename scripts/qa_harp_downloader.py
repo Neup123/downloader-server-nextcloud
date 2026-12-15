@@ -221,8 +221,39 @@ with sync_playwright() as pw:
     assert "haRP-private-alice" in {row["path"] for row in listing.json()["folders"]}
     print("HARP_RESTART_ENTITLEMENT_AND_FILES_PERSISTENCE_PASS", flush=True)
     grant("")
+    assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
     print("HARP_ENTITLEMENT_REVOCATION_AND_IDENTITY_SWITCH_PASS", flush=True)
+    # A restart must not resurrect a revoked entitlement, including for
+    # a previously entitled browser session with a valid Nextcloud login.
+    before = started_at()
+    subprocess.run(["docker", "restart", "--time", "10", container],
+                   check=True, timeout=60, capture_output=True)
+    assert started_at() != before, "Container did not restart"
+    for attempt in range(20):
+        try:
+            persisted = request(context, "/admin/api/entitlements", headers)
+        except ProbeTransportError:
+            if attempt == 19:
+                raise
+            time.sleep(2)
+            continue
+        if persisted.status not in (502, 503):
+            break
+        time.sleep(2)
+    assert persisted.status == 200 and persisted.json()["allowed_users"] == ""
+    for session, h, owner in ((alice, alice_headers, "alice"), (bob, bob_headers, "bob")):
+        for path in ("/user/api/me", "/user/api/folders", "/user/api/jobs",
+                     "/user/api/jobs/" + job_ids[owner]):
+            denied = request(session, path, h)
+            assert denied.status == 403, "Revoked session " + owner + " HTTP " + str(denied.status)
+    grant("alice")
+    me = request(alice, "/user/api/me", alice_headers)
+    assert me.status == 200 and me.json() == {"user_id": "alice", "entitled": True}
+    assert request(bob, "/user/api/me", bob_headers).status == 403
+    grant("")
+    assert request(alice, "/user/api/me", alice_headers).status == 403
+    print("HARP_REVOKED_SESSION_RESTART_BOUNDARY_PASS", flush=True)
     alice.close()
     bob.close()
     occ("app_api:app:disable", APP)
