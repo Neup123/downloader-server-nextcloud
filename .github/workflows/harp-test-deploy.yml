@@ -33,6 +33,17 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:8099/status.php | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["installed"] and not s["maintenance"]; print(s["versionstring"])'
+          # HaRP requires the Nextcloud origin to route /exapps/ to its frontend.
+          # Configure the documented Apache reverse proxy before Test Deploy.
+          docker exec qa19-nc a2enmod proxy proxy_http proxy_wstunnel
+          docker exec -i qa19-nc sh -c 'cat > /etc/apache2/conf-available/harp-exapps.conf' <<'CONF'
+          ProxyPass /exapps/ http://qa19-harp:8780/exapps/ upgrade=websocket
+          ProxyPassReverse /exapps/ http://qa19-harp:8780/exapps/
+          ProxyTimeout 1800
+          CONF
+          docker exec qa19-nc a2enconf harp-exapps
+          docker exec qa19-nc apache2ctl configtest
+          docker exec qa19-nc apache2ctl graceful
           docker exec --user www-data qa19-nc php occ app:enable app_api
           docker exec --user www-data qa19-nc php occ app:list --output=json | python3 -c 'import json,sys; print("AppAPI version:",json.load(sys.stdin)["enabled"]["app_api"])'
           docker exec --user www-data qa19-nc php occ app_api:daemon:register --help
