@@ -316,6 +316,92 @@ with sync_playwright() as pw:
     assert request(bob, "/user/api/me", bob_headers).status == 200
     grant("alice,bob")
     print("HARP_LIVE_GROUP_MEMBERSHIP_ENTITLEMENT_PASS", flush=True)
+    # Admin readiness must reveal only connection status, not stored values.
+    # Use a fresh synthetic marker, never a real WebDAV credential.
+    marker = "qa-readiness-" + secrets.token_hex(24)
+    def save_password(session, h, value):
+        response = session.request.put(ROOT + "/user/api/settings", headers=h,
+                                       data={"app_password": value}, timeout=15000,
+                                       max_redirects=0)
+        assert response.status == 200, "Connection setting HTTP " + str(response.status)
+        assert "app_password" not in response.json()
+        assert marker not in response.text(), "Credential exposed in settings response"
+        return response.json()
+    assert save_password(alice, alice_headers, marker)["app_password_configured"] is True
+    assert save_password(bob, bob_headers, "")["app_password_configured"] is False
+    result = set_group(group, "alice")
+    assert result.status == 200
+    def readiness():
+        response = request(context, "/admin/api/files-connections", headers)
+        assert response.status == 200, "Admin readiness HTTP " + str(response.status)
+        assert marker not in response.text(), "Credential exposed in readiness"
+        return response.json()
+    data = readiness()
+    assert data["partial"] is False
+    rows = {row["user_id"]: row for row in data["users"]}
+    assert set(rows) == {"alice", "bob"}
+    assert rows["alice"] == {"user_id": "alice", "via_groups": [],
+                             "explicit": True, "connection": "connected"}
+    assert rows["bob"] == {"user_id": "bob", "via_groups": [group],
+                           "explicit": False, "connection": "not_connected"}
+    assert data["groups"] == [{"name": group, "members_checked": 1,
+                              "connected": 0, "not_connected": 1,
+                              "unknown": 0, "partial": False}]
+    for session, h in ((alice, alice_headers), (bob, bob_headers)):
+        assert request(session, "/admin/api/files-connections", h).status == 403
+    # A fresh unauthenticated context avoids any session state from previous
+    # anonymous probes. Check the actual denial status; do not treat 5xx as
+    # authorization success or merely check absence of a credential.
+    # The upstream default blacklist is 10 failures in 300 seconds.
+    # This cumulative suite deliberately generates many denials from one
+    # runner IP. Wait out that window before measuring an independent
+    # anonymous request; keep the production brute-force policy intact.
+    print("HARP_WAIT_FOR_DEFAULT_BLACKLIST_WINDOW", flush=True)
+    time.sleep(305)
+    assert readiness() == data, "Readiness unavailable before isolated anonymous probe"
+    fresh_anonymous = browser.new_context()
+    try:
+        denied = request(fresh_anonymous, "/admin/api/files-connections")
+        print("HARP_ANONYMOUS_FILES_READINESS_HTTP", denied.status, flush=True)
+        assert marker not in denied.text(), "Credential exposed in anonymous response"
+        # Preserve the strict acceptance criterion, but defer the assertion
+        # until after credential removal and lifecycle checks for evidence.
+        anonymous_readiness_status = denied.status
+    finally:
+        fresh_anonymous.close()
+    # Distinguish application death from an unavailable HaRP frontend.
+    # Inspect only process names and socket metadata; never dump env or logs.
+    if anonymous_readiness_status == 502:
+        for attempt in range(6):
+            state = subprocess.check_output(
+                ["docker", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.RestartCount}}", container],
+                text=True, timeout=15).strip()
+            print("HARP_POST_ANONYMOUS_CONTAINER", state, flush=True)
+            processes = subprocess.run(["docker", "top", container, "-eo", "comm"],
+                                       capture_output=True, text=True, timeout=15)
+            names = processes.stdout.splitlines()
+            print("HARP_POST_ANONYMOUS_PROCESS_COUNTS",
+                  sum("frpc" in n for n in names),
+                  sum("python" in n for n in names), flush=True)
+            local = subprocess.run(
+                ["docker", "exec", container, "python", "-c",
+                 "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect('/tmp/exapp.sock'); s.close()"],
+                capture_output=True, timeout=10)
+            print("HARP_POST_ANONYMOUS_LOCAL_SOCKET", local.returncode, flush=True)
+            try:
+                probe = request(context, "/admin/api/files-connections", headers)
+                print("HARP_POST_ANONYMOUS_AUTH_HTTP", probe.status, flush=True)
+                if probe.status == 200:
+                    break
+            except ProbeTransportError:
+                print("HARP_POST_ANONYMOUS_TRANSPORT_ERROR", flush=True)
+            time.sleep(2)
+    assert readiness() == data, "Readiness changed after anonymous probe"
+    assert save_password(alice, alice_headers, "")["app_password_configured"] is False
+    rows = {row["user_id"]: row for row in readiness()["users"]}
+    assert rows["alice"]["connection"] == "not_connected"
+    grant("alice,bob")
+    print("HARP_ADMIN_FILES_READINESS_REDACTION_AND_REMOVAL_PASS", flush=True)
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
@@ -372,3 +458,7 @@ with sync_playwright() as pw:
     assert denied.status in (401, 403, 404, 503), denied.status
     print("HARP_DOWNLOADER_REMOVAL_PASS", flush=True)
     browser.close()
+    assert anonymous_readiness_status in (401, 403, 404, 302), (
+        "Anonymous readiness HTTP " + str(anonymous_readiness_status)
+    )
+    print("HARP_ANONYMOUS_FILES_READINESS_DENIAL_PASS", flush=True)
