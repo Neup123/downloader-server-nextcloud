@@ -103,6 +103,7 @@ jobs:
           rm -f /tmp/qa19-register.log
           test "$rc" = 0
           test "$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Image}}')" = "$(docker image inspect "$image" --format '{{.Id}}')"
+          docker exec nc_app_downloader-server-nextcloud sh -c 'test -S /tmp/exapp.sock && test "$(stat -c %u /tmp/exapp.sock)" = 10001'
           echo HARP_DOWNLOADER_IMAGE_READBACK_PASS
       - name: Verify real HaRP proxy and lifecycle
         run: python3 scripts/qa_harp_downloader.py

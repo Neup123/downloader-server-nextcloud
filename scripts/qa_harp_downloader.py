@@ -35,8 +35,10 @@ with sync_playwright() as pw:
     headers = {"requesttoken": csrf, "Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
 
     def enabled():
-        heartbeat = request(context, "/heartbeat", headers)
-        assert heartbeat.status == 200 and heartbeat.json().get("status") == "ok", heartbeat.status
+        # HaRP reserves heartbeat for AppAPI, not browser users. Successful
+        # registration independently exercises that signed lifecycle probe.
+        denied_heartbeat = request(anonymous, "/heartbeat")
+        assert denied_heartbeat.status in (401, 403, 404, 405), denied_heartbeat.status
         jobs = request(context, "/api/v1/jobs", headers)
         assert jobs.status == 200, jobs.status
         assert jobs.json()[0]["id"] == "ci-proxy-verified"
