@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/19-harp-literal-test-deploy'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -38,8 +38,9 @@ jobs:
           # Configure the documented Apache reverse proxy before Test Deploy.
           docker exec qa19-nc a2enmod proxy proxy_http proxy_wstunnel
           docker exec -i qa19-nc sh -c 'cat > /etc/apache2/conf-available/harp-exapps.conf' <<'CONF'
-          ProxyPass /exapps/ http://qa19-harp:8780/exapps/ upgrade=websocket
+          ProxyPass /exapps/ http://qa19-harp:8780/exapps/ upgrade=websocket disablereuse=On
           ProxyPassReverse /exapps/ http://qa19-harp:8780/exapps/
+          # HaRP can terminate reserved-route connections; do not pool those backend sockets.
           ProxyTimeout 1800
           CONF
           docker exec qa19-nc a2enconf harp-exapps
