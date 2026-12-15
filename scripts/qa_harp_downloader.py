@@ -5,6 +5,8 @@ import hashlib
 import secrets
 import subprocess
 import time
+from urllib.parse import urlsplit
+from uuid import uuid4
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from exapp_mock_core import (
     HARP_DAV_ROOT, HARP_DELIVERY_JOB_ID, HARP_DELIVERY_SOURCE,
@@ -97,8 +99,10 @@ with sync_playwright() as pw:
             break
         print("HARP_AUTHENTICATED_PROXY_AFTER_DENIAL_PASS", flush=True)
 
-    enabled()
-    print("HARP_DOWNLOADER_HEARTBEAT_AND_AUTH_PROXY_PASS", flush=True)
+    real_core = os.environ.get("HARP_REAL_CORE") == "1"
+    if not real_core:
+        enabled()
+        print("HARP_DOWNLOADER_HEARTBEAT_AND_AUTH_PROXY_PASS", flush=True)
 
     # Real Nextcloud users, separate browser sessions, signed HaRP routes.
     # No external provider or production user data is involved.
@@ -122,7 +126,7 @@ with sync_playwright() as pw:
                          "X-Requested-With": "XMLHttpRequest"}, password
 
     alice, alice_headers, alice_password = create_user("alice")
-    bob, bob_headers, _ = create_user("bob")
+    bob, bob_headers, bob_password = create_user("bob")
     def grant(users):
         response = context.request.put(ROOT + "/admin/api/entitlements",
                                        headers=headers, data={"allowed_users": users,
@@ -130,6 +134,108 @@ with sync_playwright() as pw:
                                        timeout=15000, max_redirects=0)
         assert response.status == 200, "Entitlement update: " + str(response.status)
         assert response.json()["allowed_users"] == users
+
+    if real_core:
+        # The Core and fixed source run on a separate internal-only network.
+        source = "http://qa19-source:9000/dummy.pdf"
+        admin_jobs = request(context, "/api/v1/jobs", headers)
+        assert admin_jobs.status == 200 and admin_jobs.json() == []
+        grant("alice,bob")
+        accepted = {}
+        owners = ((alice, alice_headers, "alice", alice_password),
+                  (bob, bob_headers, "bob", bob_password))
+        for session, h, owner, password in owners:
+            settings = session.request.put(ROOT + "/user/api/settings", headers=h,
+                data={"app_password": password, "destination_folder": "Downloads",
+                      "existing_file_behavior": "skip"}, timeout=15000, max_redirects=0)
+            assert settings.status == 200 and settings.json()["app_password_configured"] is True
+            assert password not in settings.text()
+            assert settings.json()["first_download_verified"] is False
+            submitted = session.request.post(ROOT + "/user/api/jobs", headers=h,
+                data={"url": source, "engine": "generic", "submission_id": str(uuid4())},
+                timeout=60000, max_redirects=0)
+            assert submitted.status == 202, "Real Core signed submission HTTP " + str(submitted.status)
+            entry = submitted.json()
+            assert entry["owner_id"] == owner and entry["engine"] == "generic"
+            assert password not in submitted.text()
+            accepted[owner] = entry["id"]
+        assert accepted["alice"] != accepted["bob"]
+        complete = {}
+        for (session, h, owner, _), (foreign_session, foreign_headers, other, _) in (
+                (owners[0], owners[1]), (owners[1], owners[0])):
+            job_id = accepted[owner]
+            path = "/user/api/jobs/" + job_id
+            deadline = time.monotonic() + 180
+            while time.monotonic() < deadline:
+                response = request(session, path, h)
+                assert response.status == 200, "Real Core job HTTP " + str(response.status)
+                row = response.json()
+                assert row["owner_id"] == owner and row["id"] == job_id
+                if row["status"] == "completed":
+                    break
+                assert row["status"] not in ("failed", "cancelled", "skipped"), (
+                    "Unexpected terminal real Core job: " + row["status"])
+                time.sleep(2)
+            else:
+                raise AssertionError("Real Core did not complete signed job")
+            assert row["engine"] == "generic" and len(row["output_files"]) == 1
+            manifest = row["output_files"][0]
+            assert manifest["verified"] is True and manifest["filename"] == "dummy.pdf"
+            expected = fixture_pdf_bytes()
+            dav_path = "/remote.php/dav/files/" + owner + "/Downloads/" + job_id + "/dummy.pdf"
+            assert urlsplit(manifest["path"]).path == dav_path
+            actual = session.request.get(BASE + dav_path, headers=h, timeout=30000, max_redirects=0)
+            assert actual.status == 200 and actual.body() == expected
+            assert manifest["size_bytes"] == len(expected)
+            assert hashlib.sha256(actual.body()).digest() == hashlib.sha256(expected).digest()
+            foreign = foreign_session.request.get(BASE + dav_path, headers=foreign_headers,
+                                                  timeout=15000, max_redirects=0)
+            assert foreign.status in (403, 404)
+            assert request(foreign_session, path, foreign_headers).status in (403, 404)
+            history = request(session, "/user/api/jobs", h)
+            assert history.status == 200 and {j["id"] for j in history.json()} == {job_id}
+            complete[owner] = manifest
+            print("HARP_REAL_CORE_OWNER_WEBDAV_BYTES_PASS", owner, len(expected),
+                  hashlib.sha256(expected).hexdigest(), flush=True)
+        old_start = subprocess.check_output(["docker", "inspect", "qa19-core", "--format",
+                                             "{{.State.StartedAt}}"], text=True).strip()
+        subprocess.run(["docker", "restart", "--time", "10", "qa19-core"], check=True,
+                       capture_output=True, timeout=60)
+        new_start = subprocess.check_output(["docker", "inspect", "qa19-core", "--format",
+                                             "{{.State.StartedAt}}"], text=True).strip()
+        assert old_start != new_start
+        for session, h, owner, _ in owners:
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                try:
+                    restored = request(session, "/user/api/jobs/" + accepted[owner], h)
+                except ProbeTransportError:
+                    time.sleep(2)
+                    continue
+                if restored.status == 200:
+                    break
+                assert restored.status in (502, 503), "Restart HTTP " + str(restored.status)
+                time.sleep(2)
+            else:
+                raise AssertionError("Real Core restart readiness unavailable")
+            row = restored.json()
+            assert row["owner_id"] == owner and row["status"] == "completed"
+            assert row["output_files"] == [complete[owner]]
+            settings = session.request.put(ROOT + "/user/api/settings", headers=h,
+                data={"app_password": ""}, timeout=15000, max_redirects=0)
+            assert settings.status == 200 and settings.json()["app_password_configured"] is False
+        print("HARP_REAL_CORE_RESTART_PERSISTENCE_AND_CREDENTIAL_REMOVAL_PASS", flush=True)
+        grant("")
+        assert request(alice, "/user/api/me", alice_headers).status == 403
+        assert request(bob, "/user/api/me", bob_headers).status == 403
+        occ("app_api:app:disable", APP)
+        time.sleep(4)
+        assert request(context, "/api/v1/jobs", headers).status in (401, 403, 404, 503)
+        occ("app_api:app:unregister", APP)
+        assert subprocess.run(["docker", "inspect", "nc_app_" + APP], capture_output=True).returncode != 0
+        browser.close()
+        print("HARP_REAL_CORE_SIGNED_TWO_OWNER_DELIVERY_PASS", flush=True)
+        raise SystemExit(0)
 
     grant("alice")
     me = request(alice, "/user/api/me", alice_headers)
