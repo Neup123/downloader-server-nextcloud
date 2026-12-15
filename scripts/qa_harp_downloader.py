@@ -138,6 +138,26 @@ with sync_playwright() as pw:
     assert request(alice, "/user/api/me", alice_headers).status == 403
     me = request(bob, "/user/api/me", bob_headers)
     assert me.status == 200 and me.json() == {"user_id": "bob", "entitled": True}
+    # Both users entitled: exercise real signed Nextcloud Files access, not
+    # a mock folder response. Create private folders using each user's own
+    # authenticated WebDAV session, then read via the actual ExApp.
+    grant("alice,bob")
+    for session, h, owner in ((alice, alice_headers, "alice"), (bob, bob_headers, "bob")):
+        folder = "haRP-private-" + owner
+        response = session.request.fetch(BASE + "/remote.php/dav/files/" + owner + "/" + folder,
+                                         method="MKCOL", headers=h, timeout=15000,
+                                         max_redirects=0)
+        assert response.status == 201, "Own WebDAV MKCOL: " + str(response.status)
+    for session, h, owner, other in ((alice, alice_headers, "alice", "bob"),
+                                      (bob, bob_headers, "bob", "alice")):
+        listing = request(session, "/user/api/folders", h)
+        assert listing.status == 200, "Signed Files listing: " + str(listing.status)
+        paths = {row["path"] for row in listing.json()["folders"]}
+        assert "haRP-private-" + owner in paths
+        assert "haRP-private-" + other not in paths
+        denied_folder = request(session, "/user/api/folders?path=haRP-private-" + other, h)
+        assert denied_folder.status == 409, "Foreign folder lookup: " + str(denied_folder.status)
+        print("HARP_SIGNED_FILES_OWNER_BOUNDARY_PASS", owner, flush=True)
     grant("")
     assert request(bob, "/user/api/me", bob_headers).status == 403
     print("HARP_ENTITLEMENT_REVOCATION_AND_IDENTITY_SWITCH_PASS", flush=True)
