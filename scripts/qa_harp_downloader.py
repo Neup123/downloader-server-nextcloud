@@ -293,6 +293,29 @@ with sync_playwright() as pw:
         assert settings_snapshot(alice, alice_headers) == before_alice
         assert settings_snapshot(bob, bob_headers) == before_bob
     print("HARP_SETTINGS_INVALID_PATCH_NO_MUTATION_PASS", flush=True)
+    # Exercise actual Nextcloud group membership, not synthetic identity headers.
+    group = "harp-qa-entitled"
+    occ("group:add", group)
+    occ("group:adduser", group, "alice")
+    def set_group(value, users=""):
+        return context.request.put(ROOT + "/admin/api/entitlements", headers=headers,
+                                   data={"allowed_users": users, "allowed_groups": value},
+                                   timeout=15000, max_redirects=0)
+    result = set_group(group)
+    assert result.status == 200 and result.json() == {"allowed_users": "", "allowed_groups": group}
+    assert request(alice, "/user/api/me", alice_headers).status == 200
+    assert request(bob, "/user/api/me", bob_headers).status == 403
+    result = set_group("harp-qa-nonexistent", "bob")
+    assert result.status == 422, "Unknown group HTTP " + str(result.status)
+    result = request(context, "/admin/api/entitlements", headers)
+    assert result.status == 200 and result.json() == {"allowed_users": "", "allowed_groups": group}
+    occ("group:adduser", group, "bob")
+    assert request(bob, "/user/api/me", bob_headers).status == 200
+    occ("group:removeuser", group, "alice")
+    assert request(alice, "/user/api/me", alice_headers).status == 403
+    assert request(bob, "/user/api/me", bob_headers).status == 200
+    grant("alice,bob")
+    print("HARP_LIVE_GROUP_MEMBERSHIP_ENTITLEMENT_PASS", flush=True)
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
