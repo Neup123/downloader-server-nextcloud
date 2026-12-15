@@ -5,11 +5,12 @@ on:
       - ".github/workflows/harp-test-deploy.yml"
       - "scripts/qa_harp_test_deploy.py"
       - "scripts/qa_harp_downloader.py"
+      - "tests/exapp_mock_core.py"
 permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -123,7 +124,7 @@ jobs:
           docker exec nc_app_downloader-server-nextcloud sh -c 'test -S /tmp/exapp.sock && test "$(stat -c %u /tmp/exapp.sock)" = 10001'
           echo HARP_DOWNLOADER_IMAGE_READBACK_PASS
       - name: Verify real HaRP proxy and lifecycle
-        run: python3 scripts/qa_harp_downloader.py
+        run: PYTHONPATH="$PWD/tests" python3 scripts/qa_harp_downloader.py
       - name: Collect sanitized failure diagnostics
         if: failure() || cancelled()
         run: |
