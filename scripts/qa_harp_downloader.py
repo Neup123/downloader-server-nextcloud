@@ -71,7 +71,7 @@ with sync_playwright() as pw:
         print("HARP_ANONYMOUS_HEARTBEAT_RESULT", heartbeat_status, flush=True)
         assert heartbeat_status in (401, 403, 404, 405, 502, "remote-disconnected"), heartbeat_status
         # Independently recheck availability after the negative probes.
-        # A reserved-route rejection can close an Apache keep-alive connection.
+        # A reserved-route rejection can close an Apache backend connection.
         # Retry only this idempotent positive read, never a denial or mutation.
         for attempt in range(3):
             try:
