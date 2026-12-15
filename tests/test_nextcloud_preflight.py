@@ -143,6 +143,19 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(PreflightClient("http://localhost:8080", "user", "secret", allow_http=True).dav_url,
                          "http://localhost:8080/remote.php/dav/files/user")
 
+    def test_request_never_sends_credentials_to_another_origin(self):
+        runner, fake = client()
+        for url in (
+            "https://other.invalid/cloud",
+            "http://example.test/cloud",
+            "https://example.test:444/cloud",
+            "https://example.test@other.invalid/cloud",
+            "https://example.test/cloud#fragment",
+        ):
+            with self.subTest(url=url), self.assertRaisesRegex(PreflightError, "outside"):
+                runner.request("GET", url)
+        self.assertEqual(fake.calls, [])
+
     def test_read_access_rejects_misleading_multistatus(self):
         target = "https://example.test/cloud/remote.php/dav/files/user/Downloads"
         valid = (
