@@ -4,6 +4,7 @@ on:
     paths:
       - ".github/workflows/harp-test-deploy.yml"
       - "scripts/qa_harp_test_deploy.py"
+      - "scripts/qa_harp_downloader.py"
 permissions:
   contents: read
 jobs:
@@ -52,6 +53,28 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check playwright==1.57.0
           python3 scripts/qa_harp_test_deploy.py
+      - name: Build and register exact Downloader ExApp through HaRP
+        run: |
+          set -euo pipefail
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          export SOURCE_SHA="$(git rev-parse HEAD)"
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$SOURCE_SHA"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.exapp_release_manifest import render_commit_manifest
+          Path("/tmp/qa19-info.xml").write_bytes(render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
+          PY
+          docker build -f nextcloud_exapp/Dockerfile --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" .
+          docker run -d --name qa19-core --network qa19 -e MOCK_CORE_TOKEN="$token" -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" python:3.13-alpine python /fixture.py
+          docker cp /tmp/qa19-info.xml qa19-nc:/tmp/downloader-info.xml
+          docker exec --user www-data qa19-nc php occ app_api:daemon:registry:add qa19-harp --registry-from=ghcr.io --registry-to=local
+          docker exec --user www-data qa19-nc php occ app_api:app:register downloader-server-nextcloud qa19-harp --info-xml /tmp/downloader-info.xml --env DOWNLOADER_API_URL=http://qa19-core:8080 --env DOWNLOADER_API_TOKEN="$token" --env DOWNLOADER_ALLOW_TRUSTED_HTTP=true --wait-finish
+          test "$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Image}}')" = "$(docker image inspect "$image" --format '{{.Id}}')"
+          echo HARP_DOWNLOADER_IMAGE_READBACK_PASS
+      - name: Verify real HaRP proxy and lifecycle
+        run: python3 scripts/qa_harp_downloader.py
       - name: Collect sanitized failure diagnostics
         if: failure()
         run: |
@@ -67,5 +90,5 @@ jobs:
       - name: Clean disposable test resources
         if: always()
         run: |
-          docker rm -f -v nc_app_test-deploy nc_app_test_deploy qa19-nc qa19-harp || true
+          docker rm -f -v nc_app_test-deploy nc_app_test_deploy nc_app_downloader-server-nextcloud qa19-core qa19-nc qa19-harp || true
           docker network rm qa19 || true
