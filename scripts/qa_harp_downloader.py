@@ -273,6 +273,26 @@ with sync_playwright() as pw:
     assert route not in result.json()["destination_route_overrides"]
     read_route(bob, bob_headers, "bob")
     print("HARP_SIGNED_DESTINATION_ROUTE_BOUNDARY_PASS", flush=True)
+    # A mixed valid/invalid patch must not commit the valid fields first.
+    # Check the whole returned settings document independently for both users.
+    def settings_snapshot(session, h):
+        response = request(session, "/user/api/settings", h)
+        assert response.status == 200
+        return response.json()
+    before_alice = settings_snapshot(alice, alice_headers)
+    before_bob = settings_snapshot(bob, bob_headers)
+    for patch in (
+        {"destination_folder": "haRP-private-bob", "existing_file_behavior": "overwrite"},
+        {"notify_finished": True, "notify_failed": "false"},
+        {"destination_folder": "haRP-private-bob", "destination_routes": {route: "haRP-private-bob"}},
+        {"notify_finished": True, "default_video_quality": "invalid"},
+    ):
+        rejected = alice.request.put(ROOT + "/user/api/settings", headers=alice_headers,
+                                     data=patch, timeout=15000, max_redirects=0)
+        assert rejected.status == 422, "Invalid mixed patch HTTP " + str(rejected.status)
+        assert settings_snapshot(alice, alice_headers) == before_alice
+        assert settings_snapshot(bob, bob_headers) == before_bob
+    print("HARP_SETTINGS_INVALID_PATCH_NO_MUTATION_PASS", flush=True)
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
