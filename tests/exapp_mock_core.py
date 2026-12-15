@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 # Completion is published only after the runner independently verifies an
 # actual byte-for-byte Nextcloud WebDAV upload.
 _STATE_LOCK = Lock()
+_HARP_JOB_IDS = {"alice": "a1111111-1111-4111-8111-111111111111", "bob": "b2222222-2222-4222-8222-222222222222"}
 _TEST_JOB: dict | None = None
 _COOKIE_RECORDS: dict[str, dict] = {}
 _COOKIE_PREFIX = 'nc-' + hashlib.sha256(b'alice').hexdigest()[:24] + '-'
@@ -60,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
             with _STATE_LOCK:
                 selected = dict(_TEST_JOB) if _TEST_JOB is not None else None
             if os.environ.get("HARP_OWNER_FIXTURE") == "1":
-                rows = [{"id": "harp-job-" + who, "owner_id": who,
+                rows = [{"id": _HARP_JOB_IDS[who], "owner_id": who,
                          "status": "queued", "progress": {"state": "queued"},
                          "output_files": []} for who in ("alice", "bob") if who == owner]
                 self.respond(200, rows)
@@ -68,9 +69,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, [selected] if owner == "alice" and selected else [])
         elif self.path == "/api/v1/jobs":
             self.respond(200, [{"id": "ci-proxy-verified", "status": "queued"}])
-        elif os.environ.get("HARP_OWNER_FIXTURE") == "1" and target.path in ("/api/v1/jobs/harp-job-alice", "/api/v1/jobs/harp-job-bob"):
-            owner = target.path.rsplit("-", 1)[1]
-            self.respond(200, {"id": "harp-job-" + owner, "owner_id": owner,
+        elif os.environ.get("HARP_OWNER_FIXTURE") == "1" and target.path in {"/api/v1/jobs/" + identifier for identifier in _HARP_JOB_IDS.values()}:
+            owner = next(who for who, identifier in _HARP_JOB_IDS.items()
+                         if target.path == "/api/v1/jobs/" + identifier)
+            self.respond(200, {"id": _HARP_JOB_IDS[owner], "owner_id": owner,
                                "status": "queued", "progress": {"state": "queued"},
                                "output_files": []})
         elif target.path == "/api/v1/jobs/ci-first-use-user-job":
