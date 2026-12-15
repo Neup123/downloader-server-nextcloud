@@ -82,7 +82,12 @@ with sync_playwright() as pw:
                 print("HARP_POSITIVE_READ_TRANSPORT_RETRY", attempt + 1, flush=True)
                 time.sleep(1)
                 continue
-            assert again.status == 200 and again.json()[0]["id"] == "ci-proxy-verified"
+            print("HARP_AFTER_DENIAL_HTTP", again.status, flush=True)
+            if again.status in (502, 503) and attempt < 2:
+                time.sleep(2)
+                continue
+            assert again.status == 200, "After denial HTTP " + str(again.status)
+            assert again.json()[0]["id"] == "ci-proxy-verified"
             break
         print("HARP_AUTHENTICATED_PROXY_AFTER_DENIAL_PASS", flush=True)
 
