@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/19-harp-literal-test-deploy'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

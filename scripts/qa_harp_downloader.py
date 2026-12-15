@@ -1,6 +1,7 @@
 """Real HaRP frontend and actual Downloader ExApp; controlled mock Core only."""
 import os
 import http.client
+import secrets
 import subprocess
 import time
 from playwright.sync_api import sync_playwright
@@ -73,6 +74,55 @@ with sync_playwright() as pw:
 
     enabled()
     print("HARP_DOWNLOADER_HEARTBEAT_AND_AUTH_PROXY_PASS", flush=True)
+
+    # Real Nextcloud users, separate browser sessions, signed HaRP routes.
+    # No external provider or production user data is involved.
+    def create_user(identity):
+        password = secrets.token_hex(24)
+        env = dict(os.environ, OC_PASS=password)
+        subprocess.run(["docker", "exec", "-e", "OC_PASS", "--user", "www-data",
+                        "qa19-nc", "php", "occ", "user:add", "--password-from-env",
+                        identity], env=env, check=True, timeout=60, capture_output=True)
+        session = browser.new_context()
+        login = session.new_page()
+        login.goto(BASE + "/login", wait_until="domcontentloaded")
+        login.locator("input#user, input[name='user']").first.fill(identity)
+        login.locator("input#password, input[name='password']").first.fill(password)
+        login.locator("button[type='submit'], input[type='submit']").first.click()
+        login.wait_for_url(lambda url: "/login" not in url, timeout=45000)
+        login.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        token = login.evaluate("document.documentElement.getAttribute('data-requesttoken') || window.OC?.requestToken")
+        assert token and "/login" not in login.url
+        return session, {"requesttoken": token, "Accept": "application/json",
+                         "X-Requested-With": "XMLHttpRequest"}
+
+    alice, alice_headers = create_user("alice")
+    bob, bob_headers = create_user("bob")
+    def grant(users):
+        response = context.request.put(ROOT + "/admin/api/entitlements",
+                                       headers=headers, data={"allowed_users": users,
+                                                               "allowed_groups": ""},
+                                       timeout=15000, max_redirects=0)
+        assert response.status == 200, "Entitlement update: " + str(response.status)
+        assert response.json()["allowed_users"] == users
+
+    grant("alice")
+    me = request(alice, "/user/api/me", alice_headers)
+    assert me.status == 200 and me.json() == {"user_id": "alice", "entitled": True}
+    assert request(bob, "/user/api/me", bob_headers).status == 403
+    for session, h in ((alice, alice_headers), (bob, bob_headers)):
+        assert request(session, "/api/v1/jobs", h).status == 403
+        assert request(session, "/admin/api/entitlements", h).status == 403
+    print("HARP_SIGNED_USER_ENTITLEMENT_AND_ADMIN_BOUNDARY_PASS", flush=True)
+    grant("bob")
+    assert request(alice, "/user/api/me", alice_headers).status == 403
+    me = request(bob, "/user/api/me", bob_headers)
+    assert me.status == 200 and me.json() == {"user_id": "bob", "entitled": True}
+    grant("")
+    assert request(bob, "/user/api/me", bob_headers).status == 403
+    print("HARP_ENTITLEMENT_REVOCATION_AND_IDENTITY_SWITCH_PASS", flush=True)
+    alice.close()
+    bob.close()
     occ("app_api:app:disable", APP)
     time.sleep(4)
     denied = request(context, "/api/v1/jobs", headers)
