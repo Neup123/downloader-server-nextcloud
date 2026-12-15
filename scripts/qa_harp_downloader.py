@@ -190,6 +190,36 @@ with sync_playwright() as pw:
         own = request(session, "/user/api/jobs/" + job_ids[owner], h)
         assert own.status == 200 and own.json()["status"] == "cancelled"
         print("HARP_SIGNED_JOB_MUTATION_BOUNDARY_PASS", owner, flush=True)
+    # Persist a non-default entitlement across an actual container restart.
+    grant("alice")
+    container = "nc_app_" + APP
+    def started_at():
+        return subprocess.check_output(
+            ["docker", "inspect", "--format", "{{.State.StartedAt}}", container],
+            text=True, timeout=15).strip()
+    before = started_at()
+    subprocess.run(["docker", "restart", "--time", "10", container],
+                   check=True, timeout=60, capture_output=True)
+    assert started_at() != before, "Container did not restart"
+    for attempt in range(20):
+        try:
+            me = request(alice, "/user/api/me", alice_headers)
+        except ProbeTransportError:
+            if attempt == 19:
+                raise
+            time.sleep(2)
+            continue
+        if me.status not in (502, 503):
+            break
+        time.sleep(2)
+    assert me.status == 200 and me.json() == {"user_id": "alice", "entitled": True}
+    assert request(bob, "/user/api/me", bob_headers).status == 403
+    persisted = request(context, "/admin/api/entitlements", headers)
+    assert persisted.status == 200 and persisted.json()["allowed_users"] == "alice"
+    listing = request(alice, "/user/api/folders", alice_headers)
+    assert listing.status == 200
+    assert "haRP-private-alice" in {row["path"] for row in listing.json()["folders"]}
+    print("HARP_RESTART_ENTITLEMENT_AND_FILES_PERSISTENCE_PASS", flush=True)
     grant("")
     assert request(bob, "/user/api/me", bob_headers).status == 403
     print("HARP_ENTITLEMENT_REVOCATION_AND_IDENTITY_SWITCH_PASS", flush=True)
