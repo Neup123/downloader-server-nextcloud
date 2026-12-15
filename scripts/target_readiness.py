@@ -31,6 +31,9 @@ def collect_target_report(
     webdav = run_preflight(client, folder=folder, write_test=write_test)
     occ_version = appapi["nextcloud"]["version"]
     http_version = webdav["nextcloud"]["version"]
+    if not all(isinstance(version, str) and version.strip() and version != "unknown"
+               for version in (occ_version, http_version)):
+        raise ReadinessError("Cannot establish Nextcloud version consistency")
     if occ_version != http_version:
         raise ReadinessError("occ and WebDAV URL refer to different Nextcloud versions")
     maintenance = (
@@ -38,7 +41,7 @@ def collect_target_report(
         or webdav["nextcloud"]["maintenance"]
     )
     return {
-        "nextcloud": appapi["nextcloud"],
+        "nextcloud": {**appapi["nextcloud"], "maintenance": bool(maintenance)},
         "appapi": appapi["appapi"],
         "deploy_daemon": appapi["deploy_daemon"],
         "webdav": {
