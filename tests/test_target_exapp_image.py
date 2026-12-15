@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import json
+import io
+import tempfile
+from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
 
 from scripts.verify_deployed_exapp import (
-    ImageVerificationError, image_from_manifest, reconciliation,
+    ImageVerificationError, image_from_manifest, publisher_digest, reconciliation, main,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +84,44 @@ class TargetExappImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ImageVerificationError, "differs from"):
                 reconciliation(RELEASE, "nc_app_downloader-server-nextcloud", SHA,
                                "ghcr.io/neup123/downloader-server-nextcloud@sha256:" + "f" * 64)
+
+    def test_publisher_provenance_binds_exact_manifest(self):
+        from scripts.exapp_release_manifest import render_release
+        manifest, record = render_release(RELEASE, SHA, DIGEST)
+        self.assertEqual(publisher_digest(manifest, json.dumps(record).encode(), SHA), REF)
+        for key, value in (
+            ("source_commit", "f" * 40),
+            ("container_image_tag", "wrong"),
+            ("appapi_manifest_image_tag", "wrong"),
+            ("appapi_manifest_sha256", "0" * 64),
+            ("appapi_manifest_digest_pinned", True),
+            ("container_image_digest", "sha256:" + "c" * 64),
+        ):
+            with self.subTest(key=key), self.assertRaises(ImageVerificationError):
+                publisher_digest(manifest, json.dumps({**record, key: value}).encode(), SHA)
+        with self.assertRaises(ImageVerificationError):
+            publisher_digest(manifest + b"\n", json.dumps(record).encode(), SHA)
+        with self.assertRaises(ImageVerificationError):
+            publisher_digest(manifest, b"[]", SHA)
+
+    def test_cli_provenance_validates_before_docker_inspection(self):
+        from scripts.exapp_release_manifest import render_release
+        manifest, record = render_release(RELEASE, SHA, DIGEST)
+        with tempfile.TemporaryDirectory() as directory:
+            xml = Path(directory) / "info.xml"
+            provenance = Path(directory) / "image-provenance.json"
+            xml.write_bytes(manifest)
+            provenance.write_text(json.dumps(record), encoding="utf-8")
+            args = ["--manifest", str(xml), "--expected-source", SHA,
+                    "--provenance", str(provenance)]
+            with patch("scripts.verify_deployed_exapp.docker_field",
+                       side_effect=[IMAGE_ID, IMAGE_ID, SHA, json.dumps([REF])]), redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(args), 0)
+                self.assertTrue(json.loads(output.getvalue())["matches_expected_publisher_digest"])
+            xml.write_bytes(manifest + b"\n")
+            with patch("scripts.verify_deployed_exapp.docker_field") as docker, redirect_stderr(io.StringIO()):
+                self.assertEqual(main(args), 1)
+                docker.assert_not_called()
 
     def test_source_sha_and_container_name_are_strict(self):
         for invalid in ("abc", "A" * 40, "a" * 41, "a" * 40 + "\n"):

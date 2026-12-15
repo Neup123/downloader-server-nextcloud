@@ -175,7 +175,11 @@ class UpstreamSyncWorkflowTests(unittest.TestCase):
         ):
             source = (ROOT / ".github/workflows" / name).read_text()
             pr_trigger = source.split("  pull_request:", 1)[1].split("  workflow_dispatch:", 1)[0]
-            self.assertIn("branches: [main]", pr_trigger)
+            # Main must remain covered even when a reviewed stacked base is added.
+            branch_line = next(line.strip() for line in pr_trigger.splitlines()
+                               if line.strip().startswith("branches:"))
+            branches = branch_line.split("[", 1)[1].split("]", 1)[0].split(",")
+            self.assertIn("main", [item.strip().strip('"\'') for item in branches])
             self.assertNotIn("paths:", pr_trigger)
             self.assertNotIn("paths-ignore:", pr_trigger)
 

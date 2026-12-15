@@ -8,6 +8,7 @@ the Docker image having a native AppAPI @sha256 reference (NC35 lacks it).
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import re
 import subprocess
@@ -45,6 +46,29 @@ def image_from_manifest(data: bytes) -> tuple[str, str, str]:
         raise ImageVerificationError("Manifest references an unreviewed image tag")
     version = root.findtext("version") or ""
     return f"{IMAGE_REPO}:{tag}", version, tag
+
+
+def publisher_digest(manifest: bytes, provenance: bytes, expected_source: str) -> str:
+    """Bind independently obtained publisher metadata to the exact XML bytes."""
+    try:
+        record = json.loads(provenance)
+    except (ValueError, UnicodeError) as exc:
+        raise ImageVerificationError("Invalid publisher provenance JSON") from exc
+    image_tag, _, tag = image_from_manifest(manifest)
+    if (not isinstance(record, dict)
+            or not COMMIT.fullmatch(expected_source)
+            or tag != "sha-" + expected_source
+            or record.get("source_commit") != expected_source
+            or record.get("container_image_tag") != image_tag
+            or record.get("appapi_manifest_image_tag") != tag
+            or record.get("appapi_manifest_sha256") != sha256(manifest).hexdigest()
+            or record.get("appapi_manifest_digest_pinned") is not False):
+        raise ImageVerificationError("Publisher provenance does not match the release manifest")
+    digest = record.get("container_image_digest")
+    if (not isinstance(digest, str) or not digest.startswith(IMAGE_REPO + "@")
+            or not DIGEST.fullmatch(digest.split("@", 1)[1])):
+        raise ImageVerificationError("Expected publisher digest reference is invalid")
+    return digest
 
 
 def docker_field(args: list[str]) -> str:
@@ -117,18 +141,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-source", required=True,
                         help="40-digit target commit SHA of the GitHub release")
     parser.add_argument("--container", default="nc_app_downloader-server-nextcloud")
-    parser.add_argument("--expected-digest",
+    digest_source = parser.add_mutually_exclusive_group()
+    digest_source.add_argument("--provenance", type=Path,
+                               help="Independently downloaded publisher image-provenance.json")
+    digest_source.add_argument("--expected-digest",
                         help="Optional immutable GHCR digest reference from the publisher attestation")
     args = parser.parse_args(argv)
     try:
+        manifest = args.manifest.read_bytes()
+        digest = (publisher_digest(manifest, args.provenance.read_bytes(), args.expected_source)
+                  if args.provenance else args.expected_digest)
         print(json.dumps(reconciliation(
-            args.manifest.read_bytes(), args.container, args.expected_source, args.expected_digest,
+            manifest, args.container, args.expected_source, digest,
         ), sort_keys=True, indent=2))
         return 0
     except (ImageVerificationError, OSError) as exc:
         print(json.dumps({"target_image_reconciled": False,
                           "reason": (str(exc) if isinstance(exc, ImageVerificationError)
-                                     else "Cannot open release manifest")},
+                                     else "Cannot open release manifest or publisher provenance")},
                          sort_keys=True), file=sys.stderr)
         return 1
 
