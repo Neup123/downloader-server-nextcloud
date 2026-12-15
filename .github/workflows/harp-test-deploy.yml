@@ -1,0 +1,46 @@
+name: Disposable HaRP literal Test Deploy
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/harp-test-deploy.yml"
+      - "scripts/qa_harp_test_deploy.py"
+permissions:
+  contents: read
+jobs:
+  harp:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qa/19-harp-literal-test-deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start disposable Nextcloud and official HaRP
+        run: |
+          set -euo pipefail
+          for name in NC_PASS HARP_KEY; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+            export "$name=$value"
+          done
+          docker network create qa19
+          docker run -d --name qa19-nc --network qa19 -p 127.0.0.1:8099:80 -e SQLITE_DATABASE=nextcloud.db -e NEXTCLOUD_ADMIN_USER=admin -e NEXTCLOUD_ADMIN_PASSWORD="$NC_PASS" -e "NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 qa19-nc" nextcloud:35.0.2-apache
+          docker run -d --name qa19-harp --hostname qa19-harp --network qa19 -e HP_SHARED_KEY="$HARP_KEY" -e NC_INSTANCE_URL=http://qa19-nc -v /var/run/docker.sock:/var/run/docker.sock -e HP_EXAPP_BIND_MOUNTS_DISABLED=true ghcr.io/nextcloud/nextcloud-appapi-harp:release
+          docker image inspect ghcr.io/nextcloud/nextcloud-appapi-harp:release --format '{{json .RepoDigests}}'
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:8099/status.php | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["installed"] and not s["maintenance"]' 2>/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8099/status.php | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["installed"] and not s["maintenance"]; print(s["versionstring"])'
+          docker exec --user www-data qa19-nc php occ app:enable app_api
+          docker exec --user www-data qa19-nc php occ app:list --output=json | python3 -c 'import json,sys; print("AppAPI version:",json.load(sys.stdin)["enabled"]["app_api"])'
+          docker exec --user www-data qa19-nc php occ app_api:daemon:register --help
+          docker exec --user www-data qa19-nc php occ app_api:daemon:register qa19-harp "Disposable HaRP" docker-install http qa19-harp:8780 http://qa19-nc --net=qa19 --harp --haproxy_password="$HARP_KEY" --set-default
+      - name: Invoke literal administrator Test Deploy routes
+        run: python3 scripts/qa_harp_test_deploy.py
+      - name: Clean disposable test resources
+        if: always()
+        run: |
+          docker rm -f -v nc_app_test-deploy nc_app_test_deploy qa19-nc qa19-harp || true
+          docker network rm qa19 || true
