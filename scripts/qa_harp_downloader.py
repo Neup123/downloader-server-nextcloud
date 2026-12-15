@@ -352,6 +352,13 @@ with sync_playwright() as pw:
     # A fresh unauthenticated context avoids any session state from previous
     # anonymous probes. Check the actual denial status; do not treat 5xx as
     # authorization success or merely check absence of a credential.
+    # The upstream default blacklist is 10 failures in 300 seconds.
+    # This cumulative suite deliberately generates many denials from one
+    # runner IP. Wait out that window before measuring an independent
+    # anonymous request; keep the production brute-force policy intact.
+    print("HARP_WAIT_FOR_DEFAULT_BLACKLIST_WINDOW", flush=True)
+    time.sleep(305)
+    assert readiness() == data, "Readiness unavailable before isolated anonymous probe"
     fresh_anonymous = browser.new_context()
     try:
         denied = request(fresh_anonymous, "/admin/api/files-connections")
