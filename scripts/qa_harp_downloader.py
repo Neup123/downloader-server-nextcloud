@@ -4,7 +4,10 @@ import http.client
 import secrets
 import subprocess
 import time
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
+
+class ProbeTransportError(RuntimeError):
+    pass
 
 BASE = "http://127.0.0.1:8099"
 APP = "downloader-server-nextcloud"
@@ -16,10 +19,10 @@ def occ(*args):
 
 def request(context, path, headers=None):
     try:
-        return context.request.get(ROOT + path, headers=headers or {}, timeout=15000,
+        return context.request.get(ROOT + path, headers={**(headers or {}), "Connection": "close"}, timeout=15000,
                                    max_redirects=0)
-    except Exception as exc:
-        raise RuntimeError("HaRP transport failure: " + type(exc).__name__) from None
+    except PlaywrightError as exc:
+        raise ProbeTransportError("HaRP transport failure: " + type(exc).__name__) from None
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
@@ -68,8 +71,19 @@ with sync_playwright() as pw:
         print("HARP_ANONYMOUS_HEARTBEAT_RESULT", heartbeat_status, flush=True)
         assert heartbeat_status in (401, 403, 404, 405, 502, "remote-disconnected"), heartbeat_status
         # Independently recheck availability after the negative probes.
-        again = request(context, "/api/v1/jobs", headers)
-        assert again.status == 200 and again.json()[0]["id"] == "ci-proxy-verified"
+        # A reserved-route rejection can close an Apache keep-alive connection.
+        # Retry only this idempotent positive read, never a denial or mutation.
+        for attempt in range(3):
+            try:
+                again = request(context, "/api/v1/jobs", headers)
+            except ProbeTransportError:
+                if attempt == 2:
+                    raise
+                print("HARP_POSITIVE_READ_TRANSPORT_RETRY", attempt + 1, flush=True)
+                time.sleep(1)
+                continue
+            assert again.status == 200 and again.json()[0]["id"] == "ci-proxy-verified"
+            break
         print("HARP_AUTHENTICATED_PROXY_AFTER_DENIAL_PASS", flush=True)
 
     enabled()
