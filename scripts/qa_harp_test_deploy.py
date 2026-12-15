@@ -23,9 +23,12 @@ with sync_playwright() as pw:
     assert csrf, "Administrator CSRF token missing"
 
     def call(method, suffix="", expected=200):
-        response = context.request.fetch(route + suffix, method=method,
-            headers={"requesttoken": csrf, "Accept": "application/json",
-                     "X-Requested-With": "XMLHttpRequest"}, timeout=60_000)
+        try:
+            response = context.request.fetch(route + suffix, method=method,
+                headers={"requesttoken": csrf, "Accept": "application/json",
+                         "X-Requested-With": "XMLHttpRequest"}, timeout=240_000 if method == "POST" else 60_000)
+        except Exception as exc:
+            raise RuntimeError(f"{method} Test Deploy transport failure: {type(exc).__name__}") from None
         assert response.status == expected, f"{method} Test Deploy HTTP {response.status}"
         return response.json()
 

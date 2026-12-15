@@ -41,6 +41,18 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check playwright==1.57.0
           python3 scripts/qa_harp_test_deploy.py
+      - name: Collect sanitized failure diagnostics
+        if: failure()
+        run: |
+          docker ps -a --filter network=qa19 --format '{{.Names}} {{.Status}}'
+          docker exec qa19-nc cat /var/www/html/data/nextcloud.log 2>/dev/null | python3 -c 'import json,sys
+          for line in sys.stdin:
+              try:
+                  row=json.loads(line)
+              except ValueError:
+                  continue
+              if row.get("app") == "app_api":
+                  print("APPAPI_DIAGNOSTIC",row.get("level"),(row.get("exception") or {}).get("Exception",""),str(row.get("message",""))[:300])' | sed -E 's/[A-Za-z0-9+_=-]{24,}/[redacted]/g' | tail -50 || true
       - name: Clean disposable test resources
         if: always()
         run: |
