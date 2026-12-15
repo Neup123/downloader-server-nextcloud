@@ -19,7 +19,7 @@ RUN groupadd --system --gid 10001 exapp \
 WORKDIR /app
 COPY nextcloud_exapp/requirements.lock /app/requirements.lock
 COPY nextcloud_exapp/requirements.hashed.lock /app/requirements.hashed.lock
-RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /app/requirements.hashed.lock
+RUN pip install --no-compile --no-cache-dir --require-hashes --only-binary=:all: -r /app/requirements.hashed.lock
 # The Core job-state vocabulary is generated into the standalone ExApp's
 # small Python leaf module at source review time and checked for parity in CI.
 # Never copy any Core service source into this independently deployed image.
