@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 
 
 # Controlled CI fixture state only, never a production core implementation.
@@ -26,6 +27,9 @@ _TEST_JOB: dict | None = None
 HARP_DELIVERY_JOB_ID = "c3333333-3333-4333-8333-333333333333"
 HARP_DELIVERY_SUBMISSION = "8f07d4f4-e52a-4b70-892b-ced96dd9d000"
 HARP_DELIVERY_SOURCE = "https://example.test/dummy.pdf"
+HARP_QUOTA_JOB_ID = "c4444444-4444-4444-8444-444444444444"
+HARP_QUOTA_SUBMISSION = "8f07d4f4-e52a-4b70-892b-ced96dd9d001"
+_HARP_QUOTA_JOB: dict | None = None
 HARP_DAV_ROOT = "http://qa19-nc/remote.php/dav/files/alice"
 
 
@@ -34,7 +38,7 @@ def fixture_pdf_bytes():
     return data + b"X" * (13264 - len(data))
 
 
-def write_harp_dav_fixture(delivery):
+def write_harp_dav_fixture(delivery, job_id=HARP_DELIVERY_JOB_ID):
     """Simulated worker: use only the exact disposable DAV destination and
     forwarded owner credential. The runner must independently GET the file.
     Never retain the credential or expose it in any result.
@@ -43,7 +47,7 @@ def write_harp_dav_fixture(delivery):
     authorization = "Basic " + base64.b64encode(
         ("alice:" + delivery["app_password"]).encode()
     ).decode()
-    directory = HARP_DAV_ROOT + "/Downloads/" + HARP_DELIVERY_JOB_ID + "/"
+    directory = HARP_DAV_ROOT + "/Downloads/" + job_id + "/"
     with urlopen(Request(directory, method="MKCOL",
                          headers={"Authorization": authorization}), timeout=20) as response:
         if response.status != 201:
@@ -93,6 +97,7 @@ class Handler(BaseHTTPRequestHandler):
             owner = parse_qs(target.query).get("owner_id", [""])[0]
             with _STATE_LOCK:
                 selected = dict(_TEST_JOB) if _TEST_JOB is not None else None
+                quota_job = dict(_HARP_QUOTA_JOB) if _HARP_QUOTA_JOB is not None else None
             if os.environ.get("HARP_OWNER_FIXTURE") == "1":
                 rows = [{"id": _HARP_JOB_IDS[who], "owner_id": who,
                          "status": "cancelled" if who in _HARP_CANCELLED else "queued",
@@ -100,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
                          "output_files": []} for who in ("alice", "bob") if who == owner]
                 if owner == "alice" and selected:
                     rows.append(selected)
+                if owner == "alice" and quota_job:
+                    rows.append(quota_job)
                 self.respond(200, rows)
             else:
                 self.respond(200, [selected] if owner == "alice" and selected else [])
@@ -112,6 +119,11 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, {"id": _HARP_JOB_IDS[owner], "owner_id": owner,
                                "status": state, "progress": {"state": state},
                                "output_files": []})
+        elif (os.environ.get("HARP_OWNER_FIXTURE") == "1"
+              and target.path == "/api/v1/jobs/" + HARP_QUOTA_JOB_ID):
+            with _STATE_LOCK:
+                selected = dict(_HARP_QUOTA_JOB) if _HARP_QUOTA_JOB is not None else None
+            self.respond(200, selected) if selected else self.respond(404, {"detail": "No fixture job"})
         elif target.path == "/api/v1/jobs/" + (
                 HARP_DELIVERY_JOB_ID if os.environ.get("HARP_OWNER_FIXTURE") == "1"
                 else "ci-first-use-user-job"):
@@ -146,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(404, {"detail": "Unknown endpoint"})
 
     def do_POST(self) -> None:
-        global _TEST_JOB
+        global _TEST_JOB, _HARP_QUOTA_JOB
         if self.headers.get("X-API-Key") != os.environ["MOCK_CORE_TOKEN"]:
             self.respond(401, {"detail": "Not authenticated"})
             return
@@ -509,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
                 delivery = data["delivery"]
                 if (data.get("url") != HARP_DELIVERY_SOURCE
                         or data.get("engine") != "generic"
-                        or data.get("submission_id") != HARP_DELIVERY_SUBMISSION
+                        or data.get("submission_id") not in (HARP_DELIVERY_SUBMISSION, HARP_QUOTA_SUBMISSION)
                         or data.get("overrides") != {}
                         or delivery.get("mode") != "webdav"
                         or delivery.get("username") != "alice"
@@ -534,6 +546,33 @@ class Handler(BaseHTTPRequestHandler):
         # forwarded credential to deliver deterministic bytes without fetching
         # any external source. Completion remains independently runner-gated.
         harp = os.environ.get("HARP_OWNER_FIXTURE") == "1"
+        if harp and data.get("submission_id") == HARP_QUOTA_SUBMISSION:
+            # Only a real DAV HTTP 507 may produce this fixture failure.
+            # Do not log, persist or return the forwarded app password.
+            try:
+                write_harp_dav_fixture(data["delivery"], HARP_QUOTA_JOB_ID)
+            except HTTPError as exc:
+                if exc.code != 507:
+                    self.respond(502, {"detail": "Unexpected DAV quota probe status"})
+                    return
+            except (OSError, ValueError, RuntimeError):
+                self.respond(502, {"detail": "DAV quota probe failed"})
+                return
+            else:
+                self.respond(502, {"detail": "DAV quota probe unexpectedly succeeded"})
+                return
+            created = {
+                "id": HARP_QUOTA_JOB_ID, "owner_id": "alice",
+                "url": HARP_DELIVERY_SOURCE, "engine": "generic",
+                "status": "failed", "progress": {"state": "failed"},
+                "error": "WebDAV delivery returned HTTP 507",
+                "output_files": [],
+                "delivery": {"mode": "webdav", "folder": "Downloads"},
+            }
+            with _STATE_LOCK:
+                _HARP_QUOTA_JOB = created
+            self.respond(202, created)
+            return
         if harp:
             try:
                 write_harp_dav_fixture(data["delivery"])
