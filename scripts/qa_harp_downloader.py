@@ -173,6 +173,23 @@ with sync_playwright() as pw:
         foreign = request(session, "/user/api/jobs/" + job_ids[other], h)
         assert foreign.status in (403, 404), "Foreign job: " + str(foreign.status)
         print("HARP_SIGNED_JOB_OWNER_BOUNDARY_PASS", owner, flush=True)
+    # The mock accepts any valid job cancellation; the gateway must reject
+    # foreign mutations before forwarding them. Read back both records.
+    for session, h, owner, other in ((alice, alice_headers, "alice", "bob"),
+                                      (bob, bob_headers, "bob", "alice")):
+        denied = session.request.post(ROOT + "/user/api/jobs/" + job_ids[other] + "/cancel",
+                                      headers=h, data={}, timeout=15000, max_redirects=0)
+        assert denied.status in (403, 404), "Foreign cancel: " + str(denied.status)
+    for session, h, owner in ((alice, alice_headers, "alice"), (bob, bob_headers, "bob")):
+        own = request(session, "/user/api/jobs/" + job_ids[owner], h)
+        assert own.status == 200 and own.json()["status"] == "queued"
+    for session, h, owner in ((alice, alice_headers, "alice"), (bob, bob_headers, "bob")):
+        cancelled = session.request.post(ROOT + "/user/api/jobs/" + job_ids[owner] + "/cancel",
+                                         headers=h, data={}, timeout=15000, max_redirects=0)
+        assert cancelled.status == 202, "Own cancel: " + str(cancelled.status)
+        own = request(session, "/user/api/jobs/" + job_ids[owner], h)
+        assert own.status == 200 and own.json()["status"] == "cancelled"
+        print("HARP_SIGNED_JOB_MUTATION_BOUNDARY_PASS", owner, flush=True)
     grant("")
     assert request(bob, "/user/api/me", bob_headers).status == 403
     print("HARP_ENTITLEMENT_REVOCATION_AND_IDENTITY_SWITCH_PASS", flush=True)
