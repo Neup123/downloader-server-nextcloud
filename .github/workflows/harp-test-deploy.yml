@@ -10,13 +10,26 @@ permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      HARP_REAL_CORE: ${{ github.head_ref == 'qa/19-harp-real-core-delivery' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        if: env.HARP_REAL_CORE == '1'
+        with:
+          repository: Neup123/Media-Downloader-server
+          ref: 532792c3262ea7ecaf2c04b48264361d7f246321
+          path: core-source
+          persist-credentials: false
+      - name: Build exact real Core only for separate owner-delivery acceptance
+        if: env.HARP_REAL_CORE == '1'
+        timeout-minutes: 15
+        run: docker build -t qa19-real-core core-source
       - name: Start disposable Nextcloud and official HaRP
         run: |
           set -euo pipefail
@@ -74,7 +87,26 @@ jobs:
           Path("/tmp/qa19-info.xml").write_bytes(render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
           PY
           timeout --kill-after=15s 360s docker build -f nextcloud_exapp/Dockerfile --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" .
-          docker run -d --name qa19-core --network qa19 -e MOCK_CORE_TOKEN="$token" -e HARP_OWNER_FIXTURE=1 -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" python:3.13-alpine python /fixture.py
+          if [ "$HARP_REAL_CORE" = 1 ]; then
+            docker network create --internal qa19-core-only
+            docker network connect qa19-core-only qa19-nc
+            mkdir -p /tmp/qa19-source
+            PYTHONPATH="$PWD/tests" python3 -c 'from pathlib import Path; from exapp_mock_core import fixture_pdf_bytes; Path("/tmp/qa19-source/dummy.pdf").write_bytes(fixture_pdf_bytes())'
+            docker run -d --name qa19-source --network qa19-core-only -v /tmp/qa19-source:/fixture:ro python:3.13-alpine python -m http.server 9000 --directory /fixture
+            key="$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
+            echo "::add-mask::$key"
+            docker run -d --name qa19-core --network qa19-core-only --cap-drop ALL --security-opt no-new-privileges:true --read-only --tmpfs /tmp:size=128m,mode=1777 -v qa19-core-data:/data -e APP_API_TOKEN="$token" -e APP_ENCRYPTION_KEY="$key" -e ALLOW_PRIVATE_TARGETS=true -e ALLOW_PRIVATE_WEBDAV_TARGETS=true -e ALLOW_INSECURE_WEBDAV=true qa19-real-core
+            test "$(docker inspect qa19-core --format '{{len .NetworkSettings.Networks}}')" = 1
+            test "$(docker network inspect qa19-core-only --format '{{.Internal}}')" = true
+            for i in $(seq 1 90); do
+              if docker exec qa19-core python -c 'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8080/healthz",timeout=3).status==200' 2>/dev/null; then break; fi
+              sleep 2
+            done
+            docker exec qa19-core python -c 'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8080/healthz",timeout=3).status==200; assert all(r.split()[1] != "00000000" for r in open("/proc/net/route").read().splitlines()[1:])'
+            echo HARP_REAL_CORE_INTERNAL_NETWORK_READY_PASS
+          else
+            docker run -d --name qa19-core --network qa19 -e MOCK_CORE_TOKEN="$token" -e HARP_OWNER_FIXTURE=1 -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" python:3.13-alpine python /fixture.py
+          fi
           docker cp /tmp/qa19-info.xml qa19-nc:/tmp/downloader-info.xml
           docker exec --user www-data qa19-nc php occ app_api:daemon:registry:add qa19-harp --registry-from=ghcr.io --registry-to=local
           echo "DOWNLOADER_FIXTURE_TOKEN=$token" >> "$GITHUB_ENV"
@@ -120,6 +152,10 @@ jobs:
           PY
           rm -f /tmp/qa19-register.log
           test "$rc" = 0
+          if [ "$HARP_REAL_CORE" = 1 ]; then
+            docker network connect qa19-core-only nc_app_downloader-server-nextcloud
+            test "$(docker inspect nc_app_downloader-server-nextcloud --format '{{with index .NetworkSettings.Networks "qa19-core-only"}}yes{{end}}')" = yes
+          fi
           test "$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Image}}')" = "$(docker image inspect "$image" --format '{{.Id}}')"
           docker exec nc_app_downloader-server-nextcloud sh -c 'test -S /tmp/exapp.sock && test "$(stat -c %u /tmp/exapp.sock)" = 10001'
           echo HARP_DOWNLOADER_IMAGE_READBACK_PASS
@@ -142,5 +178,7 @@ jobs:
       - name: Clean disposable test resources
         if: always()
         run: |
-          docker rm -f -v nc_app_test-deploy nc_app_test_deploy nc_app_downloader-server-nextcloud qa19-core qa19-nc qa19-harp || true
-          docker network rm qa19 || true
+          docker rm -f -v nc_app_test-deploy nc_app_test_deploy nc_app_downloader-server-nextcloud qa19-core qa19-source qa19-nc qa19-harp || true
+          docker volume rm qa19-core-data || true
+          docker network rm qa19-core-only qa19 || true
+          rm -rf /tmp/qa19-source
