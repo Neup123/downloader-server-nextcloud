@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -69,7 +69,7 @@ jobs:
           Path("/tmp/qa19-info.xml").write_bytes(render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
           PY
           timeout --kill-after=15s 360s docker build -f nextcloud_exapp/Dockerfile --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" .
-          docker run -d --name qa19-core --network qa19 -e MOCK_CORE_TOKEN="$token" -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" python:3.13-alpine python /fixture.py
+          docker run -d --name qa19-core --network qa19 -e MOCK_CORE_TOKEN="$token" -e HARP_OWNER_FIXTURE=1 -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" python:3.13-alpine python /fixture.py
           docker cp /tmp/qa19-info.xml qa19-nc:/tmp/downloader-info.xml
           docker exec --user www-data qa19-nc php occ app_api:daemon:registry:add qa19-harp --registry-from=ghcr.io --registry-to=local
           echo "DOWNLOADER_FIXTURE_TOKEN=$token" >> "$GITHUB_ENV"
