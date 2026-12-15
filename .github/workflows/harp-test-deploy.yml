@@ -53,7 +53,8 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check playwright==1.57.0
           python3 scripts/qa_harp_test_deploy.py
-      - name: Build and register exact Downloader ExApp through HaRP
+      - name: Build and stage exact Downloader ExApp through HaRP
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           token="$(openssl rand -hex 32)"
@@ -66,19 +67,50 @@ jobs:
           from scripts.exapp_release_manifest import render_commit_manifest
           Path("/tmp/qa19-info.xml").write_bytes(render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
           PY
-          docker build -f nextcloud_exapp/Dockerfile --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" .
+          timeout --kill-after=15s 360s docker build -f nextcloud_exapp/Dockerfile --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" .
           docker run -d --name qa19-core --network qa19 -e MOCK_CORE_TOKEN="$token" -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" python:3.13-alpine python /fixture.py
           docker cp /tmp/qa19-info.xml qa19-nc:/tmp/downloader-info.xml
           docker exec --user www-data qa19-nc php occ app_api:daemon:registry:add qa19-harp --registry-from=ghcr.io --registry-to=local
-          docker exec --user www-data qa19-nc php occ app_api:app:register downloader-server-nextcloud qa19-harp --info-xml /tmp/downloader-info.xml --env DOWNLOADER_API_URL=http://qa19-core:8080 --env DOWNLOADER_API_TOKEN="$token" --env DOWNLOADER_ALLOW_TRUSTED_HTTP=true --wait-finish
+          echo "DOWNLOADER_FIXTURE_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "DOWNLOADER_SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo HARP_DOWNLOADER_IMAGE_STAGED_PASS
+      - name: Register Downloader and independently observe initialization
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$DOWNLOADER_SOURCE_SHA"
+          # The prior --wait-finish ran silently until the entire job timed out.
+          # Bound it and show only safe state fields, never inspect env or request headers.
+          timeout --kill-after=10s 240s docker exec --user www-data qa19-nc php occ app_api:app:register downloader-server-nextcloud qa19-harp --info-xml /tmp/downloader-info.xml --env DOWNLOADER_API_URL=http://qa19-core:8080 --env DOWNLOADER_API_TOKEN="$DOWNLOADER_FIXTURE_TOKEN" --env DOWNLOADER_ALLOW_TRUSTED_HTTP=true --wait-finish > /tmp/qa19-register.log 2>&1 &
+          register_pid=$!
+          while kill -0 "$register_pid" 2>/dev/null; do
+            echo "HARP_REGISTER_PROGRESS $(date -u +%FT%TZ)"
+            docker inspect nc_app_downloader-server-nextcloud --format 'state={{.State.Status}} exit={{.State.ExitCode}} restarting={{.State.Restarting}}' 2>/dev/null || true
+            # Query only HTTP status from the existing documented proxy path.
+            curl -sS --max-time 5 -o /dev/null -w 'proxy_heartbeat_http=%{http_code}\n' http://127.0.0.1:8099/exapps/downloader-server-nextcloud/heartbeat || true
+            sleep 10
+          done
+          rc=0
+          wait "$register_pid" || rc=$?
+          echo "HARP_REGISTER_EXIT=$rc"
+          # Registration output may contain credentials; emit only allowlisted summary categories.
+          python3 - <<'PY'
+          from pathlib import Path
+          raw=Path("/tmp/qa19-register.log").read_text(errors="replace").lower()
+          for term in ("heartbeat", "timeout", "error", "failed", "enabled", "initialization", "registered"):
+              print("REGISTER_LOG_CATEGORY", term, raw.count(term))
+          PY
+          rm -f /tmp/qa19-register.log
+          test "$rc" = 0
           test "$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Image}}')" = "$(docker image inspect "$image" --format '{{.Id}}')"
           echo HARP_DOWNLOADER_IMAGE_READBACK_PASS
       - name: Verify real HaRP proxy and lifecycle
         run: python3 scripts/qa_harp_downloader.py
       - name: Collect sanitized failure diagnostics
-        if: failure()
+        if: failure() || cancelled()
         run: |
           docker ps -a --filter network=qa19 --format '{{.Names}} {{.Status}}'
+          docker logs --tail 200 nc_app_downloader-server-nextcloud 2>&1 | python3 -c 'import sys,re; rows=sys.stdin.read().lower(); print("EXAPP_LOG_CATEGORIES", {s:rows.count(s) for s in ("traceback","permission denied","connection refused","timeout","heartbeat","startup complete","frp","error","exception")})' || true
           docker exec qa19-nc cat /var/www/html/data/nextcloud.log 2>/dev/null | python3 -c 'import json,sys
           for line in sys.stdin:
               try:
