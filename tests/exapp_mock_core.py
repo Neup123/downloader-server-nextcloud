@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 # Completion is published only after the runner independently verifies an
 # actual byte-for-byte Nextcloud WebDAV upload.
 _STATE_LOCK = Lock()
+_HARP_CANCELLED = set()
 _HARP_JOB_IDS = {"alice": "a1111111-1111-4111-8111-111111111111", "bob": "b2222222-2222-4222-8222-222222222222"}
 _TEST_JOB: dict | None = None
 _COOKIE_RECORDS: dict[str, dict] = {}
@@ -62,7 +63,8 @@ class Handler(BaseHTTPRequestHandler):
                 selected = dict(_TEST_JOB) if _TEST_JOB is not None else None
             if os.environ.get("HARP_OWNER_FIXTURE") == "1":
                 rows = [{"id": _HARP_JOB_IDS[who], "owner_id": who,
-                         "status": "queued", "progress": {"state": "queued"},
+                         "status": "cancelled" if who in _HARP_CANCELLED else "queued",
+                         "progress": {"state": "cancelled" if who in _HARP_CANCELLED else "queued"},
                          "output_files": []} for who in ("alice", "bob") if who == owner]
                 self.respond(200, rows)
             else:
@@ -72,8 +74,9 @@ class Handler(BaseHTTPRequestHandler):
         elif os.environ.get("HARP_OWNER_FIXTURE") == "1" and target.path in {"/api/v1/jobs/" + identifier for identifier in _HARP_JOB_IDS.values()}:
             owner = next(who for who, identifier in _HARP_JOB_IDS.items()
                          if target.path == "/api/v1/jobs/" + identifier)
+            state = "cancelled" if owner in _HARP_CANCELLED else "queued"
             self.respond(200, {"id": _HARP_JOB_IDS[owner], "owner_id": owner,
-                               "status": "queued", "progress": {"state": "queued"},
+                               "status": state, "progress": {"state": state},
                                "output_files": []})
         elif target.path == "/api/v1/jobs/ci-first-use-user-job":
             with _STATE_LOCK:
@@ -115,6 +118,16 @@ class Handler(BaseHTTPRequestHandler):
             "Authorization", "Cookie", "AUTHORIZATION-APP-API",
         )):
             self.respond(400, {"detail": "Browser credentials reached core"})
+            return
+        if os.environ.get("HARP_OWNER_FIXTURE") == "1" and self.path in {
+                "/api/v1/jobs/" + identifier + "/cancel" for identifier in _HARP_JOB_IDS.values()}:
+            owner = next(who for who, identifier in _HARP_JOB_IDS.items()
+                         if self.path == "/api/v1/jobs/" + identifier + "/cancel")
+            with _STATE_LOCK:
+                _HARP_CANCELLED.add(owner)
+            self.respond(202, {"id": _HARP_JOB_IDS[owner], "owner_id": owner,
+                               "status": "cancelled", "progress": {"state": "cancelled"},
+                               "output_files": []})
             return
         if self.path.startswith("/api/v1/verification/connection/"):
             # Disposable wire fixture; only presence is retained, no actual key.
