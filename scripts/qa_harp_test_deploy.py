@@ -1,66 +1,53 @@
-"""Exercise literal AppAPI administrator Test Deploy HTTP routes on disposable NC."""
-import http.cookiejar
+"""Exercise literal AppAPI administrator Test Deploy with a real browser session."""
 import json
 import os
-import re
 import time
-from html import unescape
-from urllib.parse import urlencode
-from urllib.request import build_opener, HTTPCookieProcessor, Request
-from urllib.error import HTTPError
+from playwright.sync_api import sync_playwright
 
 BASE = "http://127.0.0.1:8099"
-opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+route = BASE + "/index.php/apps/app_api/daemons/qa19-harp/test_deploy"
 
-def token(html):
-    match = re.search(r'data-requesttoken="([^"]+)"', html)
-    if not match:
-        match = re.search(r'name="requesttoken"[^>]*value="([^"]+)"', html)
-    assert match, "Nextcloud CSRF token missing"
-    return unescape(match.group(1))
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
+    context = browser.new_context()
+    page = context.new_page()
+    # Reuse the proven native_browser_acceptance.py login sequence.
+    page.goto(BASE + "/login", wait_until="domcontentloaded")
+    page.locator("input#user, input[name='user']").first.fill("admin")
+    page.locator("input#password, input[name='password']").first.fill(os.environ["NC_PASS"])
+    page.locator("button[type='submit'], input[type='submit']").first.click()
+    page.wait_for_url(lambda url: "/login" not in url, timeout=45_000)
+    response = page.goto(BASE + "/index.php/settings/admin/app_api", wait_until="domcontentloaded")
+    assert response and response.ok and "/login" not in page.url
+    csrf = page.evaluate("document.documentElement.getAttribute('data-requesttoken') || window.OC?.requestToken")
+    assert csrf, "Administrator CSRF token missing"
 
-with opener.open(BASE + "/index.php/login", timeout=30) as response:
-    csrf = token(response.read().decode())
-with opener.open(BASE + "/index.php/login", data=urlencode({
-    "user": "admin", "password": os.environ["NC_PASS"], "requesttoken": csrf,
-}).encode(), timeout=60) as response:
-    assert "/login" not in response.geturl(), "Administrator login failed"
-with opener.open(BASE + "/index.php/settings/admin/app_api", timeout=30) as response:
-    csrf = token(response.read().decode())
+    def call(method, suffix="", expected=200):
+        response = context.request.fetch(route + suffix, method=method,
+            headers={"requesttoken": csrf, "Accept": "application/json",
+                     "X-Requested-With": "XMLHttpRequest"}, timeout=60_000)
+        assert response.status == expected, f"{method} Test Deploy HTTP {response.status}"
+        return response.json()
 
-route = "/index.php/apps/app_api/daemons/qa19-harp/test_deploy"
-
-def call(method, suffix=""):
-    req = Request(BASE + route + suffix, method=method,
-                  headers={"requesttoken": csrf, "Accept": "application/json",
-                           "X-Requested-With": "XMLHttpRequest"})
-    with opener.open(req, timeout=60) as response:
-        return json.load(response)
-
-try:
-    start = call("POST")
-    assert isinstance(start.get("status"), dict), "Test Deploy did not start"
-    print("LITERAL_TEST_DEPLOY_START_PASS", flush=True)
-    for _ in range(180):
-        status = call("GET", "/status")
-        # Require completed installation, not merely a registered app.
-        print("Test Deploy status:", json.dumps(status, sort_keys=True), flush=True)
-        if status.get("error"):
-            raise AssertionError("Test Deploy reported an error")
-        if status.get("init") == 100 and status.get("deploy") == 100:
-            break
-        time.sleep(2)
-    else:
-        raise AssertionError("Test Deploy did not complete")
-    print("LITERAL_TEST_DEPLOY_STATUS_PASS", flush=True)
-finally:
-    stopped = call("DELETE")
-    assert stopped.get("success") is True
-    print("LITERAL_TEST_DEPLOY_STOP_PASS", flush=True)
-try:
-    call("GET", "/status")
-except HTTPError as exc:
-    assert exc.code == 404, exc.code
-else:
-    raise AssertionError("Test ExApp remains registered")
-print("HARP_LITERAL_TEST_DEPLOY_PASS", flush=True)
+    try:
+        start = call("POST")
+        assert isinstance(start.get("status"), dict), "Test Deploy did not start"
+        print("LITERAL_TEST_DEPLOY_START_PASS", flush=True)
+        for _ in range(180):
+            status = call("GET", "/status")
+            print("Test Deploy status:", json.dumps(status, sort_keys=True), flush=True)
+            if status.get("error"):
+                raise AssertionError("Test Deploy reported an error")
+            if status.get("init") == 100 and status.get("deploy") == 100:
+                break
+            time.sleep(2)
+        else:
+            raise AssertionError("Test Deploy did not complete")
+        print("LITERAL_TEST_DEPLOY_STATUS_PASS", flush=True)
+    finally:
+        stopped = call("DELETE")
+        assert stopped.get("success") is True
+        print("LITERAL_TEST_DEPLOY_STOP_PASS", flush=True)
+    call("GET", "/status", expected=404)
+    print("HARP_LITERAL_TEST_DEPLOY_PASS", flush=True)
+    browser.close()

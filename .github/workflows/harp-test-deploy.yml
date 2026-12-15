@@ -38,7 +38,9 @@ jobs:
           docker exec --user www-data qa19-nc php occ app_api:daemon:register --help
           docker exec --user www-data qa19-nc php occ app_api:daemon:register qa19-harp "Disposable HaRP" docker-install http qa19-harp:8780 http://qa19-nc --net=qa19 --harp --harp_frp_address=qa19-harp:8782 --harp_shared_key="$HARP_KEY" --set-default
       - name: Invoke literal administrator Test Deploy routes
-        run: python3 scripts/qa_harp_test_deploy.py
+        run: |
+          python3 -m pip install --disable-pip-version-check playwright==1.57.0
+          python3 scripts/qa_harp_test_deploy.py
       - name: Clean disposable test resources
         if: always()
         run: |
