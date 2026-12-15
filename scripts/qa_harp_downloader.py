@@ -1,5 +1,6 @@
 """Real HaRP frontend and actual Downloader ExApp; controlled mock Core only."""
 import os
+import http.client
 import subprocess
 import time
 from playwright.sync_api import sync_playwright
@@ -51,11 +52,20 @@ with sync_playwright() as pw:
         denied = request(anonymous, "/api/v1/jobs")
         print("HARP_ANONYMOUS_JOBS_HTTP", denied.status, flush=True)
         assert denied.status in (401, 403, 404, 302), "Anonymous jobs: " + str(denied.status)
-        # HaRP may close the connection on a prohibited internal endpoint;
-        # Apache then reports 502. Do not equate this with a healthy proxy.
-        denied_heartbeat = request(anonymous, "/heartbeat")
-        print("HARP_ANONYMOUS_HEARTBEAT_HTTP", denied_heartbeat.status, flush=True)
-        assert denied_heartbeat.status in (401, 403, 404, 405, 502), denied_heartbeat.status
+        # Use a fresh HTTP connection for the reserved endpoint: HaRP may
+        # deliberately close it. Only explicit rejection or remote EOF counts;
+        # timeouts, DNS and other transport errors still fail.
+        conn = http.client.HTTPConnection("127.0.0.1", 8099, timeout=10)
+        try:
+            conn.request("GET", "/exapps/" + APP + "/heartbeat",
+                         headers={"Connection": "close"})
+            heartbeat_status = conn.getresponse().status
+        except http.client.RemoteDisconnected:
+            heartbeat_status = "remote-disconnected"
+        finally:
+            conn.close()
+        print("HARP_ANONYMOUS_HEARTBEAT_RESULT", heartbeat_status, flush=True)
+        assert heartbeat_status in (401, 403, 404, 405, 502, "remote-disconnected"), heartbeat_status
         # Independently recheck availability after the negative probes.
         again = request(context, "/api/v1/jobs", headers)
         assert again.status == 200 and again.json()[0]["id"] == "ci-proxy-verified"
