@@ -250,6 +250,29 @@ with sync_playwright() as pw:
     check_preferences(alice, alice_headers, "alice")
     check_preferences(bob, bob_headers, "bob")
     print("HARP_PERSONAL_SETTINGS_RESTART_ISOLATION_PASS", flush=True)
+    # Route overrides must resolve against the signed user's own Files.
+    route = "video"
+    def save_route(session, h, value):
+        return session.request.put(ROOT + "/user/api/settings", headers=h,
+                                   data={"destination_routes": {route: value}},
+                                   timeout=15000, max_redirects=0)
+    def read_route(session, h, owner):
+        result = request(session, "/user/api/settings", h)
+        assert result.status == 200
+        assert result.json()["destination_route_overrides"][route] == "haRP-private-" + owner
+    for session, h, owner in ((alice, alice_headers, "alice"), (bob, bob_headers, "bob")):
+        result = save_route(session, h, "haRP-private-" + owner)
+        assert result.status == 200, "Own route HTTP " + str(result.status)
+    for session, h, owner, other in ((alice, alice_headers, "alice", "bob"),
+                                      (bob, bob_headers, "bob", "alice")):
+        result = save_route(session, h, "haRP-private-" + other)
+        assert result.status == 422, "Foreign route HTTP " + str(result.status)
+        read_route(session, h, owner)
+    result = save_route(alice, alice_headers, None)
+    assert result.status == 200
+    assert route not in result.json()["destination_route_overrides"]
+    read_route(bob, bob_headers, "bob")
+    print("HARP_SIGNED_DESTINATION_ROUTE_BOUNDARY_PASS", flush=True)
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
