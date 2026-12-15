@@ -70,13 +70,13 @@ def reconciliation(manifest: bytes, container: str, expected_source: str,
         raise ImageVerificationError("Manifest SHA tag differs from expected source")
     image_id = docker_field(["image", "inspect", image_tag, "--format", "{{.Id}}"])
     running_id = docker_field(["inspect", container, "--format", "{{.Image}}"])
-    if image_id != running_id or not image_id.startswith("sha256:"):
+    if image_id != running_id or not DIGEST.fullmatch(image_id):
         raise ImageVerificationError("Running ExApp container does not use the manifest image")
-    source_sha = docker_field(["image", "inspect", image_tag, "--format",
+    source_sha = docker_field(["image", "inspect", image_id, "--format",
                               '{{index .Config.Labels "org.opencontainers.image.revision"}}'])
     if source_sha != expected_source:
         raise ImageVerificationError("ExApp source revision label does not match release target")
-    digests_raw = docker_field(["image", "inspect", image_tag, "--format",
+    digests_raw = docker_field(["image", "inspect", image_id, "--format",
                                 "{{json .RepoDigests}}"])
     try:
         candidates = json.loads(digests_raw)
