@@ -629,12 +629,21 @@ with sync_playwright() as pw:
     denied = request(context, "/api/v1/jobs", headers)
     assert denied.status in (401, 403, 404, 503), denied.status
     print("HARP_DOWNLOADER_DISABLED_PASS", flush=True)
+    # The cumulative suite has intentionally made many denied requests from
+    # one client address. The upstream default blacklist expires after 300s.
+    # Isolate this lifecycle probe in a fresh default window; neither the
+    # threshold nor the lifetime is changed. Keep the ExApp disabled during
+    # the wait so no positive probe can be mistaken for re-enabled readiness.
+    print("HARP_WAIT_FOR_DEFAULT_BLACKLIST_WINDOW_BEFORE_REENABLE", flush=True)
+    time.sleep(305)
     occ("app_api:app:enable", APP)
     time.sleep(4)
-    # Isolate the ordinary-user lifecycle contract from the independently
-    # observed upstream reserved-route failure after re-enable. That defect
-    # remains a separate tracked acceptance item; do not claim it passes.
-    enabled(probe_reserved_heartbeat=False)
+    # Require the reserved-route denial AGAIN after re-enable, followed by
+    # the same exact authenticated jobs marker. No denial retry or 5xx
+    # acceptance on ordinary jobs. This does not certify availability under
+    # sustained blacklist pressure from a shared client identity.
+    enabled(probe_reserved_heartbeat=True)
+    print("HARP_RESERVED_HEARTBEAT_AFTER_REENABLE_AND_AUTH_RECOVERY_PASS", flush=True)
     print("HARP_DOWNLOADER_REENABLED_PASS", flush=True)
     occ("app_api:app:unregister", APP)
     result = subprocess.run(["docker", "inspect", "nc_app_" + APP], capture_output=True)
