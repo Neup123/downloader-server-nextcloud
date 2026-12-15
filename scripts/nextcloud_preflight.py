@@ -132,6 +132,7 @@ class PreflightClient:
         if not username or not password:
             raise PreflightError("Username and app password are required")
         self.base_url = base_url.rstrip("/")
+        self._origin = (parsed.scheme, parsed.netloc)
         self.dav_url = self.base_url + "/remote.php/dav/files/" + quote(username, safe="")
         token = base64.b64encode((username + ":" + password).encode("utf-8")).decode("ascii")
         self._auth = "Basic " + token
@@ -142,6 +143,14 @@ class PreflightClient:
 
     def request(self, method: str, url: str, *, body: bytes | None = None, authenticated: bool = True,
                 headers: dict[str, str] | None = None, expected: tuple[int, ...] = (200,)) -> bytes:
+        # The request helper is also used by the write probe. Never attach
+        # credentials to a different origin, even if a future caller passes
+        # an absolute URL rather than a path derived from the configured base.
+        target = urlsplit(url)
+        if ((target.scheme, target.netloc) != self._origin
+                or target.username is not None or target.password is not None
+                or target.fragment):
+            raise PreflightError("Request URL is outside the configured Nextcloud origin")
         req_headers = dict(headers or {})
         if authenticated:
             req_headers["Authorization"] = self._auth
