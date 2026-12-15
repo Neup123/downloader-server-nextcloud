@@ -64,6 +64,24 @@ class CombinedTargetReadinessTests(unittest.TestCase):
         with self.assertRaisesRegex(ReadinessError, "different Nextcloud versions"):
             collect_target_report(["php", "occ"], object())
 
+    @patch("scripts.target_readiness.run_preflight")
+    @patch("scripts.target_readiness.run_readiness")
+    def test_unknown_versions_cannot_establish_target_consistency(self, appapi, dav):
+        for version in ("unknown", "", None):
+            with self.subTest(version=version):
+                appapi.return_value = {**APPAPI, "nextcloud": {"version": version, "maintenance": False}}
+                dav.return_value = {**WEBDAV, "nextcloud": {"version": version, "maintenance": False}}
+                with self.assertRaisesRegex(ReadinessError, "version consistency"):
+                    collect_target_report(["php", "occ"], object())
+
+    @patch("scripts.target_readiness.run_preflight")
+    @patch("scripts.target_readiness.run_readiness", return_value=APPAPI)
+    def test_http_maintenance_is_not_hidden_by_occ_report(self, appapi, dav):
+        dav.return_value = {**WEBDAV, "nextcloud": {"version": "35.0.2", "maintenance": True}}
+        report = collect_target_report(["php", "occ"], object())
+        self.assertTrue(report["nextcloud"]["maintenance"])
+        self.assertTrue(report["release_gate"]["production_maintenance"])
+
     @patch.dict(os.environ, {"NEXTCLOUD_APP_PASSWORD": "very-secret-app-password"})
     @patch("scripts.target_readiness.PreflightClient")
     @patch("scripts.target_readiness.collect_target_report")
