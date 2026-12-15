@@ -314,7 +314,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.respond(409, {"detail": "Unexpected fixture state"})
                     return
                 _TEST_JOB = {**_TEST_JOB,
-                             "engine": "pyload" if waiting else "telegram",
+                             "engine": ("pyload" if waiting else
+                                        "generic" if os.environ.get("HARP_OWNER_FIXTURE") == "1"
+                                        else "telegram"),
                              "status": "captcha-waiting" if waiting else "queued",
                              "progress": {"state": "captcha-waiting",
                                           "verification_expires_at": time.time() + 120}
