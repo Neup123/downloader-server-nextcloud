@@ -28,7 +28,8 @@ def collect_target_report(
 ) -> dict[str, Any]:
     """Compose the existing host and WebDAV probes without changing AppAPI."""
     appapi = run_readiness(occ_command)
-    webdav = run_preflight(client, folder=folder, write_test=write_test)
+    # Establish version consistency using read-only probes before any mutation.
+    webdav = run_preflight(client, folder=folder, write_test=False)
     occ_version = appapi["nextcloud"]["version"]
     http_version = webdav["nextcloud"]["version"]
     if not all(isinstance(version, str) and version.strip() and version != "unknown"
@@ -40,6 +41,11 @@ def collect_target_report(
         appapi["nextcloud"]["maintenance"]
         or webdav["nextcloud"]["maintenance"]
     )
+    if write_test:
+        if maintenance:
+            raise ReadinessError("Cannot run WebDAV write test during Nextcloud maintenance")
+        target = client.verify_read_access(folder)
+        webdav = {**webdav, "webdav_write": client.verify_write(target)}
     return {
         "nextcloud": {**appapi["nextcloud"], "maintenance": bool(maintenance)},
         "appapi": appapi["appapi"],

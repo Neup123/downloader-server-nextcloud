@@ -6,7 +6,7 @@ import json
 import os
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts.appapi_readiness import ReadinessError
 from scripts.target_readiness import collect_target_report, main
@@ -45,12 +45,13 @@ class CombinedTargetReadinessTests(unittest.TestCase):
     @patch("scripts.target_readiness.run_preflight")
     @patch("scripts.target_readiness.run_readiness", return_value=APPAPI)
     def test_explicit_write_test_reports_verified_readback_but_no_exapp_approval(self, appapi, dav):
-        dav.return_value = {
-            **WEBDAV,
-            "webdav_write": {"sha256_verified": True, "cleaned_up": True, "size_bytes": 32},
-        }
-        report = collect_target_report(["php", "occ"], object(), write_test=True)
-        self.assertTrue(dav.call_args.kwargs["write_test"])
+        dav.return_value = WEBDAV
+        client = Mock()
+        client.verify_read_access.return_value = "https://cloud.example/dav/Downloader"
+        client.verify_write.return_value = {"sha256_verified": True, "cleaned_up": True, "size_bytes": 32}
+        report = collect_target_report(["php", "occ"], client, write_test=True)
+        self.assertFalse(dav.call_args.kwargs["write_test"])
+        client.verify_write.assert_called_once_with(client.verify_read_access.return_value)
         self.assertEqual(report["release_gate"]["webdav_delivery"], "verified on actual target")
         self.assertIn("not verified", report["release_gate"]["appapi_test_deploy"])
 
@@ -61,8 +62,11 @@ class CombinedTargetReadinessTests(unittest.TestCase):
             **WEBDAV,
             "nextcloud": {"version": "34.0.0", "maintenance": False},
         }
+        client = Mock()
         with self.assertRaisesRegex(ReadinessError, "different Nextcloud versions"):
-            collect_target_report(["php", "occ"], object())
+            collect_target_report(["php", "occ"], client, write_test=True)
+        self.assertFalse(dav.call_args.kwargs["write_test"])
+        client.verify_write.assert_not_called()
 
     @patch("scripts.target_readiness.run_preflight")
     @patch("scripts.target_readiness.run_readiness")
@@ -81,6 +85,19 @@ class CombinedTargetReadinessTests(unittest.TestCase):
         report = collect_target_report(["php", "occ"], object())
         self.assertTrue(report["nextcloud"]["maintenance"])
         self.assertTrue(report["release_gate"]["production_maintenance"])
+
+    @patch("scripts.target_readiness.run_preflight")
+    @patch("scripts.target_readiness.run_readiness")
+    def test_either_maintenance_signal_prevents_write(self, appapi, dav):
+        for occ_maintenance, http_maintenance in ((True, False), (False, True)):
+            with self.subTest(occ=occ_maintenance, http=http_maintenance):
+                appapi.return_value = {**APPAPI, "nextcloud": {"version": "35.0.2", "maintenance": occ_maintenance}}
+                dav.return_value = {**WEBDAV, "nextcloud": {"version": "35.0.2", "maintenance": http_maintenance}}
+                client = Mock()
+                with self.assertRaisesRegex(ReadinessError, "maintenance"):
+                    collect_target_report(["php", "occ"], client, write_test=True)
+                self.assertFalse(dav.call_args.kwargs["write_test"])
+                client.verify_write.assert_not_called()
 
     @patch.dict(os.environ, {"NEXTCLOUD_APP_PASSWORD": "very-secret-app-password"})
     @patch("scripts.target_readiness.PreflightClient")
