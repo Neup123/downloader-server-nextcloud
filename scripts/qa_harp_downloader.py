@@ -402,6 +402,37 @@ with sync_playwright() as pw:
     assert rows["alice"]["connection"] == "not_connected"
     grant("alice,bob")
     print("HARP_ADMIN_FILES_READINESS_REDACTION_AND_REMOVAL_PASS", flush=True)
+    # Verify the real administrator directory, including bounded pagination.
+    # Run after the existing blacklist isolation window. The invalid query
+    # responses originate in the ExApp; preserve the upstream rate policy.
+    directory_path = "/admin/api/entitlement-directory"
+    def directory(query):
+        result = request(context, directory_path + "?" + query, headers)
+        assert result.status == 200, "Directory HTTP " + str(result.status)
+        return result.json()
+    grants_before = request(context, "/admin/api/entitlements", headers)
+    assert grants_before.status == 200
+    assert directory("kind=user&q=ALICE") == {"items": ["alice"], "has_more": False}
+    assert directory("kind=group&q=HARP-QA-ENTITLED") == {"items": [group], "has_more": False}
+    all_users = directory("kind=user&limit=50")
+    assert set(all_users["items"]) == {"admin", "alice", "bob"}
+    assert all_users["items"] == sorted(all_users["items"], key=str.casefold)
+    assert all_users["has_more"] is False
+    for offset, identity in enumerate(all_users["items"]):
+        assert directory("kind=user&limit=1&offset=" + str(offset)) == {
+            "items": [identity], "has_more": offset + 1 < len(all_users["items"])}
+    assert directory("kind=user&offset=3") == {"items": [], "has_more": False}
+    for query in ("kind=user&limit=0", "kind=user&limit=51",
+                  "kind=user&offset=-1", "kind=user&offset=100001",
+                  "kind=user&q=" + "a" * 257):
+        invalid = request(context, directory_path + "?" + query, headers)
+        assert invalid.status == 422, "Invalid directory query HTTP " + str(invalid.status)
+    for session, h in ((alice, alice_headers), (bob, bob_headers)):
+        assert request(session, directory_path + "?kind=user", h).status == 403
+    grants_after = request(context, "/admin/api/entitlements", headers)
+    assert grants_after.status == 200 and grants_after.json() == grants_before.json()
+    print("HARP_ADMIN_ENTITLEMENT_DIRECTORY_BOUNDARIES_PASS", flush=True)
+
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
     assert request(bob, "/user/api/me", bob_headers).status == 403
