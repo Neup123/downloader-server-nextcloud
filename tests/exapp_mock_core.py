@@ -59,9 +59,20 @@ class Handler(BaseHTTPRequestHandler):
             owner = parse_qs(target.query).get("owner_id", [""])[0]
             with _STATE_LOCK:
                 selected = dict(_TEST_JOB) if _TEST_JOB is not None else None
-            self.respond(200, [selected] if owner == "alice" and selected else [])
+            if os.environ.get("HARP_OWNER_FIXTURE") == "1":
+                rows = [{"id": "harp-job-" + who, "owner_id": who,
+                         "status": "queued", "progress": {"state": "queued"},
+                         "output_files": []} for who in ("alice", "bob") if who == owner]
+                self.respond(200, rows)
+            else:
+                self.respond(200, [selected] if owner == "alice" and selected else [])
         elif self.path == "/api/v1/jobs":
             self.respond(200, [{"id": "ci-proxy-verified", "status": "queued"}])
+        elif os.environ.get("HARP_OWNER_FIXTURE") == "1" and target.path in ("/api/v1/jobs/harp-job-alice", "/api/v1/jobs/harp-job-bob"):
+            owner = target.path.rsplit("-", 1)[1]
+            self.respond(200, {"id": "harp-job-" + owner, "owner_id": owner,
+                               "status": "queued", "progress": {"state": "queued"},
+                               "output_files": []})
         elif target.path == "/api/v1/jobs/ci-first-use-user-job":
             with _STATE_LOCK:
                 selected = dict(_TEST_JOB) if _TEST_JOB is not None else None

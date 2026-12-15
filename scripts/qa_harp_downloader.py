@@ -158,6 +158,19 @@ with sync_playwright() as pw:
         denied_folder = request(session, "/user/api/folders?path=haRP-private-" + other, h)
         assert denied_folder.status == 409, "Foreign folder lookup: " + str(denied_folder.status)
         print("HARP_SIGNED_FILES_OWNER_BOUNDARY_PASS", owner, flush=True)
+    # The mock deliberately returns foreign detail records; the actual
+    # gateway must enforce ownership, even if the Core returns one.
+    for session, h, owner, other in ((alice, alice_headers, "alice", "bob"),
+                                      (bob, bob_headers, "bob", "alice")):
+        for query in ("", "?owner_id=" + other):
+            rows = request(session, "/user/api/jobs" + query, h)
+            assert rows.status == 200, "Owner history: " + str(rows.status)
+            assert [row["id"] for row in rows.json()] == ["harp-job-" + owner]
+        own = request(session, "/user/api/jobs/harp-job-" + owner, h)
+        assert own.status == 200 and own.json()["id"] == "harp-job-" + owner
+        foreign = request(session, "/user/api/jobs/harp-job-" + other, h)
+        assert foreign.status in (403, 404), "Foreign job: " + str(foreign.status)
+        print("HARP_SIGNED_JOB_OWNER_BOUNDARY_PASS", owner, flush=True)
     grant("")
     assert request(bob, "/user/api/me", bob_headers).status == 403
     print("HARP_ENTITLEMENT_REVOCATION_AND_IDENTITY_SWITCH_PASS", flush=True)
