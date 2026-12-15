@@ -1,10 +1,15 @@
 """Real HaRP frontend and actual Downloader ExApp; controlled mock Core only."""
 import os
 import http.client
+import hashlib
 import secrets
 import subprocess
 import time
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
+from exapp_mock_core import (
+    HARP_DAV_ROOT, HARP_DELIVERY_JOB_ID, HARP_DELIVERY_SOURCE,
+    HARP_DELIVERY_SUBMISSION, fixture_pdf_bytes,
+)
 
 class ProbeTransportError(RuntimeError):
     pass
@@ -114,10 +119,10 @@ with sync_playwright() as pw:
         token = login.evaluate("document.documentElement.getAttribute('data-requesttoken') || window.OC?.requestToken")
         assert token and "/login" not in login.url
         return session, {"requesttoken": token, "Accept": "application/json",
-                         "X-Requested-With": "XMLHttpRequest"}
+                         "X-Requested-With": "XMLHttpRequest"}, password
 
-    alice, alice_headers = create_user("alice")
-    bob, bob_headers = create_user("bob")
+    alice, alice_headers, alice_password = create_user("alice")
+    bob, bob_headers, _ = create_user("bob")
     def grant(users):
         response = context.request.put(ROOT + "/admin/api/entitlements",
                                        headers=headers, data={"allowed_users": users,
@@ -432,6 +437,95 @@ with sync_playwright() as pw:
     grants_after = request(context, "/admin/api/entitlements", headers)
     assert grants_after.status == 200 and grants_after.json() == grants_before.json()
     print("HARP_ADMIN_ENTITLEMENT_DIRECTORY_BOUNDARIES_PASS", flush=True)
+
+    # Reuse the disposable Core's existing completion protocol. Its HaRP
+    # adapter writes fixed PDF bytes using the signed submission's forwarded
+    # WebDAV credential; this runner checks independently via Alice's browser.
+    # This proves the HaRP/ExApp/Nextcloud wire, not a real Core worker.
+    submission = {"url": HARP_DELIVERY_SOURCE, "engine": "generic",
+                  "submission_id": HARP_DELIVERY_SUBMISSION}
+    def submit(session, h, payload):
+        return session.request.post(ROOT + "/user/api/jobs", headers=h, data=payload,
+                                    timeout=60000, max_redirects=0)
+    assert submit(alice, alice_headers, submission).status == 409
+    assert submit(bob, bob_headers, submission).status == 409
+    setup = alice.request.put(ROOT + "/user/api/settings", headers=alice_headers,
+                              data={"app_password": alice_password, "destination_folder": "Downloads"},
+                              timeout=15000, max_redirects=0)
+    assert setup.status == 200 and setup.json()["app_password_configured"] is True
+    assert alice_password not in setup.text()
+    assert setup.json()["first_download_verified"] is False
+    for forged in ({"owner_id": "bob"}, {"delivery": {"username": "bob"}}):
+        assert submit(alice, alice_headers, {**submission, **forged}).status == 422
+    path = "/user/api/jobs/" + HARP_DELIVERY_JOB_ID
+    before_jobs = request(alice, "/user/api/jobs", alice_headers)
+    assert before_jobs.status == 200
+    assert [row["id"] for row in before_jobs.json()] == [job_ids["alice"]]
+    created = submit(alice, alice_headers, submission)
+    assert created.status == 202, "Signed submission HTTP " + str(created.status)
+    assert alice_password not in created.text()
+    job = created.json()
+    assert job["id"] == HARP_DELIVERY_JOB_ID and job["owner_id"] == "alice"
+    assert job["url"] == HARP_DELIVERY_SOURCE and job["engine"] == "generic"
+    assert job["delivery"] == {"mode": "webdav", "folder": "Downloads"}
+    assert job["status"] == "queued" and job["output_files"] == []
+    queued = request(alice, path, alice_headers)
+    assert queued.status == 200 and queued.json()["status"] == "queued"
+    assert settings_snapshot(alice, alice_headers)["first_download_verified"] is False
+
+    def fixture_transition(action, field):
+        # The fixture token stays inside its Docker container.
+        script = (
+            "import json,os;from urllib.request import Request,urlopen;"
+            "response=urlopen(Request('http://127.0.0.1:8080/fixture/" + action + "',"
+            "method='POST',headers={'X-API-Key':os.environ['MOCK_CORE_TOKEN']}),timeout=20);"
+            "assert response.status==200 and json.load(response)[" + repr(field) + "] is True"
+        )
+        subprocess.run(["docker", "exec", "qa19-core", "python", "-c", script],
+                       check=True, capture_output=True, timeout=30)
+
+    fixture_transition("mark-delivering", "fixture_delivering")
+    delivering = request(alice, path, alice_headers)
+    assert delivering.status == 200 and delivering.json()["status"] == "delivering"
+    assert delivering.json()["output_files"] == []
+    assert settings_snapshot(alice, alice_headers)["first_download_verified"] is False
+    relative_file = "/Downloads/" + HARP_DELIVERY_JOB_ID + "/dummy.pdf"
+    file_url = BASE + "/remote.php/dav/files/alice" + relative_file
+    file_response = alice.request.get(file_url, headers=alice_headers, timeout=30000,
+                                      max_redirects=0)
+    assert file_response.status == 200, "WebDAV readback HTTP " + str(file_response.status)
+    expected = fixture_pdf_bytes()
+    actual = file_response.body()
+    assert len(actual) == len(expected) and actual == expected
+    assert hashlib.sha256(actual).digest() == hashlib.sha256(expected).digest()
+    foreign_file = bob.request.get(file_url, headers=bob_headers, timeout=15000,
+                                   max_redirects=0)
+    assert foreign_file.status in (403, 404), "Foreign DAV HTTP " + str(foreign_file.status)
+    assert request(bob, path, bob_headers).status in (403, 404)
+    bob_jobs = request(bob, "/user/api/jobs", bob_headers)
+    assert bob_jobs.status == 200 and [row["id"] for row in bob_jobs.json()] == [job_ids["bob"]]
+    print("HARP_SIGNED_WEBDAV_BYTES_VERIFIED", len(actual),
+          hashlib.sha256(actual).hexdigest(), flush=True)
+    # No simulated verified-completion manifest is emitted before the real
+    # GET, content equality, hash and independent owner boundary checks.
+    fixture_transition("complete-after-dav-readback", "fixture_completed")
+    completed = request(alice, "/user/api/jobs", alice_headers)
+    assert completed.status == 200 and alice_password not in completed.text()
+    rows = {row["id"]: row for row in completed.json()}
+    assert set(rows) == {job_ids["alice"], HARP_DELIVERY_JOB_ID}
+    delivered = rows[HARP_DELIVERY_JOB_ID]
+    assert delivered["owner_id"] == "alice" and delivered["status"] == "completed"
+    assert delivered["output_files"] == [{
+        "filename": "dummy.pdf", "size_bytes": len(actual), "verified": True,
+        "path": HARP_DAV_ROOT + relative_file,
+    }]
+    assert settings_snapshot(alice, alice_headers)["first_download_verified"] is True
+    assert settings_snapshot(bob, bob_headers)["first_download_verified"] is False
+    cleanup = alice.request.put(ROOT + "/user/api/settings", headers=alice_headers,
+                                data={"app_password": "", "destination_folder": prefs["alice"]["destination_folder"]},
+                                timeout=15000, max_redirects=0)
+    assert cleanup.status == 200 and cleanup.json()["app_password_configured"] is False
+    print("HARP_SIGNED_JOB_SUBMISSION_AND_WEBDAV_DELIVERY_FIXTURE_PASS", flush=True)
 
     grant("")
     assert request(alice, "/user/api/me", alice_headers).status == 403
