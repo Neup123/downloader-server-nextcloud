@@ -74,6 +74,18 @@ jobs:
           echo "DOWNLOADER_FIXTURE_TOKEN=$token" >> "$GITHUB_ENV"
           echo "DOWNLOADER_SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
           echo HARP_DOWNLOADER_IMAGE_STAGED_PASS
+      - name: Verify certificate bootstrap stays alive without exposing application
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$DOWNLOADER_SOURCE_SHA"
+          docker run -d --name qa19-bootstrap --network qa19 -e HP_SHARED_KEY=disposable-bootstrap-test "$image"
+          trap 'docker rm -f qa19-bootstrap >/dev/null 2>&1 || true' EXIT
+          sleep 3
+          test "$(docker inspect qa19-bootstrap --format '{{.State.Running}}')" = true
+          docker exec qa19-bootstrap sh -c 'test ! -S /tmp/exapp.sock && test ! -s /frpc.toml && test "$(id -u)" = 0'
+          docker logs qa19-bootstrap 2>&1 | grep -Fx HARP_CERT_BOOTSTRAP_WAIT
+          echo HARP_CERT_BOOTSTRAP_PASS
       - name: Register Downloader and independently observe initialization
         timeout-minutes: 6
         run: |
@@ -110,8 +122,9 @@ jobs:
       - name: Collect sanitized failure diagnostics
         if: failure() || cancelled()
         run: |
+          docker logs --tail 300 qa19-harp 2>&1 | python3 -c 'import sys; s=sys.stdin.read().lower(); print("HARP_AGENT_LOG_CATEGORIES", {k:s.count(k) for k in ("failed to get os info","failed to create cert","not running","restarting","certificate installation","installed frp","permission denied","login failure","proxy added","error")})' || true
           docker ps -a --filter network=qa19 --format '{{.Names}} {{.Status}}'
-          docker logs --tail 200 nc_app_downloader-server-nextcloud 2>&1 | python3 -c 'import sys,re; rows=sys.stdin.read().lower(); print("EXAPP_LOG_CATEGORIES", {s:rows.count(s) for s in ("traceback","permission denied","connection refused","timeout","heartbeat","startup complete","frp","error","exception")})' || true
+          docker logs --tail 200 nc_app_downloader-server-nextcloud 2>&1 | python3 -c 'import sys,re; rows=sys.stdin.read().lower(); print("EXAPP_LOG_CATEGORIES", {s:rows.count(s) for s in ("traceback","permission denied","connection refused","timeout","heartbeat","startup complete","frp","error","exception","harp_cert_bootstrap_wait","tls certificate missing")})' || true
           docker exec qa19-nc cat /var/www/html/data/nextcloud.log 2>/dev/null | python3 -c 'import json,sys
           for line in sys.stdin:
               try:

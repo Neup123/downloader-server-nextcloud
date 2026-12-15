@@ -2,8 +2,19 @@
 # HaRP integration contract: https://docs.nextcloud.com/server/latest/developer_manual/exapp_development/development_overview/ExAppHarpIntegration.html
 # Keep the application and FRP process unprivileged. Never print tunnel credentials.
 set -eu
+# HaRP starts the container temporarily BEFORE installing certificates.
+# Keep that bootstrap alive, without starting the app or opening a tunnel.
+# Its installer stops this instance and starts it again after copying certs.
+if [ "$(id -u)" = 0 ] && [ -n "${HP_SHARED_KEY:-}" ]; then
+    for cert in client.crt client.key ca.crt; do
+        if [ ! -s "/certs/frp/$cert" ]; then
+            echo "HARP_CERT_BOOTSTRAP_WAIT"
+            exec sleep infinity
+        fi
+    done
+fi
 if [ "$(id -u)" = 0 ]; then
-    # AppAPI installs certificates between container creation and startup.
+    # AppAPI has installed certificates before the final startup.
     chown -R exapp:exapp /certs/frp
     chmod 0700 /certs/frp
     chmod 0600 /certs/frp/* 2>/dev/null || true
