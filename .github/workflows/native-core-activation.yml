@@ -1,0 +1,105 @@
+name: Native Core activation through AppAPI
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/native-core-activation.yml"
+      - "scripts/qa_native_core_activation.py"
+permissions:
+  contents: read
+jobs:
+  activation:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/154-native-appapi-activation' || github.head_ref == 'qa/combined-nextcloud-release-candidate')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Neup123/Media-Downloader-server
+          ref: ${{ github.head_ref == 'qa/combined-nextcloud-release-candidate' && '6f3c43cacb61fd4524bdcbd0ec509f6a35218ab5' || 'cddcaabfb79fae4da08a5abebc372dfed838918e' }}
+          path: core-source
+          persist-credentials: false
+      - name: Build exact native candidate and ExApp
+        run: |
+          set -euo pipefail
+          docker build --target cobalt-runtime -t qa154-core core-source
+          export SOURCE_SHA="$(git rev-parse HEAD)"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.exapp_release_manifest import render_commit_manifest
+          Path("/tmp/qa154-info.xml").write_bytes(render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
+          PY
+          docker build -f nextcloud_exapp/Dockerfile -t "ghcr.io/neup123/downloader-server-nextcloud:sha-$SOURCE_SHA" .
+          docker pull nextcloud:35.0.2-apache
+          docker pull ghcr.io/nextcloud/nextcloud-appapi-dsp:v1.5.3
+          docker pull python:3.13-alpine
+      - name: Install disposable Nextcloud and actual guarded Core candidate
+        run: |
+          set -euo pipefail
+          for name in NC_PASS DSP_PASS CORE_TOKEN; do
+            value="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+            export "$name=$value"
+          done
+          # Internal network denies external routing; no production services or host ports.
+          docker network create --internal qa154
+          docker run -d --name qa154-nc --network qa154 -e SQLITE_DATABASE=nextcloud.db -e NEXTCLOUD_ADMIN_USER=admin -e NEXTCLOUD_ADMIN_PASSWORD="$NC_PASS" -e NEXTCLOUD_TRUSTED_DOMAINS=qa154-nc nextcloud:35.0.2-apache
+          docker run -d --name qa154-dsp --network qa154 -e NC_HAPROXY_PASSWORD="$DSP_PASS" -v /var/run/docker.sock:/var/run/docker.sock --privileged ghcr.io/nextcloud/nextcloud-appapi-dsp:v1.5.3
+          docker run -d --name qa154-core --network qa154 -e APP_API_TOKEN="$CORE_TOKEN" -e COBALT_GUARDED_RUNTIME=true qa154-core
+          for i in $(seq 1 180); do
+            if docker exec --user www-data qa154-nc php occ status --output=json 2>/dev/null | python3 -c 'import json,sys; assert json.load(sys.stdin)["installed"]' 2>/dev/null; then break; fi
+            sleep 2
+          done
+          docker exec --user www-data qa154-nc php occ status --output=json | python3 -c 'import json,sys; assert json.load(sys.stdin)["installed"]'
+          docker exec --user www-data qa154-nc php occ app:enable app_api
+          # Installation may still hold SQLite's write lock after status reports installed.
+          # Retry only that transient error; confirm the user exists before proceeding.
+          for attempt in $(seq 1 15); do
+            if result="$(docker exec --user www-data -e OC_PASS="$NC_PASS" qa154-nc php occ user:add --password-from-env alice 2>&1)"; then
+              break
+            fi
+            if docker exec --user www-data qa154-nc php occ user:info alice >/dev/null 2>&1; then
+              break
+            fi
+            if ! grep -Fq 'database is locked' <<< "$result"; then
+              printf '%s\n' "$result" >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          docker exec --user www-data qa154-nc php occ user:info alice >/dev/null
+          docker exec --user www-data qa154-nc php occ app_api:daemon:register qa154-dsp "Disposable native activation" docker-install http qa154-dsp:2375 http://qa154-nc/index.php --net=qa154 --haproxy_password="$DSP_PASS" --set-default
+          docker exec --user www-data qa154-nc php occ app_api:daemon:registry:add qa154-dsp --registry-from=ghcr.io --registry-to=local
+          docker cp /tmp/qa154-info.xml qa154-nc:/tmp/info.xml
+          docker exec --user www-data qa154-nc php occ app_api:app:register downloader-server-nextcloud qa154-dsp --info-xml /tmp/info.xml --env DOWNLOADER_API_URL=http://qa154-core:8080 --env DOWNLOADER_API_TOKEN="$CORE_TOKEN" --env DOWNLOADER_ALLOW_TRUSTED_HTTP=true --wait-finish
+      - name: Verify signed administrator activation and actual daemon process
+        run: |
+          set -euo pipefail
+          # AppAPI generated this disposable ExApp's own signing material.
+          secret="$(docker inspect nc_app_downloader-server-nextcloud --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^APP_SECRET=//p')"
+          port="$(docker inspect nc_app_downloader-server-nextcloud --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^APP_PORT=//p')"
+          test -n "$secret" && test -n "$port"
+          echo "::add-mask::$secret"
+          for phase in start stop; do
+            docker run --rm --network qa154 -e EXAPP_SECRET="$secret" -e EXAPP_PORT="$port" -e CORE_TOKEN="$CORE_TOKEN" -e PHASE="$phase" -v "$PWD/scripts/qa_native_core_activation.py:/probe.py:ro" python:3.13-alpine python /probe.py
+            # Docker top requires a PID column; capture successful enumeration
+            # separately so a failed inspection cannot masquerade as stopped.
+            processes="$(docker top qa154-core -eo pid,args)"
+            if [ "$phase" = start ]; then
+              grep -Eq '[n]ode .*cobalt|[n]ode .*index.js' <<< "$processes"
+              echo NATIVE_COBALT_PROCESS_RUNNING_PASS
+            else
+              if grep -Eq '[n]ode .*cobalt|[n]ode .*index.js' <<< "$processes"; then exit 1; fi
+              echo NATIVE_COBALT_PROCESS_STOPPED_PASS
+            fi
+          done
+      - name: Clean disposable test resources
+        if: always()
+        run: |
+          docker rm -f -v nc_app_downloader-server-nextcloud qa154-core qa154-nc qa154-dsp || true
+          docker network rm qa154 || true

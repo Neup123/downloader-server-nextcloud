@@ -245,10 +245,9 @@ before use, since the wait can expire. These routes fail closed unless the
 Core isolated candidate is available. The existing durable notification tracker alerts the signed owner on an observed
 live verification wait, once per waiting interval, independently of finished/failed
 preferences. The current notification link opens the owner-checked job details;
-the dedicated solve view still requires visual approval and implementation. Polling
+the candidate Library view opens the signed owner's manual image verification when the job is waiting. Polling
 may miss an interval entirely between samples; a crash between native delivery and
-recording can repeat an alert. The native solve UI, external provider and production
-admission are not yet enabled or accepted.
+recording can repeat an alert. Only classic image verification is supported by this signed gateway. Interactive challenge handoff and production admission remain unverified; the UI never guesses a provider URL.
 See the [Core candidate guide](https://github.com/Neup123/Media-Downloader-server/blob/main/docs/pyload-candidate.md).
 
 
@@ -329,16 +328,23 @@ connection report.
 
 The existing native header and Library status labels recognize `captcha-waiting`
 as “Waiting for manual verification” (localized where translations exist).
-This text is not a solve action or a dedicated challenge screen. The installed
-Core must support the state; older Core releases never emit it.
+The header marks the attention state and its balloon leads to the same owner-checked job view as the native notification. The download row shows the remaining time when Core reports a deadline. Enter the image text manually and submit once; receipt does not prove that the answer is correct or the transfer has resumed. If the task expires or cannot be displayed, check for the current challenge. Other downloads remain listed. The installed Core must support the state; older Core releases never emit it.
 
-### Optional verification credential configuration (candidate only)
+### Free local verification (candidate only)
 
-The signed `/user/api/verification/connection/{action}` and administrator-only
-`/admin/api/verification/connection/{action}` POST routes support `status`,
-`store` and `disconnect`. Status and disconnect accept an empty object;
-store accepts only `api_key`. The ExApp derives the owner itself and never
-returns the key or a shared account's presence. The Core candidate must be
-available; older or production Core rejects the request. This is encrypted
-credential configuration, not a validated provider connection or enabled
-solver. No paid request is issued, and the settings UI is not activated.
+Under **My settings → Downloader → Advanced → Enable with caution**, both
+ordinary users and administrators see the same read-only built-in
+verification information. No toggle, external provider link, API key input,
+or shared account configuration is needed. When the installed Core supports
+local text recognition it runs only when needed; otherwise, or when
+recognition is uncertain, the owner completes the check manually. This
+settings panel does not measure live solver availability or activate a
+candidate worker. Core PR #375 is a separate, unmerged candidate.
+
+Upgrade acceptance: open Advanced settings as both roles; confirm the local
+information is visible after reload and has no credential form or provider
+link. No new data is created. Previously saved legacy credential records
+are not read, changed, or deleted by the settings panel. The historical
+signed credential configuration API remains for compatibility; its
+disposable synthetic contract tests are not proof of provider access or
+authorization to use a paid service. No external or paid solver is enabled.

@@ -27,8 +27,8 @@ test('personal settings cards avoid exposing service API keys or preset controls
   assert.match(js,/queue|changed\(/);
   assert.match(js,/\/folders\?/);
   assert.doesNotMatch(js,/X-API-Key|DOWNLOADER_API_TOKEN/);
-  // Provider keys are allowed only in the deliberate signed verification flow.
-  assert.match(js,/mutate\('store',\{api_key:key\.value\}\)/);
+  // The owner superseded the old paid configuration UI with local-only verification.
+  assert.doesNotMatch(js,/api_key|\/verification\/connection\//);
   assert.doesNotMatch(js,/dirty\[['"]api_key['"]\]/);
   const beforeAdvanced=js.slice(0,js.indexOf("Advanced — technical engine settings"));
   assert.doesNotMatch(beforeAdvanced,/Engine settings JSON/);
@@ -135,18 +135,14 @@ test('cookie status never falsely claims an unimplemented validation endpoint su
 });
 
 
-test('approved verification settings use distinct signed scopes and collapsed paid setup',()=>{
-  const panel=js.slice(js.indexOf('function verificationPanel('),js.indexOf('let personalTelegramLoaded'));
-  assert.match(panel,/admin\?adminApi:api/);
-  assert.ok(panel.includes('/verification/connection/'));
+test('verification settings describe the local-only component without any paid connection or availability claim',()=>{
+  const panel=js.slice(js.indexOf('const verification=element('),js.indexOf('let personalTelegramLoaded'));
   assert.ok(panel.includes('Free · Built-in verification'));
-  assert.ok(panel.includes('Optional · Paid service'));
-  assert.ok(panel.includes("element('details')"));
-  assert.doesNotMatch(panel,/details\.open\s*=\s*true/);
-  assert.ok(panel.includes('Saving a key does not verify a provider connection.'));
-  assert.ok(panel.includes('https://2captcha.com/enterpage'));
-  assert.ok(panel.includes("key.type='password'"));
-  assert.ok(panel.includes("delete payload.api_key"));
-  assert.ok(panel.includes("const verified=await read()"));
-  assert.doesNotMatch(panel,/console\.|localStorage|sessionStorage|innerHTML/);
+  assert.ok(panel.includes('where supported by the installation'));
+  assert.ok(panel.includes('No background service.'));
+  assert.ok(panel.includes('If local recognition is unavailable or uncertain, you solve the check manually.'));
+  assert.ok(panel.includes('No external or paid solving service is used.'));
+  assert.doesNotMatch(panel,/element\('(input|button|form|details|a)'\)|adminApi|api\(|fetch\(|api_key|Always available/);
+  assert.match(js,/advanced\.append\(toggle,services\.element,verification,provisionHost/);
+  assert.doesNotMatch(js,/downloader-verification-admin|personalVerification\.refresh|adminVerification\.refresh/);
 });

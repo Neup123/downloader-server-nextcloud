@@ -1,0 +1,186 @@
+name: Disposable HaRP literal Test Deploy
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/harp-test-deploy.yml"
+      - "scripts/qa_harp_test_deploy.py"
+      - "scripts/qa_harp_downloader.py"
+      - "tests/exapp_mock_core.py"
+      - "tests/qa_harp_gated_source.py"
+permissions:
+  contents: read
+jobs:
+  harp:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder' || (github.head_ref == 'qa/19-harp-integrated-core-candidate' || github.head_ref == 'qa/combined-nextcloud-release-candidate'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HARP_REAL_CORE: ${{ (github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder' || (github.head_ref == 'qa/19-harp-integrated-core-candidate' || github.head_ref == 'qa/combined-nextcloud-release-candidate')) && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: env.HARP_REAL_CORE == '1'
+        with:
+          repository: Neup123/Media-Downloader-server
+          ref: ${{ (github.head_ref == 'qa/19-harp-integrated-core-candidate' || github.head_ref == 'qa/combined-nextcloud-release-candidate') && '6f3c43cacb61fd4524bdcbd0ec509f6a35218ab5' || '532792c3262ea7ecaf2c04b48264361d7f246321' }}
+          path: core-source
+          persist-credentials: false
+      - name: Build exact real Core only for separate owner-delivery acceptance
+        if: env.HARP_REAL_CORE == '1'
+        timeout-minutes: 15
+        run: docker build -t qa19-real-core core-source
+      - name: Start disposable Nextcloud and official HaRP
+        run: |
+          set -euo pipefail
+          for name in NC_PASS HARP_KEY; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+            export "$name=$value"
+          done
+          docker network create qa19
+          docker run -d --name qa19-nc --network qa19 -p 127.0.0.1:8099:80 -e SQLITE_DATABASE=nextcloud.db -e NEXTCLOUD_ADMIN_USER=admin -e NEXTCLOUD_ADMIN_PASSWORD="$NC_PASS" -e "NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 qa19-nc" nextcloud:35.0.2-apache
+          # Trust only the actual disposable Apache reverse proxy address.
+          # Otherwise every browser shares the proxy's brute-force identity.
+          proxy_ip="$(docker inspect qa19-nc --format '{{(index .NetworkSettings.Networks "qa19").IPAddress}}')"
+          test -n "$proxy_ip"
+          docker run -d --name qa19-harp --hostname qa19-harp --network qa19 -e HP_TRUSTED_PROXY_IPS="$proxy_ip" -e HP_SHARED_KEY="$HARP_KEY" -e NC_INSTANCE_URL=http://qa19-nc -v /var/run/docker.sock:/var/run/docker.sock -e HP_EXAPP_BIND_MOUNTS_DISABLED=true ghcr.io/nextcloud/nextcloud-appapi-harp@sha256:4e9e5b5639de8f63b2a60c36ddcbef1888a0cf76e65ab5d864a5076922d93c8e
+          docker image inspect ghcr.io/nextcloud/nextcloud-appapi-harp@sha256:4e9e5b5639de8f63b2a60c36ddcbef1888a0cf76e65ab5d864a5076922d93c8e --format '{{json .RepoDigests}}'
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:8099/status.php | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["installed"] and not s["maintenance"]' 2>/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8099/status.php | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["installed"] and not s["maintenance"]; print(s["versionstring"])'
+          # HaRP requires the Nextcloud origin to route /exapps/ to its frontend.
+          # Configure the documented Apache reverse proxy before Test Deploy.
+          docker exec qa19-nc a2enmod proxy proxy_http proxy_wstunnel
+          docker exec -i qa19-nc sh -c 'cat > /etc/apache2/conf-available/harp-exapps.conf' <<'CONF'
+          ProxyPass /exapps/ http://qa19-harp:8780/exapps/ upgrade=websocket disablereuse=On
+          ProxyPassReverse /exapps/ http://qa19-harp:8780/exapps/
+          # HaRP can terminate reserved-route connections; do not pool those backend sockets.
+          ProxyTimeout 1800
+          CONF
+          docker exec qa19-nc a2enconf harp-exapps
+          docker exec qa19-nc apache2ctl configtest
+          docker exec qa19-nc apache2ctl graceful
+          docker exec --user www-data qa19-nc php occ app:enable app_api
+          docker exec --user www-data qa19-nc php occ app:list --output=json | python3 -c 'import json,sys; print("AppAPI version:",json.load(sys.stdin)["enabled"]["app_api"])'
+          docker exec --user www-data qa19-nc php occ app_api:daemon:register --help
+          docker exec --user www-data qa19-nc php occ app_api:daemon:register qa19-harp "Disposable HaRP" docker-install http qa19-harp:8780 http://qa19-nc --net=qa19 --harp --harp_frp_address=qa19-harp:8782 --harp_shared_key="$HARP_KEY" --set-default
+      - name: Invoke literal administrator Test Deploy routes
+        run: |
+          python3 -m pip install --disable-pip-version-check playwright==1.57.0
+          python3 scripts/qa_harp_test_deploy.py
+      - name: Build and stage exact Downloader ExApp through HaRP
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          export SOURCE_SHA="$(git rev-parse HEAD)"
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$SOURCE_SHA"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.exapp_release_manifest import render_commit_manifest
+          Path("/tmp/qa19-info.xml").write_bytes(render_commit_manifest(Path("appinfo/info.xml").read_bytes(), os.environ["SOURCE_SHA"]))
+          PY
+          timeout --kill-after=15s 360s docker build -f nextcloud_exapp/Dockerfile --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" .
+          if [ "$HARP_REAL_CORE" = 1 ]; then
+            docker network create --internal qa19-core-only
+            docker network connect qa19-core-only qa19-nc
+            mkdir -p /tmp/qa19-source
+            PYTHONPATH="$PWD/tests" python3 -c 'from pathlib import Path; from exapp_mock_core import fixture_pdf_bytes; Path("/tmp/qa19-source/dummy.pdf").write_bytes(fixture_pdf_bytes())'
+            cp /tmp/qa19-source/dummy.pdf /tmp/qa19-source/gated.pdf
+            docker run -d --name qa19-source --network qa19-core-only -v /tmp/qa19-source:/fixture:ro -v "$PWD/tests/qa_harp_gated_source.py:/source.py:ro" python:3.13-alpine python /source.py
+            key="$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
+            echo "::add-mask::$key"
+            docker run -d --name qa19-core --network qa19-core-only --cap-drop ALL --security-opt no-new-privileges:true --read-only --tmpfs /tmp:size=128m,mode=1777 -v qa19-core-data:/data -e APP_API_TOKEN="$token" -e APP_ENCRYPTION_KEY="$key" -e ALLOW_PRIVATE_TARGETS=true -e ALLOW_PRIVATE_WEBDAV_TARGETS=true -e ALLOW_INSECURE_WEBDAV=true qa19-real-core
+            test "$(docker inspect qa19-core --format '{{len .NetworkSettings.Networks}}')" = 1
+            test "$(docker network inspect qa19-core-only --format '{{.Internal}}')" = true
+            for i in $(seq 1 90); do
+              if docker exec qa19-core python -c 'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8080/healthz",timeout=3).status==200' 2>/dev/null; then break; fi
+              sleep 2
+            done
+            docker exec qa19-core python -c 'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8080/healthz",timeout=3).status==200; assert all(r.split()[1] != "00000000" for r in open("/proc/net/route").read().splitlines()[1:])'
+            echo HARP_REAL_CORE_INTERNAL_NETWORK_READY_PASS
+          else
+            docker run -d --name qa19-core --network qa19 -e MOCK_CORE_TOKEN="$token" -e HARP_OWNER_FIXTURE=1 -v "$PWD/tests/exapp_mock_core.py:/fixture.py:ro" python:3.13-alpine python /fixture.py
+          fi
+          docker cp /tmp/qa19-info.xml qa19-nc:/tmp/downloader-info.xml
+          docker exec --user www-data qa19-nc php occ app_api:daemon:registry:add qa19-harp --registry-from=ghcr.io --registry-to=local
+          echo "DOWNLOADER_FIXTURE_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "DOWNLOADER_SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo HARP_DOWNLOADER_IMAGE_STAGED_PASS
+      - name: Verify certificate bootstrap stays alive without exposing application
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$DOWNLOADER_SOURCE_SHA"
+          docker run -d --name qa19-bootstrap --network qa19 -e HP_SHARED_KEY=disposable-bootstrap-test "$image"
+          trap 'docker rm -f qa19-bootstrap >/dev/null 2>&1 || true' EXIT
+          sleep 3
+          test "$(docker inspect qa19-bootstrap --format '{{.State.Running}}')" = true
+          docker exec qa19-bootstrap sh -c 'test ! -S /tmp/exapp.sock && test ! -s /frpc.toml && test "$(id -u)" = 0'
+          docker logs qa19-bootstrap 2>&1 | grep -Fx HARP_CERT_BOOTSTRAP_WAIT
+          echo HARP_CERT_BOOTSTRAP_PASS
+      - name: Register Downloader and independently observe initialization
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          image="ghcr.io/neup123/downloader-server-nextcloud:sha-$DOWNLOADER_SOURCE_SHA"
+          # The prior --wait-finish ran silently until the entire job timed out.
+          # Bound it and show only safe state fields, never inspect env or request headers.
+          timeout --kill-after=10s 240s docker exec --user www-data qa19-nc php occ app_api:app:register downloader-server-nextcloud qa19-harp --info-xml /tmp/downloader-info.xml --env DOWNLOADER_API_URL=http://qa19-core:8080 --env DOWNLOADER_API_TOKEN="$DOWNLOADER_FIXTURE_TOKEN" --env DOWNLOADER_ALLOW_TRUSTED_HTTP=true --wait-finish > /tmp/qa19-register.log 2>&1 &
+          register_pid=$!
+          while kill -0 "$register_pid" 2>/dev/null; do
+            echo "HARP_REGISTER_PROGRESS $(date -u +%FT%TZ)"
+            docker inspect nc_app_downloader-server-nextcloud --format 'state={{.State.Status}} exit={{.State.ExitCode}} restarting={{.State.Restarting}}' 2>/dev/null || true
+            # Query only HTTP status from the existing documented proxy path.
+            curl -sS --max-time 5 -o /dev/null -w 'proxy_heartbeat_http=%{http_code}\n' http://127.0.0.1:8099/exapps/downloader-server-nextcloud/heartbeat || true
+            sleep 10
+          done
+          rc=0
+          wait "$register_pid" || rc=$?
+          echo "HARP_REGISTER_EXIT=$rc"
+          # Registration output may contain credentials; emit only allowlisted summary categories.
+          python3 - <<'PY'
+          from pathlib import Path
+          raw=Path("/tmp/qa19-register.log").read_text(errors="replace").lower()
+          for term in ("heartbeat", "timeout", "error", "failed", "enabled", "initialization", "registered"):
+              print("REGISTER_LOG_CATEGORY", term, raw.count(term))
+          PY
+          rm -f /tmp/qa19-register.log
+          test "$rc" = 0
+          if [ "$HARP_REAL_CORE" = 1 ]; then
+            docker network connect qa19-core-only nc_app_downloader-server-nextcloud
+            test "$(docker inspect nc_app_downloader-server-nextcloud --format '{{with index .NetworkSettings.Networks "qa19-core-only"}}yes{{end}}')" = yes
+          fi
+          test "$(docker inspect nc_app_downloader-server-nextcloud --format '{{.Image}}')" = "$(docker image inspect "$image" --format '{{.Id}}')"
+          docker exec nc_app_downloader-server-nextcloud sh -c 'test -S /tmp/exapp.sock && test "$(stat -c %u /tmp/exapp.sock)" = 10001'
+          echo HARP_DOWNLOADER_IMAGE_READBACK_PASS
+      - name: Verify real HaRP proxy and lifecycle
+        run: PYTHONPATH="$PWD/tests" python3 scripts/qa_harp_downloader.py
+      - name: Collect sanitized failure diagnostics
+        if: failure() || cancelled()
+        run: |
+          docker logs --tail 300 qa19-harp 2>&1 | python3 -c 'import sys; s=sys.stdin.read().lower(); print("HARP_AGENT_LOG_CATEGORIES", {k:s.count(k) for k in ("failed to get os info","failed to create cert","not running","restarting","certificate installation","installed frp","permission denied","login failure","proxy added","error")})' || true
+          docker ps -a --filter network=qa19 --format '{{.Names}} {{.Status}}'
+          docker logs --tail 200 nc_app_downloader-server-nextcloud 2>&1 | python3 -c 'import sys,re; rows=sys.stdin.read().lower(); print("EXAPP_LOG_CATEGORIES", {s:rows.count(s) for s in ("traceback","permission denied","connection refused","timeout","heartbeat","startup complete","frp","error","exception","harp_cert_bootstrap_wait","tls certificate missing")})' || true
+          docker exec qa19-nc cat /var/www/html/data/nextcloud.log 2>/dev/null | python3 -c 'import json,sys
+          for line in sys.stdin:
+              try:
+                  row=json.loads(line)
+              except ValueError:
+                  continue
+              if row.get("app") == "app_api":
+                  print("APPAPI_DIAGNOSTIC",row.get("level"),(row.get("exception") or {}).get("Exception",""),str(row.get("message",""))[:300])' | sed -E 's/[A-Za-z0-9+_=-]{24,}/[redacted]/g' | tail -50 || true
+      - name: Clean disposable test resources
+        if: always()
+        run: |
+          docker rm -f -v nc_app_test-deploy nc_app_test_deploy nc_app_downloader-server-nextcloud qa19-core qa19-source qa19-nc qa19-harp || true
+          docker volume rm qa19-core-data || true
+          docker network rm qa19-core-only qa19 || true
+          rm -rf /tmp/qa19-source

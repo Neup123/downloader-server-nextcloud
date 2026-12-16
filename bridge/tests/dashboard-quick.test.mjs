@@ -186,7 +186,7 @@ test('Dashboard form is clickable and the job scroller has real, bounded height 
     const fixture = join(dir, 'index.html');
     writeFileSync(fixture, html);
     const result = spawnSync(browser, [
-      '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
+      '--headless=new', '--user-data-dir='+join(dir,'chrome-profile'), '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
       '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
       '--virtual-time-budget=1800', '--dump-dom', 'file://' + fixture,
     ], {encoding: 'utf8', maxBuffer: 12 * 1024 * 1024, timeout: 20000});
