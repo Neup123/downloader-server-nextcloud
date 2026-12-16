@@ -619,6 +619,7 @@ def check_verification_waiting(page) -> None:
                     "engine": "generic", "status": "downloading",
                     "url": "https://example.org/other.zip", "progress": {"percent": 64}}
     answers = []
+    task_reads = []
     pattern = "**/user/api/**"
 
     def fixture(route):
@@ -632,9 +633,10 @@ def check_verification_waiting(page) -> None:
         elif path == "pyload/manual/task":
             assert route.request.method == "POST"
             assert route.request.post_data_json == {"job_id": job_id}
+            task_reads.append(True)
             route.fulfill(json={"verification_id": "c" * 32, "image_mime": "image/png",
                 "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
-                "seconds_remaining": 60})
+                "seconds_remaining": 1 if len(task_reads) == 1 else 60})
         elif path == "pyload/manual/answer":
             assert route.request.method == "POST"
             assert route.request.post_data_json == {"job_id": job_id,
@@ -663,6 +665,9 @@ def check_verification_waiting(page) -> None:
         dialog = page.locator("dialog.downloader-verification-dialog")
         expect(dialog).to_be_visible(timeout=25_000)
         expect(dialog.get_by_text("archive.zip", exact=True)).to_be_visible()
+        expect(dialog).to_contain_text("Verification time expired. Check for a new challenge.", timeout=10_000)
+        assert answers == [] and task_reads == [True]
+        dialog.get_by_role("button", name="Check current verification").click()
         answer = dialog.get_by_role("textbox", name="Enter the text shown")
         expect(answer).to_be_visible(timeout=20_000)
         expect(dialog.locator("img")).to_have_attribute("src", re.compile("^data:image/png;base64,"))

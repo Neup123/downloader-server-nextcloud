@@ -46,7 +46,7 @@ export function showVerificationDialog(job,api,onAccepted) {
   }
   function tick(){
     if(phase!=='ready')return;
-    const seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+    const seconds=Math.max(0,Math.ceil((deadline-performance.now())/1000));
     remaining.textContent=verificationTimeLabel(seconds);
     if(seconds===0)setPhase('expired',t('downloader_bridge', 'Verification time expired. Check for a new challenge.'));
   }
@@ -57,7 +57,7 @@ export function showVerificationDialog(job,api,onAccepted) {
       const data=parseManualTask(await api('/pyload/manual/task','POST',{job_id:job.id}));
       if(closed)return;
       if(!data)throw Error();
-      task=data;deadline=Date.now()+data.seconds*1000;
+      task=data;deadline=performance.now()+data.seconds*1000;
       img.src=data.src;
       setPhase('ready',t('downloader_bridge', 'Complete the image verification to continue your download.'));
       tick();if(phase==='ready')answer.focus();
