@@ -3,11 +3,12 @@ import { downloadTitle, downloadHistoryStatus, downloadStatusDetail, deliveredFi
 import { showLinkDialog } from './link-first-dialog.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
+import {showVerificationDialog} from './manual-verification.mjs';
 import {appendCookieRemedy} from './cookie-remedy.mjs';
 
 type Job = {
   id:string;url:string;status:string;owner_id?:string;engine?:string;output_engine?:string|null;
-  can_stop?:boolean;stop_requested?:boolean;progress?:{percent?:number;phase?:string;service?:string};error?:string|null;log_text?:string;
+  can_stop?:boolean;stop_requested?:boolean;progress?:{percent?:number;phase?:string;service?:string;verification_expires_at?:number};error?:string|null;log_text?:string;
   failure_reason?:string|null;
   output_files?:Array<{filename:string;path?:string;verified?:boolean;file_id?:string|number}>;
 };
@@ -67,6 +68,11 @@ const STYLES = `
 #downloader-library-app .library-more{margin-top:18px}
 .downloader-library-modal[open]{position:fixed!important;inset:0!important;margin:auto!important;width:min(560px,calc(100vw - 30px));max-width:calc(100vw - 30px);max-height:calc(100dvh - 30px);padding:22px;overflow:auto;border:1px solid var(--color-border,#bbb);border-radius:14px;background:var(--color-main-background,#fff);color:var(--color-main-text,#222)}
 .downloader-library-modal::backdrop{background:#0008}
+.downloader-verification-dialog img{display:block;max-width:100%;height:auto;margin:12px 0}
+.downloader-verification-dialog form label{display:grid;gap:6px;margin-block:12px}
+.downloader-verification-dialog input{width:min(100%,32ch);min-height:44px}
+.downloader-verification-dialog button{min-height:44px}
+.downloader-verification-dialog [hidden]{display:none!important}
 .downloader-library-modal pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow-y:auto}
 .downloader-library-modal .modal-actions{display:flex;justify-content:flex-end;gap:8px}
 #downloader-library-app :is(button,a,summary):focus-visible,.downloader-library-modal :is(button,summary):focus-visible{outline:3px solid var(--color-primary,#377bd1);outline-offset:3px}
@@ -122,6 +128,10 @@ function main() {
   let busy = false;
 
   function showModal(job:Job) {
+    if(job.status==='captcha-waiting'){
+      showVerificationDialog(job,api,()=>{void load(true);window.dispatchEvent(new Event('downloader:jobs-updated'));});
+      return;
+    }
     const dlg = el('dialog');dlg.className = 'downloader-library-modal';
     const heading = el('h2',downloadTitle(job));heading.id='library-job-title';
     dlg.setAttribute('aria-labelledby',heading.id);
@@ -213,6 +223,11 @@ function main() {
     control(op==='redeliver'?t('downloader_bridge', 'Deliver again'):op==='retry'?t('downloader_bridge', 'Try again'):t('downloader_bridge', 'Cancel download'),
       ()=>{void runAction(job,op);});
     control(t('downloader_bridge', 'View details'),()=>showModal(job));
+    if(job.status==='captcha-waiting'){
+      const verify=el('button','!');verify.type='button';
+      verify.title=t('downloader_bridge', 'Open verification');verify.setAttribute('aria-label',verify.title);
+      verify.addEventListener('click',()=>showModal(job));controls.append(verify);
+    }
     control(t('downloader_bridge', 'Remove from history'),()=>{void hide(job);});
     overflow.append(trigger,menu);controls.append(overflow);
     row.append(icon,info,controls);

@@ -186,6 +186,19 @@ function servicePhaseLabel(job) {
   }
 }
 
+/** Core's deadline is Unix seconds, independent of the browser display locale. */
+export function verificationSeconds(job, now=Date.now()) {
+  const deadline=job.progress?.verification_expires_at;
+  return typeof deadline==='number' && Number.isFinite(deadline)
+    ? Math.max(0,Math.ceil(deadline-now/1000)) : null;
+}
+
+export function verificationTimeLabel(seconds) {
+  if(seconds===null)return t('downloader_bridge', 'Time remaining unavailable');
+  if(seconds===0)return t('downloader_bridge', 'Verification time expired');
+  return t('downloader_bridge', '{count} seconds remaining', {count:localizedNumber(seconds)});
+}
+
 /** @param {Job} job */
 export function downloadStatus(job) {
   const phase = servicePhaseLabel(job);
@@ -201,7 +214,11 @@ export function downloadStatus(job) {
   });
   if (job.status === 'cancelled') return t('downloader_bridge', 'Cancelled');
   if (job.status === 'paused') return t('downloader_bridge', 'Paused');
-  if (job.status === 'captcha-waiting') return t('downloader_bridge', 'Waiting for manual verification');
+  if (job.status === 'captcha-waiting') {
+    const seconds=verificationSeconds(job);
+    return t('downloader_bridge', 'Waiting for manual verification')+
+      (seconds===null?'':' · '+verificationTimeLabel(seconds));
+  }
   if (job.status === 'downloading' && job.engine === 'streamlink') return job.stop_requested === true
     ? t('downloader_bridge', 'Finalizing recording…') : t('downloader_bridge', 'Recording');
   if (job.status === 'downloading') return downloadingLabel(job, true);
