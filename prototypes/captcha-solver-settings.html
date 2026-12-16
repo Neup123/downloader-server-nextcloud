@@ -2,7 +2,7 @@
 <html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Downloader — verification service settings review</title>
+<title>Downloader — local verification settings review</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
 :root{color-scheme:light;--surface:#fff;--page:#f4f6f8;--ink:#17232c;--muted:#526878;--line:#d5dde5;--focus:#147ac3;--accent:#00679e;--notice:#fff2d6}
@@ -30,7 +30,7 @@ summary{cursor:pointer;min-height:44px;display:list-item;padding:.6rem .5rem;box
   </div>
 </header>
 <main class="mx-auto max-w-3xl px-3 py-5 space-y-4">
-  <div class="notice text-sm"><strong>Design preview.</strong> Use DEMO-KEY only; no real connection or payment.</div>
+  <div class="notice text-sm"><strong>Design preview.</strong> Read-only local verification information; availability depends on the installation.</div>
   <div class="flex flex-wrap gap-2 items-center">
     <label for="role" class="muted">Preview role</label>
     <select id="role" class="control"><option value="personal">Personal settings</option><option value="admin">Administration</option></select>
@@ -42,37 +42,8 @@ summary{cursor:pointer;min-height:44px;display:list-item;padding:.6rem .5rem;box
     <div class="space-y-6 max-w-xl" aria-label="CAPTCHA verification">
       <fieldset id="free-verification" class="p-3 space-y-1">
         <legend>Free · Built-in verification</legend>
-        <p class="font-medium">✓ Always available</p>
-        <p class="muted text-sm">Manual verification remains available. No paid service is required.</p>
-      </fieldset>
-      <fieldset id="paid-verification" class="p-3 space-y-2">
-        <legend>Optional · Paid service</legend>
-        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 class="font-semibold" id="service-heading"><a id="provider-link" class="underline" href="https://2captcha.com/enterpage" target="_blank" rel="noopener noreferrer">2Captcha ↗</a></h3>
-          <span class="muted text-sm">Charges per solved challenge</span>
-        </div>
-        <details id="paid-setup">
-          <summary class="control"><span id="paid-status">Set up example key</span></summary>
-          <div class="pt-3 space-y-3">
-            <p id="personal-explanation" class="muted text-sm">Your own key takes priority.</p>
-            <p id="admin-explanation" class="notice text-sm" hidden>Your account can pay for users without their own key.</p>
-            <form id="connect-form" autocomplete="off" class="space-y-2" aria-labelledby="service-heading">
-              <p class="muted text-sm" id="credential-guide">API key: provider dashboard.</p>
-              <div class="flex flex-wrap gap-2 items-center">
-                <label for="demo-key">Example key</label>
-                <input id="demo-key" type="password" class="control w-44 max-w-full" maxlength="64" required autocomplete="off" aria-describedby="key-help">
-                <button type="submit" class="primary">Save example key</button>
-              </div>
-              <p id="key-help" class="muted text-sm">DEMO-KEY only</p>
-            </form>
-            <div id="connected" class="flex flex-wrap items-center gap-3" hidden>
-              <span><strong>Key saved (example)</strong> · <span id="masked" aria-label="Masked example key">••••••••</span></span>
-              <button type="button" class="control" id="disconnect">Remove key</button>
-            </div>
-            <p class="muted text-sm">Saving a key does not verify a provider connection.</p>
-            <p id="feedback" role="status" class="muted text-sm"></p>
-          </div>
-        </details>
+        <p class="muted text-sm">Local text recognition (OCR), where supported by the installation, runs only when needed. No background service.</p>
+        <p class="muted text-sm">If local recognition is unavailable or uncertain, you solve the check manually. No external or paid solving service is used.</p>
       </fieldset>
     </div>
   </section>
@@ -80,28 +51,10 @@ summary{cursor:pointer;min-height:44px;display:list-item;padding:.6rem .5rem;box
 <script>
 'use strict';
 const byId=id=>document.getElementById(id);
-const connections={personal:false,admin:false};
-const role=()=>byId('role').value;
 function render(){
- const isAdmin=role()==='admin',connected=connections[role()];
- byId('scope-heading').textContent=isAdmin?'Administration':'Personal settings';
- byId('admin-explanation').hidden=!isAdmin;
- byId('personal-explanation').hidden=isAdmin;
- byId('connect-form').hidden=connected;
- byId('connected').hidden=!connected;
- byId('paid-status').textContent=connected?'Manage saved example key':'Set up example key';
- byId('demo-key').value='';
+ byId('scope-heading').textContent=byId('role').value==='admin'?'Administration':'Personal settings';
 }
-function setConnection(next){connections[role()]=next;render();}
-byId('role').addEventListener('change',()=>{byId('feedback').textContent='';render();});
-byId('connect-form').addEventListener('submit',e=>{
- e.preventDefault();
- const valid=byId('demo-key').value==='DEMO-KEY';
- byId('demo-key').value='';
- if(!valid){byId('feedback').textContent='Only the example key DEMO-KEY is accepted. Nothing was saved.';byId('demo-key').focus();return;}
- setConnection(true);byId('feedback').textContent='Example key saved. No external service contacted.';byId('disconnect').focus();
-});
-byId('disconnect').addEventListener('click',()=>{setConnection(false);byId('feedback').textContent='Example key removed.';byId('demo-key').focus();});
+byId('role').addEventListener('change',render);
 byId('theme').addEventListener('click',()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark');
 byId('dir').addEventListener('click',()=>document.documentElement.dir=document.documentElement.dir==='rtl'?'ltr':'rtl');
 render();
