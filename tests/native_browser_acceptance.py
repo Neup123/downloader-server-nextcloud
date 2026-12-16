@@ -604,6 +604,88 @@ def check_header_and_dialog(page) -> None:
 
 
 
+def check_verification_waiting(page) -> None:
+    """Installed native UI with a bounded synthetic challenge in the browser.
+    Signed owner/task/answer contracts are exercised separately in AppAPI CI.
+    No real verification challenge or provider traffic is involved.
+    """
+    import time
+    job_id = "f341a7e6-97dc-4fb9-91d2-8d61c9f39c87"
+    job = {"id": job_id, "owner_id": "alice", "engine": "pyload",
+           "status": "captcha-waiting", "url": "https://example.org/archive.zip",
+           "progress": {"percent": 0, "verification_expires_at": time.time() + 180},
+           "output_files": []}
+    ordinary_job = {"id": "fixture-other-download", "owner_id": "alice",
+                    "engine": "generic", "status": "downloading",
+                    "url": "https://example.org/other.zip", "progress": {"percent": 64}}
+    answers = []
+    pattern = "**/user/api/**"
+
+    def fixture(route):
+        path = route.request.url.split("/user/api/", 1)[-1].split("?", 1)[0]
+        if path == "jobs":
+            route.fulfill(json=[job, ordinary_job])
+        elif path == "library":
+            route.fulfill(json={"jobs": [job, ordinary_job], "next_offset": None})
+        elif path == "jobs/" + job_id:
+            route.fulfill(json=job)
+        elif path == "pyload/manual/task":
+            assert route.request.method == "POST"
+            assert route.request.post_data_json == {"job_id": job_id}
+            route.fulfill(json={"verification_id": "c" * 32, "image_mime": "image/png",
+                "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
+                "seconds_remaining": 60})
+        elif path == "pyload/manual/answer":
+            assert route.request.method == "POST"
+            assert route.request.post_data_json == {"job_id": job_id,
+                "verification_id": "c" * 32, "answer": "fixture"}
+            answers.append(True)
+            job["status"] = "downloading"
+            route.fulfill(json={"accepted": True})
+        else:
+            route.continue_()
+
+    page.route(pattern, fixture)
+    try:
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_have_attribute("aria-label", "Downloads: verification needed", timeout=30_000)
+        expect(trigger.locator(".dl-attention-mark")).to_be_visible()
+        trigger.click()
+        popover = page.locator("#downloader-header-popover")
+        notice = popover.locator(".dl-verification-notice")
+        expect(notice).to_be_visible()
+        expect(notice).to_contain_text("archive.zip")
+        expect(notice).to_contain_text("seconds remaining")
+        expect(popover.locator('[data-job-id="fixture-other-download"]')).to_be_visible()
+        capture(page, "verification-header-attention.png")
+        notice.get_by_role("link", name="Open verification").click()
+        dialog = page.locator("dialog.downloader-verification-dialog")
+        expect(dialog).to_be_visible(timeout=25_000)
+        expect(dialog.get_by_text("archive.zip", exact=True)).to_be_visible()
+        answer = dialog.get_by_role("textbox", name="Enter the text shown")
+        expect(answer).to_be_visible(timeout=20_000)
+        expect(dialog.locator("img")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
+        expect(dialog.locator("img")).to_have_js_property("naturalWidth", 1)
+        expect(answer).to_be_focused()
+        capture(page, "verification-owner-dialog.png")
+        answer.fill("fixture")
+        dialog.get_by_role("button", name="Submit verification").click()
+        expect(dialog).to_contain_text("Verification answer received.")
+        expect(dialog.locator("img")).not_to_have_attribute("src", re.compile(".+"))
+        assert answers == [True]
+        dialog.get_by_role("button", name="Close", exact=True).click()
+        expect(trigger.locator(".dl-attention-mark")).to_be_hidden(timeout=20_000)
+        expect(trigger).to_have_attribute("aria-label", "Downloads: 2 unfinished")
+        trigger.click()
+        expect(notice).to_be_hidden()
+        page.keyboard.press("Escape")
+        print("Real native verification attention, same owner job route, manual answer and normal state restoration PASS (synthetic browser fixture)", flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+
+
 def check_telegram_link_admission(page) -> None:
     """Installed native dialog -> real signed AppAPI -> existing Core fixture.
 
@@ -2261,6 +2343,7 @@ def main() -> None:
             check_settings(page)
             check_cookie_failure_remedy(page)
             check_header_and_dialog(page)
+            check_verification_waiting(page)
             check_telegram_link_admission(page)
             check_subtitle_layout(page)
             check_live_recording_controls(page)
