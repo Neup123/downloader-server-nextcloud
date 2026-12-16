@@ -6,15 +6,16 @@ on:
       - "scripts/qa_harp_test_deploy.py"
       - "scripts/qa_harp_downloader.py"
       - "tests/exapp_mock_core.py"
+      - "tests/qa_harp_gated_source.py"
 permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      HARP_REAL_CORE: ${{ (github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota') && '1' || '0' }}
+      HARP_REAL_CORE: ${{ (github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,7 +93,8 @@ jobs:
             docker network connect qa19-core-only qa19-nc
             mkdir -p /tmp/qa19-source
             PYTHONPATH="$PWD/tests" python3 -c 'from pathlib import Path; from exapp_mock_core import fixture_pdf_bytes; Path("/tmp/qa19-source/dummy.pdf").write_bytes(fixture_pdf_bytes())'
-            docker run -d --name qa19-source --network qa19-core-only -v /tmp/qa19-source:/fixture:ro python:3.13-alpine python -m http.server 9000 --directory /fixture
+            cp /tmp/qa19-source/dummy.pdf /tmp/qa19-source/gated.pdf
+            docker run -d --name qa19-source --network qa19-core-only -v /tmp/qa19-source:/fixture:ro -v "$PWD/tests/qa_harp_gated_source.py:/source.py:ro" python:3.13-alpine python /source.py
             key="$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
             echo "::add-mask::$key"
             docker run -d --name qa19-core --network qa19-core-only --cap-drop ALL --security-opt no-new-privileges:true --read-only --tmpfs /tmp:size=128m,mode=1777 -v qa19-core-data:/data -e APP_API_TOKEN="$token" -e APP_ENCRYPTION_KEY="$key" -e ALLOW_PRIVATE_TARGETS=true -e ALLOW_PRIVATE_WEBDAV_TARGETS=true -e ALLOW_INSECURE_WEBDAV=true qa19-real-core
