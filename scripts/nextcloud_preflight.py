@@ -21,6 +21,9 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
+MAX_RESPONSE_BYTES = 1_000_000
+
+
 class PreflightError(RuntimeError):
     """A targeted Nextcloud readiness check failed."""
 
@@ -36,7 +39,7 @@ def parse_dav_length(payload: bytes, target_url: str) -> int:
     HTTP 207 is a collection of resource responses and per-property statuses:
     a matching size for another file, or a 404 propstat, proves nothing.
     """
-    if len(payload) > 1_000_000:
+    if len(payload) > MAX_RESPONSE_BYTES:
         raise PreflightError("WebDAV metadata response is unexpectedly large")
     try:
         root = ET.fromstring(payload)
@@ -82,7 +85,7 @@ def validate_dav_collection(payload: bytes, target_url: str) -> None:
     The HTTP 207 transport status is not enough: even a missing folder or
     a failed property can appear inside a Multi-Status response.
     """
-    if len(payload) > 1_000_000:
+    if len(payload) > MAX_RESPONSE_BYTES:
         raise PreflightError("WebDAV folder metadata response is unexpectedly large")
     try:
         root = ET.fromstring(payload)
@@ -132,6 +135,7 @@ class PreflightClient:
         if not username or not password:
             raise PreflightError("Username and app password are required")
         self.base_url = base_url.rstrip("/")
+        self._origin = (parsed.scheme, parsed.netloc)
         self.dav_url = self.base_url + "/remote.php/dav/files/" + quote(username, safe="")
         token = base64.b64encode((username + ":" + password).encode("utf-8")).decode("ascii")
         self._auth = "Basic " + token
@@ -142,6 +146,14 @@ class PreflightClient:
 
     def request(self, method: str, url: str, *, body: bytes | None = None, authenticated: bool = True,
                 headers: dict[str, str] | None = None, expected: tuple[int, ...] = (200,)) -> bytes:
+        # The request helper is also used by the write probe. Never attach
+        # credentials to a different origin, even if a future caller passes
+        # an absolute URL rather than a path derived from the configured base.
+        target = urlsplit(url)
+        if ((target.scheme, target.netloc) != self._origin
+                or target.username is not None or target.password is not None
+                or target.fragment):
+            raise PreflightError("Request URL is outside the configured Nextcloud origin")
         req_headers = dict(headers or {})
         if authenticated:
             req_headers["Authorization"] = self._auth
@@ -150,7 +162,11 @@ class PreflightClient:
             with self._opener.open(request, timeout=20) as response:
                 if response.status not in expected:
                     raise PreflightError(f"{method} returned unexpected HTTP {response.status}")
-                return response.read()
+                # Limit allocation before parsing untrusted status/DAV data.
+                data = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(data) > MAX_RESPONSE_BYTES:
+                    raise PreflightError(f"{method} response exceeds preflight size limit")
+                return data
         except HTTPError as exc:
             raise PreflightError(f"{method} returned HTTP {exc.code}; verify URL, app password, and permissions") from exc
         except (URLError, TimeoutError, ssl.SSLError) as exc:
