@@ -24,7 +24,7 @@ jobs:
         if: env.HARP_REAL_CORE == '1'
         with:
           repository: Neup123/Media-Downloader-server
-          ref: ${{ github.head_ref == 'qa/19-harp-integrated-core-candidate' && '450a0cbd7bc3872aa1744090db577f1229ad0a6f' || '532792c3262ea7ecaf2c04b48264361d7f246321' }}
+          ref: ${{ github.head_ref == 'qa/19-harp-integrated-core-candidate' && '6f3c43cacb61fd4524bdcbd0ec509f6a35218ab5' || '532792c3262ea7ecaf2c04b48264361d7f246321' }}
           path: core-source
           persist-credentials: false
       - name: Build exact real Core only for separate owner-delivery acceptance
