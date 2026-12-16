@@ -11,11 +11,11 @@ permissions:
   contents: read
 jobs:
   harp:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qa/19-harp-literal-test-deploy' || github.head_ref == 'qa/19-harp-user-boundaries' || github.head_ref == 'qa/19-harp-files-boundary' || github.head_ref == 'qa/19-harp-job-boundary' || github.head_ref == 'qa/19-harp-job-actions' || github.head_ref == 'qa/19-harp-restart-persistence' || github.head_ref == 'qa/19-harp-revocation-restart' || github.head_ref == 'qa/19-harp-preferences-persistence' || github.head_ref == 'qa/19-harp-destination-routes' || github.head_ref == 'qa/19-harp-settings-validation' || github.head_ref == 'qa/19-harp-group-entitlements' || github.head_ref == 'qa/19-harp-files-readiness' || github.head_ref == 'qa/19-harp-entitlement-directory' || github.head_ref == 'qa/19-harp-signed-delivery' || github.head_ref == 'qa/19-harp-tracker-notifications' || github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder' || github.head_ref == 'qa/19-harp-integrated-core-candidate')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      HARP_REAL_CORE: ${{ (github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder') && '1' || '0' }}
+      HARP_REAL_CORE: ${{ (github.head_ref == 'qa/19-harp-real-core-delivery' || github.head_ref == 'qa/19-harp-real-core-quota' || github.head_ref == 'qa/19-harp-post-enqueue-folder' || github.head_ref == 'qa/19-harp-integrated-core-candidate') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +24,7 @@ jobs:
         if: env.HARP_REAL_CORE == '1'
         with:
           repository: Neup123/Media-Downloader-server
-          ref: 532792c3262ea7ecaf2c04b48264361d7f246321
+          ref: ${{ github.head_ref == 'qa/19-harp-integrated-core-candidate' && '6f3c43cacb61fd4524bdcbd0ec509f6a35218ab5' || '532792c3262ea7ecaf2c04b48264361d7f246321' }}
           path: core-source
           persist-credentials: false
       - name: Build exact real Core only for separate owner-delivery acceptance
