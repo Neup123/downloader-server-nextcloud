@@ -5,6 +5,7 @@ import hashlib
 import secrets
 import subprocess
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
@@ -279,6 +280,90 @@ with sync_playwright() as pw:
         assert readback.status == 200 and readback.body() == fixture_pdf_bytes()
         assert request(bob, failed_path, bob_headers).status in (403, 404)
         print("HARP_REAL_CORE_QUOTA_RETRY_VERIFIED_BYTES_PASS", flush=True)
+
+        # Controlled real worker race: a source fixture holds curl's body until
+        # the already-validated one-off folder has been removed by its owner.
+        race_folder = "qa19-deleted-after-enqueue"
+        race_dav = BASE + "/remote.php/dav/files/alice/" + race_folder
+        created = alice.request.fetch(race_dav, method="MKCOL", headers=alice_headers,
+                                      timeout=15000, max_redirects=0)
+        assert created.status == 201
+        gate = Path("/tmp/qa19-source/release-gate")
+        assert not gate.exists()
+        try:
+            submitted = alice.request.post(ROOT + "/user/api/jobs", headers=alice_headers,
+                data={"url": "http://qa19-source:9000/gated.pdf", "engine": "generic",
+                      "submission_id": str(uuid4()), "folder": race_folder},
+                timeout=30000, max_redirects=0)
+            assert submitted.status == 202, "Race submission HTTP " + str(submitted.status)
+            race_id = submitted.json()["id"]
+            assert submitted.json()["owner_id"] == "alice"
+            race_path = "/user/api/jobs/" + race_id
+            # Prove the actual generic worker reached the held source; this
+            # synchronization avoids relying on arbitrary sleeps or speed.
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline:
+                logs = subprocess.run(["docker", "logs", "--tail", "20", "qa19-source"],
+                                      capture_output=True, text=True, check=True, timeout=10)
+                if "QA_GATED_CURL_WAITING" in logs.stdout + logs.stderr:
+                    break
+                time.sleep(1)
+            else:
+                raise AssertionError("Real worker did not reach held source")
+            pending = request(alice, race_path, alice_headers)
+            assert pending.status == 200 and pending.json()["status"] not in (
+                "completed", "failed", "cancelled", "skipped")
+            deleted = alice.request.delete(race_dav, headers=alice_headers,
+                                           timeout=15000, max_redirects=0)
+            assert deleted.status == 204, "Delete accepted destination HTTP " + str(deleted.status)
+            assert request(alice, "/user/api/folders?path=" + race_folder, alice_headers).status == 409
+        finally:
+            gate.touch()
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            response = request(alice, race_path, alice_headers)
+            assert response.status == 200
+            failed = response.json()
+            assert failed["owner_id"] == "alice"
+            if failed["status"] == "failed":
+                break
+            assert failed["status"] not in ("completed", "skipped", "cancelled")
+            time.sleep(2)
+        else:
+            raise AssertionError("Missing selected folder did not fail delivery")
+        assert "folder is missing" in failed["error"].lower()
+        assert failed["output_files"] == [] and alice_password not in response.text()
+        assert request(alice, "/user/api/folders?path=" + race_folder, alice_headers).status == 409
+        assert request(bob, race_path, bob_headers).status in (403, 404)
+        print("HARP_REAL_CORE_POST_ENQUEUE_FOLDER_REMOVAL_FAIL_CLOSED_PASS", flush=True)
+
+        restored_folder = alice.request.fetch(race_dav, method="MKCOL", headers=alice_headers,
+                                              timeout=15000, max_redirects=0)
+        assert restored_folder.status == 201, "Restore selected folder HTTP " + str(restored_folder.status)
+        retry = alice.request.post(ROOT + race_path + "/retry", headers=alice_headers,
+                                    data={}, timeout=30000, max_redirects=0)
+        assert retry.status == 202 and retry.json()["id"] == race_id
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            response = request(alice, race_path, alice_headers)
+            assert response.status == 200
+            row = response.json()
+            if row["status"] == "completed":
+                break
+            assert row["status"] not in ("failed", "skipped", "cancelled")
+            time.sleep(2)
+        else:
+            raise AssertionError("Restored-folder retry timed out")
+        manifest = row["output_files"]
+        assert len(manifest) == 1 and manifest[0]["verified"] is True
+        assert manifest[0]["filename"] == "gated.pdf"
+        actual_path = "/remote.php/dav/files/alice/" + race_folder + "/" + race_id + "/gated.pdf"
+        assert urlsplit(manifest[0]["path"]).path == actual_path
+        readback = alice.request.get(BASE + actual_path, headers=alice_headers,
+                                    timeout=30000, max_redirects=0)
+        assert readback.status == 200 and readback.body() == fixture_pdf_bytes()
+        assert request(bob, race_path, bob_headers).status in (403, 404)
+        print("HARP_REAL_CORE_RESTORED_FOLDER_RETRY_VERIFIED_BYTES_PASS", flush=True)
 
         old_start = subprocess.check_output(["docker", "inspect", "qa19-core", "--format",
                                              "{{.State.StartedAt}}"], text=True).strip()
