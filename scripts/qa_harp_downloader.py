@@ -11,7 +11,7 @@ from uuid import uuid4
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from exapp_mock_core import (
     HARP_DAV_ROOT, HARP_DELIVERY_JOB_ID, HARP_DELIVERY_SOURCE,
-    HARP_DELIVERY_SUBMISSION, fixture_pdf_bytes,
+    HARP_DELIVERY_SUBMISSION, HARP_QUOTA_JOB_ID, HARP_QUOTA_SUBMISSION, fixture_pdf_bytes,
 )
 
 class ProbeTransportError(RuntimeError):
@@ -856,6 +856,68 @@ with sync_playwright() as pw:
     }]
     assert settings_snapshot(alice, alice_headers)["first_download_verified"] is True
     assert settings_snapshot(bob, bob_headers)["first_download_verified"] is False
+    # Explicit unknown destination must be rejected by the real signed Files
+    # preflight, not auto-created or forwarded to the fixture Core.
+    missing = "qa19-explicit-missing-folder"
+    denied = submit(alice, alice_headers, {**submission, "folder": missing,
+                                          "submission_id": HARP_QUOTA_SUBMISSION})
+    assert denied.status == 409, "Missing destination HTTP " + str(denied.status)
+    assert "Destination folder is missing" in denied.json()["detail"]
+    assert request(alice, "/user/api/folders?path=" + missing, alice_headers).status == 409
+    unchanged = request(alice, "/user/api/jobs", alice_headers)
+    assert unchanged.status == 200 and {row["id"] for row in unchanged.json()} == set(rows)
+    print("HARP_EXPLICIT_MISSING_DESTINATION_REJECTED_PASS", flush=True)
+
+    # Real Nextcloud quota enforcement; a separate accepted signed job is
+    # returned failed only if the mock worker's actual DAV write saw 507.
+    # Preserve the already completed record and use the real tracker/OCS.
+    failure_subject = "Download could not be saved"
+    assert not notices(alice, alice_headers, failure_subject)
+    assert not notices(bob, bob_headers, failure_subject)
+    occ("user:setting", "alice", "files", "quota", "1 KB")
+    try:
+        failed_response = submit(alice, alice_headers, {
+            **submission, "submission_id": HARP_QUOTA_SUBMISSION})
+        assert failed_response.status == 202, "Quota submission HTTP " + str(failed_response.status)
+        failure = failed_response.json()
+        assert failure["id"] == HARP_QUOTA_JOB_ID and failure["owner_id"] == "alice"
+        assert failure["status"] == "failed" and failure["output_files"] == []
+        assert failure["error"] == "WebDAV delivery returned HTTP 507"
+        assert alice_password not in failed_response.text()
+        failed_path = "/user/api/jobs/" + HARP_QUOTA_JOB_ID
+        failed_read = request(alice, failed_path, alice_headers)
+        assert failed_read.status == 200 and failed_read.json() == failure
+        assert request(bob, failed_path, bob_headers).status in (403, 404)
+        quota_file = BASE + "/remote.php/dav/files/alice/Downloads/" + HARP_QUOTA_JOB_ID + "/dummy.pdf"
+        absent = alice.request.get(quota_file, headers=alice_headers, timeout=15000, max_redirects=0)
+        assert absent.status == 404, "Failed quota file HTTP " + str(absent.status)
+        deadline = time.monotonic() + 50
+        while time.monotonic() < deadline:
+            failures = notices(alice, alice_headers, failure_subject)
+            if failures:
+                break
+            time.sleep(2)
+        else:
+            raise AssertionError("Quota failure notification not received")
+        assert len(failures) == 1 and failures[0]["user"] == "alice"
+        assert "quota exceeded" in failures[0].get("message", "").lower()
+        assert "retry" in failures[0].get("message", "").lower()
+        assert failures[0]["link"].endswith("/apps/downloader_bridge/library?job=" + HARP_QUOTA_JOB_ID)
+        assert alice_password not in str(failures) and HARP_DELIVERY_SOURCE not in str(failures)
+        assert not notices(bob, bob_headers, failure_subject)
+        time.sleep(10)
+        repeated = notices(alice, alice_headers, failure_subject)
+        assert len(repeated) == 1 and repeated[0]["notification_id"] == failures[0]["notification_id"]
+        remaining = request(alice, "/user/api/jobs", alice_headers)
+        assert remaining.status == 200
+        records = {row["id"]: row for row in remaining.json()}
+        assert records[HARP_DELIVERY_JOB_ID] == delivered and records[HARP_QUOTA_JOB_ID] == failure
+        bob_history = request(bob, "/user/api/jobs", bob_headers)
+        assert bob_history.status == 200 and [row["id"] for row in bob_history.json()] == [job_ids["bob"]]
+        print("HARP_REAL_DAV_QUOTA_507_AND_OWNER_NOTIFICATION_PASS", flush=True)
+    finally:
+        occ("user:setting", "alice", "files", "quota", "none")
+
     cleanup = alice.request.put(ROOT + "/user/api/settings", headers=alice_headers,
                                 data={"app_password": "", "destination_folder": prefs["alice"]["destination_folder"]},
                                 timeout=15000, max_redirects=0)
