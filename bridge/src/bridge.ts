@@ -8,13 +8,13 @@ import { emit } from '@nextcloud/event-bus';
 import { suggestTalkSource } from './talk-links.mjs';
 import { showLinkDialog } from './link-first-dialog.mjs';
 import { ownDeliveredFilePaths } from './files-live.mjs';
-import { downloadTitle, localizedNumber, localizedPercent, downloadBubbleStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, localizedDateTime, recordingCanStop, recordingStopLabel, t } from './download-labels.mjs';
+import { downloadTitle, localizedNumber, localizedPercent, downloadBubbleStatus, downloadStatusDetail, deliveredFilesQuery, downloadSymbol, DOWNLOAD_QUEUED_MESSAGE, localizedDateTime, recordingCanStop, recordingStopLabel, verificationSeconds, verificationTimeLabel, t } from './download-labels.mjs';
 import {isTerminalJobState} from './job-states.generated.mjs';
 import {captureRowState, restoreRowState} from './row-refresh-state.mjs';
 
 type Job = {
   id: string; url: string; status: string; owner_id?: string; engine?: string; output_engine?:string|null;
-  progress?: {percent?: number; speed_bytes_per_second?: number; phase?:string; service?:string}; error?: string | null;
+  progress?: {percent?: number; speed_bytes_per_second?: number; phase?:string; service?:string; verification_expires_at?:number}; error?: string | null;
   pause_capability?: {can_pause?:boolean;can_resume?:boolean;reason?:string|null};
   can_stop?:boolean;stop_requested?:boolean;
   finished_at?:string;completed_at?:string;updated_at?:string;created_at?:string;
@@ -303,7 +303,9 @@ function headerProgress(ownerId: string) {
   svg.append(frame,arrow);
   const badge = node('span','', 'dl-count');
   badge.hidden = true;
-  button.append(svg,badge);
+  const attentionMark=node('span','!','dl-attention-mark');
+  attentionMark.hidden=true;attentionMark.setAttribute('aria-hidden','true');
+  button.append(svg,badge,attentionMark);
   const panel = node('section', '', 'dl-popover');
   panel.hidden = true;
   panel.id = 'downloader-header-popover';
@@ -320,7 +322,13 @@ function headerProgress(ownerId: string) {
   const list = node('div', '', 'dl-popover-list');
   const fullLink = node('a', t('downloader_bridge', 'Open history'), 'dl-link dl-history-link');
   fullLink.href = oc()!.generateUrl('/apps/downloader_bridge/library');
-  panel.append(panelHeader,list,fullLink);
+  const attention=node('section','','dl-verification-notice');
+  attention.hidden=true;
+  const attentionHeading=node('h3',t('downloader_bridge', 'Verification needed'));
+  const attentionJob=node('p');
+  const attentionLink=node('a',t('downloader_bridge', 'Open verification'),'dl-verification-link');
+  attention.append(attentionHeading,attentionJob,attentionLink);
+  panel.append(panelHeader,attention,list,fullLink);
   button.addEventListener('click', () => {
     panel.hidden = !panel.hidden;
     button.setAttribute('aria-expanded', String(!panel.hidden));
@@ -414,8 +422,24 @@ function headerProgress(ownerId: string) {
     frame.style.display=activeRing?'':'none';
     badge.hidden=!running.length;
     badge.textContent=localizedNumber(running.length);
+    const waiting=running.filter(job=>job.status==='captcha-waiting')
+      .sort((a,b)=>(verificationSeconds(a)??Infinity)-(verificationSeconds(b)??Infinity));
+    const first=waiting[0];
+    button.classList.toggle('dl-needs-verification',Boolean(first));
+    attention.hidden=!first;
+    attentionMark.hidden=!first;
+    panel.classList.toggle('dl-verification-popover',Boolean(first));
+    if(first){
+      attentionJob.textContent=downloadTitle(first)+' · '+verificationTimeLabel(verificationSeconds(first));
+      attentionLink.href=oc()!.generateUrl('/apps/downloader_bridge/library')+'?job='+encodeURIComponent(first.id);
+    }else{
+      if(attention.contains(document.activeElement))button.focus();
+      attentionLink.removeAttribute('href');
+      attentionJob.textContent='';
+    }
     button.setAttribute('aria-label',running.length
       ? t('downloader_bridge', 'Downloads: {count} unfinished', {count: localizedNumber(running.length)}) : t('downloader_bridge', 'My downloads'));
+    if(first)button.setAttribute('aria-label',t('downloader_bridge', 'Downloads: verification needed'));
     // If a user hides the indicator while the panel is open, close it too.
     if(!show){panel.hidden=true;button.setAttribute('aria-expanded','false');}
   }
@@ -457,7 +481,13 @@ function headerProgress(ownerId: string) {
     }
     const action=node('button',isTerminalJobState(job.status)?'↻':job.status==='paused'?'▶':'Ⅱ','dl-job-pause');
     action.type='button';
-    if(isTerminalJobState(job.status)){
+    if(job.status==='captcha-waiting'){
+      action.textContent='!';
+      action.title=t('downloader_bridge', 'Open verification');
+      action.setAttribute('aria-label',action.title);
+      action.addEventListener('click',()=>{window.location.href=name.href;});
+      pct.textContent='';
+    }else if(isTerminalJobState(job.status)){
       const operation=['completed','skipped'].includes(job.status)?'redeliver':'retry';
       action.title=operation==='redeliver'?t('downloader_bridge', 'Deliver again'):t('downloader_bridge', 'Retry download');
       action.setAttribute('aria-label',action.title);
@@ -955,6 +985,14 @@ function styles() {
     'background:var(--color-primary-text,#fff);color:var(--color-primary,#2066ae);',
     'border:0;font-size:9px;font-weight:700;line-height:13px;text-align:center;padding:0 3px}',
     '.dl-count[hidden]{display:none}',
+    '.dl-attention-mark{position:absolute;inset-inline-start:2px;bottom:2px;width:13px;height:13px;border-radius:50%;background:#ffcf65;color:#251800;font-size:10px;font-weight:800;line-height:13px;text-align:center}',
+    '.dl-attention-mark[hidden]{display:none}',
+    '.dl-needs-verification .dl-count{background:#ffcf65;color:#251800;outline:1px solid currentColor}',
+    '.dl-needs-verification .dl-arrow{stroke:#ffcf65}',
+    '.dl-verification-notice{margin:8px;padding:10px;border-inline-start:4px solid var(--color-warning,#e6a700);border-radius:6px;overflow-wrap:anywhere}',
+    '.dl-verification-notice[hidden]{display:none!important}',
+    '.dl-verification-notice h3,.dl-verification-notice p{margin:0 0 6px;font-size:13px}',
+    '.dl-verification-link{display:inline-flex;min-height:44px;align-items:center;font-weight:600;text-decoration:underline}',
     // Match the avatar/user menu, not the translucent notifications panel.
     '.dl-popover{position:absolute;top:100%;inset-inline-end:0;z-index:10000;box-sizing:border-box;',
     'width:max-content;min-width:280px;max-width:min(380px,92vw);max-height:70vh;',

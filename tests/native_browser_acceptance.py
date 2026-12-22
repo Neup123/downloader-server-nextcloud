@@ -171,42 +171,25 @@ def check_settings(page) -> None:
     expect(telegram.get_by_role("link", name="Telegram API development tools")).to_have_attribute("href", "https://my.telegram.org/")
     capture(page, "telegram-personal-disconnected.png")
 
-    # #159: test the native settings panel against the signed disposable
-    # gateway, not the standalone prototype or an external paid provider.
+    # #159: inspect actual native settings. Local-only is informational,
+    # regardless of candidate admission; do not make a credential probe.
     verification = advanced.locator("#downloader-verification-personal")
     expect(verification).to_be_visible(timeout=30_000)
-    expect(advanced.locator("#downloader-verification-admin")).to_be_hidden()
     expect(verification.get_by_text("Free · Built-in verification", exact=True)).to_be_visible()
-    paid = verification.locator("fieldset").filter(has_text="Optional · Paid service")
-    disclosure = paid.locator("details")
-    expect(disclosure).not_to_have_attribute("open", "")
-    expect(paid.get_by_role("link", name="2Captcha ↗")).to_have_attribute("href", "https://2captcha.com/enterpage")
-    disclosure.locator(":scope > summary").click()
-    key = paid.locator("input[type=password]")
-    expect(key).to_be_visible()
-    # The existing mock Core accepts this synthetic fixture only.
-    key.fill("fixture-verification-only")
-    with page.expect_response(lambda r: "/user/api/verification/connection/store" in r.url) as stored:
-        paid.get_by_role("button", name="Save key", exact=True).click()
-    assert stored.value.status == 200 and stored.value.json() == {"configured": True}
-    expect(paid.get_by_role("button", name="Remove key", exact=True)).to_be_enabled()
-    expect(key).to_have_value("")
-    expect(paid.get_by_text("Saving a key does not verify a provider connection.", exact=True)).to_be_visible()
-    assert "synthetic-private-upstream-marker" not in verification.inner_text()
-    capture(page, "verification-personal-saved.png")
+    expect(verification).to_contain_text("where supported by the installation")
+    expect(verification).to_contain_text("you solve the check manually")
+    expect(verification).to_contain_text("No external or paid solving service is used.")
+    expect(verification.locator("input, button, form, a")).to_have_count(0)
+    expect(advanced.locator("#downloader-verification-admin")).to_have_count(0)
+    expect(advanced.get_by_text("Optional · Paid service", exact=True)).to_have_count(0)
+    capture(page, "verification-personal-local-only.png")
     page.reload(wait_until="domcontentloaded")
     expect(advanced).to_be_visible(timeout=30_000)
-    advanced.locator(":scope > summary").click()
+    with page.expect_response(lambda r: "/user/api/telegram/connection/status" in r.url):
+        advanced.locator(":scope > summary").click()
     expect(verification).to_be_visible(timeout=30_000)
-    expect(disclosure.locator(":scope > summary")).to_have_text("Manage saved key")
-    disclosure.locator(":scope > summary").click()
-    expect(key).to_have_value("")
-    with page.expect_response(lambda r: "/user/api/verification/connection/disconnect" in r.url) as removed_key:
-        paid.get_by_role("button", name="Remove key", exact=True).click()
-    assert removed_key.value.status == 200 and removed_key.value.json() == {"configured": False}
-    expect(key).to_be_enabled()
-    expect(paid.get_by_text("Key removed", exact=True)).to_be_visible()
-    print("Real Chromium: signed personal verification save, masking, reload and removal PASS (synthetic fixture only)", flush=True)
+    expect(verification.locator("input, button, form, a")).to_have_count(0)
+    print("Real Chromium: local-only verification information, no paid controls, reload PASS", flush=True)
 
 
     def start_fixture_login():
@@ -477,34 +460,24 @@ def check_admin_background_services(page, ordinary) -> None:
     expect(admin_telegram.get_by_text("Cover public Telegram posts for other users. Optional.", exact=True)).to_be_visible()
     capture(page, "telegram-admin-status.png")
 
-    # Separate administrator configuration must not change the ordinary
-    # user's personal stored-key state. All operations use synthetic Core.
-    shared_verification = root.locator("#downloader-verification-admin")
-    expect(shared_verification).to_be_visible(timeout=30_000)
-    shared_details = shared_verification.locator("details")
-    expect(shared_details.locator(":scope > summary")).to_have_text("Set up API key")
-    shared_details.locator(":scope > summary").click()
-    shared_key = shared_verification.locator("input[type=password]")
-    shared_key.fill("fixture-verification-only")
-    with page.expect_response(lambda r: "/admin/api/verification/connection/store" in r.url) as shared_saved:
-        shared_verification.get_by_role("button", name="Save key", exact=True).click()
-    assert shared_saved.value.status == 200 and shared_saved.value.json() == {"configured": True}
-    expect(shared_verification.get_by_role("button", name="Remove key", exact=True)).to_be_enabled()
-    expect(shared_key).to_have_value("")
+    # Both roles see the same local-only information. No administrator
+    # provider controls or shared-key disclosure remain in the native UI.
+    verification = root.locator("#downloader-verification-personal")
+    expect(verification).to_be_visible(timeout=30_000)
+    expect(verification).to_contain_text("No external or paid solving service is used.")
+    expect(verification.locator("input, button, form, a")).to_have_count(0)
+    expect(root.locator("#downloader-verification-admin")).to_have_count(0)
     ordinary.goto(BASE + "/index.php/settings/user/downloader", wait_until="domcontentloaded")
     ordinary_advanced = ordinary.locator("details.downloader-advanced")
     expect(ordinary_advanced).to_be_visible(timeout=30_000)
     ordinary_advanced.locator(":scope > summary").click()
     ordinary_verification = ordinary_advanced.locator("#downloader-verification-personal")
-    expect(ordinary_verification.locator("details > summary")).to_have_text("Set up API key", timeout=30_000)
-    expect(ordinary_advanced.locator("#downloader-verification-admin")).to_be_hidden()
+    expect(ordinary_verification).to_be_visible(timeout=30_000)
+    assert ordinary_verification.inner_text() == verification.inner_text()
+    expect(ordinary_advanced.locator("#downloader-verification-admin")).to_have_count(0)
     expect(ordinary_advanced.locator(".downloader-service-panel")).to_be_hidden()
-    capture(page, "verification-admin-saved.png")
-    with page.expect_response(lambda r: "/admin/api/verification/connection/disconnect" in r.url) as shared_removed:
-        shared_verification.get_by_role("button", name="Remove key", exact=True).click()
-    assert shared_removed.value.status == 200 and shared_removed.value.json() == {"configured": False}
-    expect(shared_key).to_be_enabled()
-    print("Real Chromium: signed administrator verification and isolated personal configuration PASS (synthetic fixture only)", flush=True)
+    capture(page, "verification-admin-local-only.png")
+    print("Real Chromium: same read-only verification information for both roles PASS", flush=True)
 
     print("Real Chromium: signed administrator Telegram status PASS (read-only fixture)", flush=True)
 
@@ -629,6 +602,93 @@ def check_header_and_dialog(page) -> None:
     expect(popover).to_be_hidden()
     expect(trigger).to_be_focused()
 
+
+
+def check_verification_waiting(page) -> None:
+    """Installed native UI with a bounded synthetic challenge in the browser.
+    Signed owner/task/answer contracts are exercised separately in AppAPI CI.
+    No real verification challenge or provider traffic is involved.
+    """
+    import time
+    job_id = "f341a7e6-97dc-4fb9-91d2-8d61c9f39c87"
+    job = {"id": job_id, "owner_id": "alice", "engine": "pyload",
+           "status": "captcha-waiting", "url": "https://example.org/archive.zip",
+           "progress": {"percent": 0, "verification_expires_at": time.time() + 180},
+           "output_files": []}
+    ordinary_job = {"id": "fixture-other-download", "owner_id": "alice",
+                    "engine": "generic", "status": "downloading",
+                    "url": "https://example.org/other.zip", "progress": {"percent": 64}}
+    answers = []
+    task_reads = []
+    pattern = "**/user/api/**"
+
+    def fixture(route):
+        path = route.request.url.split("/user/api/", 1)[-1].split("?", 1)[0]
+        if path == "jobs":
+            route.fulfill(json=[job, ordinary_job])
+        elif path == "library":
+            route.fulfill(json={"jobs": [job, ordinary_job], "next_offset": None})
+        elif path == "jobs/" + job_id:
+            route.fulfill(json=job)
+        elif path == "pyload/manual/task":
+            assert route.request.method == "POST"
+            assert route.request.post_data_json == {"job_id": job_id}
+            task_reads.append(True)
+            route.fulfill(json={"verification_id": "c" * 32, "image_mime": "image/png",
+                "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
+                "seconds_remaining": 1 if len(task_reads) == 1 else 60})
+        elif path == "pyload/manual/answer":
+            assert route.request.method == "POST"
+            assert route.request.post_data_json == {"job_id": job_id,
+                "verification_id": "c" * 32, "answer": "fixture"}
+            answers.append(True)
+            job["status"] = "downloading"
+            route.fulfill(json={"accepted": True})
+        else:
+            route.continue_()
+
+    page.route(pattern, fixture)
+    try:
+        page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
+        trigger = page.locator("#downloader-topbar-progress .dl-trigger")
+        expect(trigger).to_have_attribute("aria-label", "Downloads: verification needed", timeout=30_000)
+        expect(trigger.locator(".dl-attention-mark")).to_be_visible()
+        trigger.click()
+        popover = page.locator("#downloader-header-popover")
+        notice = popover.locator(".dl-verification-notice")
+        expect(notice).to_be_visible()
+        expect(notice).to_contain_text("archive.zip")
+        expect(notice).to_contain_text("seconds remaining")
+        expect(popover.locator('[data-job-id="fixture-other-download"]')).to_be_visible()
+        capture(page, "verification-header-attention.png")
+        notice.get_by_role("link", name="Open verification").click()
+        dialog = page.locator("dialog.downloader-verification-dialog")
+        expect(dialog).to_be_visible(timeout=25_000)
+        expect(dialog.get_by_text("archive.zip", exact=True)).to_be_visible()
+        expect(dialog).to_contain_text("Verification time expired. Check for a new challenge.", timeout=10_000)
+        assert answers == [] and task_reads == [True]
+        dialog.get_by_role("button", name="Check current verification").click()
+        answer = dialog.get_by_role("textbox", name="Enter the text shown")
+        expect(answer).to_be_visible(timeout=20_000)
+        expect(dialog.locator("img")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
+        expect(dialog.locator("img")).to_have_js_property("naturalWidth", 1)
+        expect(answer).to_be_focused()
+        capture(page, "verification-owner-dialog.png")
+        answer.fill("fixture")
+        dialog.get_by_role("button", name="Submit verification").click()
+        expect(dialog).to_contain_text("Verification answer received.")
+        expect(dialog.locator("img")).not_to_have_attribute("src", re.compile(".+"))
+        assert answers == [True]
+        dialog.get_by_role("button", name="Close", exact=True).click()
+        expect(trigger.locator(".dl-attention-mark")).to_be_hidden(timeout=20_000)
+        expect(trigger).to_have_attribute("aria-label", "Downloads: 2 unfinished")
+        trigger.click()
+        expect(notice).to_be_hidden()
+        page.keyboard.press("Escape")
+        print("Real native verification attention, same owner job route, manual answer and normal state restoration PASS (synthetic browser fixture)", flush=True)
+    finally:
+        page.unroute(pattern, fixture)
+    page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
 
 
 def check_telegram_link_admission(page) -> None:
@@ -2288,6 +2348,7 @@ def main() -> None:
             check_settings(page)
             check_cookie_failure_remedy(page)
             check_header_and_dialog(page)
+            check_verification_waiting(page)
             check_telegram_link_admission(page)
             check_subtitle_layout(page)
             check_live_recording_controls(page)

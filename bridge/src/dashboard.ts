@@ -235,7 +235,10 @@ function renderDashboard(element: HTMLElement) {
     const title = elem('button', downloadTitle(job)); title.className = 'job-card-title';
     title.style.cssText = 'border:0;padding:0;background:transparent;color:inherit;text-align:start;cursor:pointer';
     title.title = downloadTitle(job);
-    title.addEventListener('click', () => showDetails(job));
+    title.addEventListener('click', () => {
+      if(job.status==='captcha-waiting')window.location.href=host.OC!.generateUrl('/apps/downloader_bridge/library')+'?job='+encodeURIComponent(job.id);
+      else showDetails(job);
+    });
     const state = elem('span', downloadHistoryStatus(job)); state.className = 'job-card-state';
     state.title = downloadStatusDetail(job);
     info.append(title, state);
