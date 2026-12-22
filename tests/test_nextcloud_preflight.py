@@ -25,8 +25,8 @@ class FakeResponse:
         self.status = status
         self.data = data
 
-    def read(self):
-        return self.data
+    def read(self, size=-1):
+        return self.data if size < 0 else self.data[:size]
 
     def __enter__(self):
         return self
@@ -85,6 +85,25 @@ def client():
 
 
 class PreflightTests(unittest.TestCase):
+    def test_response_body_is_bounded_before_parsing(self):
+        from scripts.nextcloud_preflight import MAX_RESPONSE_BYTES
+        runner, fake = client()
+        for method, status in (("GET", 200), ("PROPFIND", 207)):
+            response = FakeResponse(status, b"x" * (MAX_RESPONSE_BYTES + 10))
+            with self.subTest(method=method), patch.object(fake, "open", return_value=response), patch.object(
+                response, "read", wraps=response.read
+            ) as read:
+                with self.assertRaisesRegex(PreflightError, "size limit"):
+                    runner.request(method, runner.dav_url, expected=(status,))
+                read.assert_called_once_with(MAX_RESPONSE_BYTES + 1)
+
+    def test_response_at_limit_is_accepted(self):
+        from scripts.nextcloud_preflight import MAX_RESPONSE_BYTES
+        runner, fake = client()
+        payload = b"x" * MAX_RESPONSE_BYTES
+        with patch.object(fake, "open", return_value=FakeResponse(200, payload)):
+            self.assertEqual(runner.request("GET", runner.dav_url), payload)
+
     def test_read_only_does_not_mutate_files(self):
         runner, fake = client()
         result = run_preflight(runner, folder="Downloads")
@@ -142,6 +161,19 @@ class PreflightTests(unittest.TestCase):
             PreflightClient("https://user:secret@example.test", "user", "secret")
         self.assertEqual(PreflightClient("http://localhost:8080", "user", "secret", allow_http=True).dav_url,
                          "http://localhost:8080/remote.php/dav/files/user")
+
+    def test_request_never_sends_credentials_to_another_origin(self):
+        runner, fake = client()
+        for url in (
+            "https://other.invalid/cloud",
+            "http://example.test/cloud",
+            "https://example.test:444/cloud",
+            "https://example.test@other.invalid/cloud",
+            "https://example.test/cloud#fragment",
+        ):
+            with self.subTest(url=url), self.assertRaisesRegex(PreflightError, "outside"):
+                runner.request("GET", url)
+        self.assertEqual(fake.calls, [])
 
     def test_read_access_rejects_misleading_multistatus(self):
         target = "https://example.test/cloud/remote.php/dav/files/user/Downloads"

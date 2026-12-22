@@ -61,6 +61,24 @@ interpret it as an OCI digest. Native digest-addressed ExApp deployment would
 require documented Nextcloud AppAPI support or a separately verified deploy
 mechanism.
 
+Upstream source rechecked on 2026-12-15 against
+[AppAPI main DockerActions.php](https://github.com/nextcloud/app_api/blob/main/lib/DeployActions/DockerActions.php)
+(Git blob `dbc009bf1292439546e0293d5ceebff893abd9e2`).
+`buildDeployParams` (lines 646–657) consumes only registry, image and
+image-tag; `buildBaseImageName` (229–232) unconditionally joins the image
+and tag with a colon, and `buildExtendedImageName` (234–241) appends a
+compute-device suffix. No native digest field is consumed by these paths.
+Do not attempt to encode a digest in the tag or assume a future upstream
+release supports it. Recheck the installed AppAPI version and its actual
+deployment path before changing the manifest format.
+
+For current installations, use `scripts/verify_deployed_exapp.py` with
+`--expected-source` and `--expected-digest` from the independent publisher
+attestation. The verifier resolves the manifest tag once, checks the
+running container image ID, and inspects labels and repository digests by
+that immutable ID, not by the mutable tag again. This is post-deployment
+identity reconciliation, not native digest-pinned installation.
+
 ## Real target deployment and follow-up
 
 This workflow does not install the ExApp on the user's Nextcloud server. The
