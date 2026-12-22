@@ -72,7 +72,7 @@ test('real browser retains menu action, open menu and scroll during refresh',asy
   const dir=mkdtempSync(join(tmpdir(),'downloader-row-focus-'));
   try{
     const fixture=join(dir,'index.html');writeFileSync(fixture,html);
-    const result=spawnSync(browser,['--headless=new','--no-sandbox',
+    const result=spawnSync(browser,['--headless=new', '--user-data-dir='+join(dir,'chrome-profile'),'--no-sandbox',
       '--disable-dev-shm-usage','--disable-gpu','--disable-background-networking',
       '--virtual-time-budget=1000','--dump-dom','file://'+fixture],
       {encoding:'utf8',maxBuffer:4*1024*1024,timeout:20000});
