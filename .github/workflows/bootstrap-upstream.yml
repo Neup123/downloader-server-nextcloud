@@ -231,6 +231,7 @@ jobs:
               "record_type": "tested-candidate-not-accepted-main",
               "source_commit": core, "candidate_commit": candidate,
               "downstream_base": base, "candidate_branch": branch, "pull_request": None,
+              "pull_request_status": "pending",
               "accepted_main": False, "production_nextcloud_target_verified": False,
           }, sort_keys=True, indent=2) + "\n")
           PY
@@ -270,9 +271,25 @@ jobs:
           core_sha="$CANDIDATE_CORE_SHA"
           number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --state open --json number --jq '.[0].number // empty')"
           if [[ -z "$number" ]]; then
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            if ! result="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
               --title "Sync verified Core ${core_sha:0:12}" \
-              --body "Candidate $candidate preserves Core $core_sha as its second parent. Local upstream/downstream tests and Docker build passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Approve PR workflows if GitHub requests it; merge only after all required PR checks succeed. Use a merge commit, not squash or rebase. Main is not yet accepted."
+              --body "Candidate $candidate preserves Core $core_sha as its second parent. Local upstream/downstream tests and Docker build passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Approve PR workflows if GitHub requests it; merge only after all required PR checks succeed. Use a merge commit, not squash or rebase. Main is not yet accepted." 2>&1)"; then
+              if [[ "$result" != *"GitHub Actions is not permitted to create or approve pull requests (createPullRequest)"* ]]; then
+                printf '%s\n' "$result" >&2
+                exit 1
+              fi
+              python3 - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path("core-sync-candidate.json")
+          record = json.loads(path.read_text())
+          record["pull_request_status"] = "maintainer_required"
+          path.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
+          PY
+              echo "::warning::Repository Actions policy requires a maintainer to open the tested Core sync PR. See the job summary."
+              echo "GitHub denied Actions permission to open the pull request. A maintainer must open the linked branch before main can be accepted." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             number="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --state open --json number --jq '.[0].number // empty')"
           fi
           [[ "$number" =~ ^[0-9]+$ ]]
@@ -283,6 +300,7 @@ jobs:
           path = Path("core-sync-candidate.json")
           record = json.loads(path.read_text())
           record["pull_request"] = int(sys.argv[1])
+          record["pull_request_status"] = "open"
           path.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
           PY
 
