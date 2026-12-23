@@ -306,7 +306,7 @@ jobs:
           ).decode()
           request = Request(url, headers={
               "EX-APP-ID": "downloader-server-nextcloud",
-              "EX-APP-VERSION": "0.5.3",
+              "EX-APP-VERSION": "0.5.4",
               "AUTHORIZATION-APP-API": signature,
               "Authorization": "Bearer must-not-reach-core",
               "Cookie": "session=must-not-reach-core",
@@ -322,7 +322,7 @@ jobs:
               ).decode()
               headers = {
                   "EX-APP-ID": "downloader-server-nextcloud",
-                  "EX-APP-VERSION": "0.5.3",
+                  "EX-APP-VERSION": "0.5.4",
                   "AUTHORIZATION-APP-API": signature,
               }
               if payload is not None:

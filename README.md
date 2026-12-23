@@ -15,11 +15,10 @@ This repository must stay thin. It must not contain downloader logic or duplicat
 
 ## Current status
 
-**The per-user Nextcloud v0.5.3 release includes native Files, Viewer, Dashboard,
-Search, Activity and opt-in Talk message actions.** The standalone downloader
-remains Core v0.3.1. Disposable Nextcloud 35 AppAPI and WebDAV checks are
-automated; **the owner's actual Nextcloud installation has NOT been checked or
-approved for deployment**. See [per-user installation](NEXTCLOUD_PER_USER_INSTALL.md)
+**The per-user Nextcloud v0.5.4 release includes native Files, Viewer, Dashboard,
+Search, Activity, Personal and Administration settings, and opt-in Talk message
+actions.** The standalone downloader remains Core v0.3.2. Disposable Nextcloud
+35 AppAPI and WebDAV checks are automated. See [per-user installation](NEXTCLOUD_PER_USER_INSTALL.md)
 and the [acceptance ledger](ACCEPTANCE_STATUS.md).
 
 - [NEXTCLOUD.md](NEXTCLOUD.md) defines the integration boundary, AppAPI/ExApp deployment path, fallbacks, WebDAV delivery, and target-instance checks.
