@@ -13,13 +13,51 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from urllib.parse import parse_qs, quote, urlsplit
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 
 
 # Controlled CI fixture state only, never a production core implementation.
 # Completion is published only after the runner independently verifies an
 # actual byte-for-byte Nextcloud WebDAV upload.
 _STATE_LOCK = Lock()
+_HARP_CANCELLED = set()
+_HARP_JOB_IDS = {"alice": "a1111111-1111-4111-8111-111111111111", "bob": "b2222222-2222-4222-8222-222222222222"}
 _TEST_JOB: dict | None = None
+HARP_DELIVERY_JOB_ID = "c3333333-3333-4333-8333-333333333333"
+HARP_DELIVERY_SUBMISSION = "8f07d4f4-e52a-4b70-892b-ced96dd9d000"
+HARP_DELIVERY_SOURCE = "https://example.test/dummy.pdf"
+HARP_QUOTA_JOB_ID = "c4444444-4444-4444-8444-444444444444"
+HARP_QUOTA_SUBMISSION = "8f07d4f4-e52a-4b70-892b-ced96dd9d001"
+_HARP_QUOTA_JOB: dict | None = None
+HARP_DAV_ROOT = "http://qa19-nc/remote.php/dav/files/alice"
+
+
+def fixture_pdf_bytes():
+    data = b"%PDF-1.4\n" + b"Verified disposable Nextcloud fixture\n"
+    return data + b"X" * (13264 - len(data))
+
+
+def write_harp_dav_fixture(delivery, job_id=HARP_DELIVERY_JOB_ID):
+    """Simulated worker: use only the exact disposable DAV destination and
+    forwarded owner credential. The runner must independently GET the file.
+    Never retain the credential or expose it in any result.
+    """
+    assert delivery["webdav_url"] == HARP_DAV_ROOT
+    authorization = "Basic " + base64.b64encode(
+        ("alice:" + delivery["app_password"]).encode()
+    ).decode()
+    directory = HARP_DAV_ROOT + "/Downloads/" + job_id + "/"
+    with urlopen(Request(directory, method="MKCOL",
+                         headers={"Authorization": authorization}), timeout=20) as response:
+        if response.status != 201:
+            raise RuntimeError("DAV fixture directory not created")
+    with urlopen(Request(directory + "dummy.pdf", data=fixture_pdf_bytes(), method="PUT",
+                         headers={"Authorization": authorization,
+                                  "Content-Type": "application/pdf"}), timeout=20) as response:
+        if response.status != 201:
+            raise RuntimeError("DAV fixture file not created")
+
 _COOKIE_RECORDS: dict[str, dict] = {}
 _COOKIE_PREFIX = 'nc-' + hashlib.sha256(b'alice').hexdigest()[:24] + '-'
 _COOKIE_NAMES = {_COOKIE_PREFIX + site + '.txt' for site in ('alpha.example', 'beta.example', 'provided-fixture.example')}
@@ -59,10 +97,36 @@ class Handler(BaseHTTPRequestHandler):
             owner = parse_qs(target.query).get("owner_id", [""])[0]
             with _STATE_LOCK:
                 selected = dict(_TEST_JOB) if _TEST_JOB is not None else None
-            self.respond(200, [selected] if owner == "alice" and selected else [])
+                quota_job = dict(_HARP_QUOTA_JOB) if _HARP_QUOTA_JOB is not None else None
+            if os.environ.get("HARP_OWNER_FIXTURE") == "1":
+                rows = [{"id": _HARP_JOB_IDS[who], "owner_id": who,
+                         "status": "cancelled" if who in _HARP_CANCELLED else "queued",
+                         "progress": {"state": "cancelled" if who in _HARP_CANCELLED else "queued"},
+                         "output_files": []} for who in ("alice", "bob") if who == owner]
+                if owner == "alice" and selected:
+                    rows.append(selected)
+                if owner == "alice" and quota_job:
+                    rows.append(quota_job)
+                self.respond(200, rows)
+            else:
+                self.respond(200, [selected] if owner == "alice" and selected else [])
         elif self.path == "/api/v1/jobs":
             self.respond(200, [{"id": "ci-proxy-verified", "status": "queued"}])
-        elif target.path == "/api/v1/jobs/ci-first-use-user-job":
+        elif os.environ.get("HARP_OWNER_FIXTURE") == "1" and target.path in {"/api/v1/jobs/" + identifier for identifier in _HARP_JOB_IDS.values()}:
+            owner = next(who for who, identifier in _HARP_JOB_IDS.items()
+                         if target.path == "/api/v1/jobs/" + identifier)
+            state = "cancelled" if owner in _HARP_CANCELLED else "queued"
+            self.respond(200, {"id": _HARP_JOB_IDS[owner], "owner_id": owner,
+                               "status": state, "progress": {"state": state},
+                               "output_files": []})
+        elif (os.environ.get("HARP_OWNER_FIXTURE") == "1"
+              and target.path == "/api/v1/jobs/" + HARP_QUOTA_JOB_ID):
+            with _STATE_LOCK:
+                selected = dict(_HARP_QUOTA_JOB) if _HARP_QUOTA_JOB is not None else None
+            self.respond(200, selected) if selected else self.respond(404, {"detail": "No fixture job"})
+        elif target.path == "/api/v1/jobs/" + (
+                HARP_DELIVERY_JOB_ID if os.environ.get("HARP_OWNER_FIXTURE") == "1"
+                else "ci-first-use-user-job"):
             with _STATE_LOCK:
                 selected = dict(_TEST_JOB) if _TEST_JOB is not None else None
             if selected:
@@ -94,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(404, {"detail": "Unknown endpoint"})
 
     def do_POST(self) -> None:
-        global _TEST_JOB
+        global _TEST_JOB, _HARP_QUOTA_JOB
         if self.headers.get("X-API-Key") != os.environ["MOCK_CORE_TOKEN"]:
             self.respond(401, {"detail": "Not authenticated"})
             return
@@ -102,6 +166,16 @@ class Handler(BaseHTTPRequestHandler):
             "Authorization", "Cookie", "AUTHORIZATION-APP-API",
         )):
             self.respond(400, {"detail": "Browser credentials reached core"})
+            return
+        if os.environ.get("HARP_OWNER_FIXTURE") == "1" and self.path in {
+                "/api/v1/jobs/" + identifier + "/cancel" for identifier in _HARP_JOB_IDS.values()}:
+            owner = next(who for who, identifier in _HARP_JOB_IDS.items()
+                         if self.path == "/api/v1/jobs/" + identifier + "/cancel")
+            with _STATE_LOCK:
+                _HARP_CANCELLED.add(owner)
+            self.respond(202, {"id": _HARP_JOB_IDS[owner], "owner_id": owner,
+                               "status": "cancelled", "progress": {"state": "cancelled"},
+                               "output_files": []})
             return
         if self.path.startswith("/api/v1/verification/connection/"):
             # Disposable wire fixture; only presence is retained, no actual key.
@@ -260,7 +334,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.respond(409, {"detail": "Unexpected fixture state"})
                     return
                 _TEST_JOB = {**_TEST_JOB,
-                             "engine": "pyload" if waiting else "telegram",
+                             "engine": ("pyload" if waiting else
+                                        "generic" if os.environ.get("HARP_OWNER_FIXTURE") == "1"
+                                        else "telegram"),
                              "status": "captcha-waiting" if waiting else "queued",
                              "progress": {"state": "captcha-waiting",
                                           "verification_expires_at": time.time() + 120}
@@ -271,8 +347,10 @@ class Handler(BaseHTTPRequestHandler):
             # The runner calls this **only after** uploading into disposable
             # Nextcloud and checking the actual returned bytes and checksum.
             with _STATE_LOCK:
-                if _TEST_JOB is None:
-                    self.respond(409, {"detail": "No queued test job"})
+                if _TEST_JOB is None or (
+                        os.environ.get("HARP_OWNER_FIXTURE") == "1"
+                        and _TEST_JOB["status"] != "delivering"):
+                    self.respond(409, {"detail": "No eligible fixture job"})
                     return
                 _TEST_JOB = {
                     **_TEST_JOB,
@@ -281,9 +359,10 @@ class Handler(BaseHTTPRequestHandler):
                     "output_files": [{
                         "filename": "dummy.pdf", "size_bytes": 13264,
                         "verified": True,
-                        "path": ("http://downloader-appapi-nextcloud/remote.php/dav/files/alice/"
-                                 + quote(_TEST_JOB["delivery"]["folder"], safe="/")
-                                 + "/ci-first-use-user-job/dummy.pdf"),
+                        "path": ((HARP_DAV_ROOT if os.environ.get("HARP_OWNER_FIXTURE") == "1"
+                                  else "http://downloader-appapi-nextcloud/remote.php/dav/files/alice")
+                                 + "/" + quote(_TEST_JOB["delivery"]["folder"], safe="/")
+                                 + "/" + _TEST_JOB["id"] + "/dummy.pdf"),
                     }],
                 }
             self.respond(200, {"fixture_completed": True})
@@ -446,6 +525,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Unscoped job")
             if not data.get("delivery", {}).get("app_password"):
                 raise ValueError("Missing WebDAV password")
+            if os.environ.get("HARP_OWNER_FIXTURE") == "1":
+                delivery = data["delivery"]
+                if (data.get("url") != HARP_DELIVERY_SOURCE
+                        or data.get("engine") != "generic"
+                        or data.get("submission_id") not in (HARP_DELIVERY_SUBMISSION, HARP_QUOTA_SUBMISSION)
+                        or data.get("overrides") != {}
+                        or delivery.get("mode") != "webdav"
+                        or delivery.get("username") != "alice"
+                        or delivery.get("folder") != "Downloads"
+                        or delivery.get("webdav_url") != HARP_DAV_ROOT
+                        or delivery.get("existing_file_behavior") != "skip"):
+                    raise ValueError("Invalid signed HaRP fixture submission")
             if data.get("engine") == "telegram":
                 delivery = data["delivery"]
                 if (data.get("url") != "https://t.me/fixture_channel/123"
@@ -459,11 +550,45 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, AttributeError, TypeError):
             self.respond(422, {"detail": "Invalid user-scoped test job"})
             return
-        # This fixture never downloads or writes to Nextcloud. It proves
-        # that actual Nextcloud's signed per-user Files folder creation
-        # succeeded before the job reached the core.
+        # The legacy fixture is runner-driven. HaRP's fixture uses the actual
+        # forwarded credential to deliver deterministic bytes without fetching
+        # any external source. Completion remains independently runner-gated.
+        harp = os.environ.get("HARP_OWNER_FIXTURE") == "1"
+        if harp and data.get("submission_id") == HARP_QUOTA_SUBMISSION:
+            # Only a real DAV HTTP 507 may produce this fixture failure.
+            # Do not log, persist or return the forwarded app password.
+            try:
+                write_harp_dav_fixture(data["delivery"], HARP_QUOTA_JOB_ID)
+            except HTTPError as exc:
+                if exc.code != 507:
+                    self.respond(502, {"detail": "Unexpected DAV quota probe status"})
+                    return
+            except (OSError, ValueError, RuntimeError):
+                self.respond(502, {"detail": "DAV quota probe failed"})
+                return
+            else:
+                self.respond(502, {"detail": "DAV quota probe unexpectedly succeeded"})
+                return
+            created = {
+                "id": HARP_QUOTA_JOB_ID, "owner_id": "alice",
+                "url": HARP_DELIVERY_SOURCE, "engine": "generic",
+                "status": "failed", "progress": {"state": "failed"},
+                "error": "WebDAV delivery returned HTTP 507",
+                "output_files": [],
+                "delivery": {"mode": "webdav", "folder": "Downloads"},
+            }
+            with _STATE_LOCK:
+                _HARP_QUOTA_JOB = created
+            self.respond(202, created)
+            return
+        if harp:
+            try:
+                write_harp_dav_fixture(data["delivery"])
+            except (OSError, ValueError, RuntimeError):
+                self.respond(502, {"detail": "Disposable DAV fixture delivery failed"})
+                return
         created = {
-            "id": "ci-first-use-user-job", "owner_id": "alice",
+            "id": HARP_DELIVERY_JOB_ID if harp else "ci-first-use-user-job", "owner_id": "alice",
             "url": data["url"], "engine": data.get("engine", "generic"),
             "status": "queued", "progress": {"state": "queued"},
             "output_files": [],
