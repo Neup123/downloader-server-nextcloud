@@ -15,7 +15,7 @@ This repository must stay thin. It must not contain downloader logic or duplicat
 
 ## Current status
 
-**The per-user Nextcloud v0.5.4 release includes native Files, Viewer, Dashboard,
+**The per-user Nextcloud v0.5.5 release includes native Files, Viewer, Dashboard,
 Search, Activity, Personal and Administration settings, and opt-in Talk message
 actions.** The standalone downloader remains Core v0.3.2. Disposable Nextcloud
 35 AppAPI and WebDAV checks are automated. See [per-user installation](NEXTCLOUD_PER_USER_INSTALL.md)

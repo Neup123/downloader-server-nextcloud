@@ -6,13 +6,13 @@ The product requires AppAPI and the native PHP bridge. If the target cannot depl
 ## Release images
 
 - Standalone Downloader Server: ghcr.io/neup123/media-downloader-server:0.3.2
-- Nextcloud AppAPI ExApp: ghcr.io/neup123/downloader-server-nextcloud:0.5.4
-- Native UI-only PHP bridge: downloader-bridge-0.5.4.zip attached to the Nextcloud v0.5.4 GitHub Release.
+- Nextcloud AppAPI ExApp: ghcr.io/neup123/downloader-server-nextcloud:0.5.5
+- Native UI-only PHP bridge: downloader-bridge-0.5.5.zip attached to the Nextcloud v0.5.5 GitHub Release.
 
-The v0.5.4 release packages the current Nextcloud integration, including the native Personal and Administration Downloader settings panels and header-indicator visibility setting, with Core 0.3.2; use the matching versioned bridge ZIP.
+The v0.5.5 release packages the current Nextcloud integration, including the native Personal and Administration Downloader settings panels, header-indicator visibility setting, permanent My downloads app navigation entry, cancellable download dialog, and direct-image thumbnails, with Core 0.3.2; use the matching versioned bridge ZIP.
 
 The v0.1.0 release remains the administrator-only baseline and cannot accept
-per-user job submissions. **Core 0.3.2 and ExApp 0.5.4 are required** for the
+per-user job submissions. **Core 0.3.2 and ExApp 0.5.5 are required** for the
 per-user UI. Never write directly into Nextcloud's data directory.
 
 ## Source-SHA development bundles
@@ -21,7 +21,7 @@ For explicitly authorized disposable or development installations, choose the
 successful **Publish CI-accepted ExApp image with OCI digest provenance**
 workflow run for the exact accepted main commit. Download its
 `downloader-exapp-provenance-<source-sha>` artifact. New bundles include
-`info.xml`, the matching `downloader-bridge-0.5.4.zip`,
+`info.xml`, the matching `downloader-bridge-0.5.5.zip`,
 `image-provenance.json`, `build-inputs.json`, and `SHA256SUMS`.
 
 Extract them together and run `sha256sum -c SHA256SUMS` from that directory.
@@ -42,7 +42,7 @@ be approved and verified separately.
 On the Docker host, pull the images:
 
     docker pull ghcr.io/neup123/media-downloader-server:0.3.2
-    docker pull ghcr.io/neup123/downloader-server-nextcloud:0.5.4
+    docker pull ghcr.io/neup123/downloader-server-nextcloud:0.5.5
 
 For private GHCR packages give the AppAPI Deploy Daemon a read-only registry
 credential, or make the package public. Do not reuse the downloader API token
@@ -114,9 +114,9 @@ use the reachable public HTTPS `DOWNLOADER_WEBDAV_ORIGIN` setting described
 below. If the host cannot route to that HTTPS origin, do **not** disable
 the egress policy: the real-install test must report the blocker.
 
-## Step 3 — register the 0.5.4 ExApp
+## Step 3 — register the 0.5.5 ExApp
 
-Download the appinfo/info.xml attached to the tagged Nextcloud v0.5.4
+Download the appinfo/info.xml attached to the tagged Nextcloud v0.5.5
 release. In the Nextcloud AppAPI administrator page, select the tested
 Deploy Daemon and register the ExApp using that manifest. Supply environment
 variables on the server only:
@@ -160,7 +160,7 @@ commit**, and that Docker has a single valid GHCR digest for the image.
 From this repository, with the downloaded release `info.xml`:
 
 ```sh
-release_sha="$(gh release view v0.5.4 --repo Neup123/downloader-server-nextcloud \
+release_sha="$(gh release view v0.5.5 --repo Neup123/downloader-server-nextcloud \
   --json targetCommitish --jq .targetCommitish)"
 python3 scripts/verify_deployed_exapp.py \
   --manifest info.xml \
@@ -197,7 +197,7 @@ core APP_API_TOKEN. The defaults are private and user-scoped.
 
 ## Step 5 — install native Files/header UI integration
 
-Extract downloader-bridge-0.5.4.zip under the instance's custom_apps
+Extract downloader-bridge-0.5.5.zip under the instance's custom_apps
 directory, producing custom_apps/downloader_bridge/appinfo/info.xml and
 custom_apps/downloader_bridge/js/bridge.js. Enable it:
 
@@ -251,7 +251,7 @@ recording can repeat an alert. Only classic image verification is supported by t
 See the [Core candidate guide](https://github.com/Neup123/Media-Downloader-server/blob/main/docs/pyload-candidate.md).
 
 
-The Nextcloud 0.5.4 integration includes per-user jobs, personal settings,
+The Nextcloud 0.5.5 integration includes per-user jobs, personal settings,
 Files/+New/Viewer and progress UI, failure notifications, provenance details,
 Dashboard, unified search, native Activity entries, and the opt-in Talk 35
 message-menu download action. The standalone core remains version 0.3.2.
