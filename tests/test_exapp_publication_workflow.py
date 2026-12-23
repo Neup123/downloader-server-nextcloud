@@ -70,7 +70,7 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
             "push-to-registry: true",
             "create-storage-record: false",
             "npm ci --no-audit --no-fund && npm test && npm run build",
-            "bridge/templates bridge/l10n bundle/downloader_bridge/",
+            "bridge/templates bridge/l10n bridge/img bundle/downloader_bridge/",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, workflow)
@@ -88,7 +88,7 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
         self.assertLess(workflow.index("name: Build native bridge from the same accepted source"), package)
         self.assertLess(package, upload)
         self.assertLess(upload, guard)
-        self.assertIn("appinfo/info.xml exapp-release/downloader-bridge-0.5.4.zip", workflow)
+        self.assertIn("appinfo/info.xml exapp-release/downloader-bridge-0.5.5.zip", workflow)
         self.assertEqual(workflow.count("zip -q -r"), 1)
 
     def test_source_bundle_packaging_shell_includes_matching_bridge_and_checksums(self):
@@ -101,7 +101,7 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
             for relative in (
                 "bridge/appinfo/info.xml", "bridge/lib/AppInfo/Application.php",
                 "bridge/js/bridge.js", "bridge/templates/example.php",
-                "bridge/l10n/he.json", "bridge/README.md", "bridge/LICENSE",
+                "bridge/l10n/he.json", "bridge/img/app.svg", "bridge/README.md", "bridge/LICENSE",
                 "exapp-release/info.xml", "exapp-release/image-provenance.json",
                 "exapp-release/build-inputs.json",
             ):
@@ -110,10 +110,10 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
                 target.write_text(relative, encoding="utf-8")
             subprocess.run(["bash", "-c", shell], cwd=root, check=True, capture_output=True)
             out = root / "exapp-release"
-            archive = out / "downloader-bridge-0.5.4.zip"
+            archive = out / "downloader-bridge-0.5.5.zip"
             with zipfile.ZipFile(archive) as bridge:
                 for relative in ("appinfo/info.xml", "lib/AppInfo/Application.php", "js/bridge.js",
-                                 "templates/example.php", "l10n/he.json", "README.md", "LICENSE"):
+                                 "templates/example.php", "l10n/he.json", "img/app.svg", "README.md", "LICENSE"):
                     self.assertEqual(bridge.read("downloader_bridge/" + relative),
                                      ("bridge/" + relative).encode())
             subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=out, check=True, capture_output=True)

@@ -41,3 +41,18 @@ test('empty unfiltered Library provides a new-download action using the shared d
   assert.match(source,/No downloads match your search or filter/);
   assert.match(source,/downloader:jobs-updated/);
 });
+
+test('My downloads has a permanent Nextcloud app navigation entry',()=>{
+  const info=readFileSync(new URL('../appinfo/info.xml',import.meta.url),'utf8');
+  assert.match(info,/<navigations>/);
+  assert.match(info,/<name>My downloads<\/name>/);
+  assert.match(info,/<route>downloader_bridge\.library\.index<\/route>/);
+  assert.match(info,/<icon>app\.svg<\/icon>/);
+  const icon=readFileSync(new URL('../img/app.svg',import.meta.url),'utf8');
+  assert.match(icon,/<svg /);
+  // Packaging must ship the icon, or the navigation entry renders blank.
+  for(const workflow of ['bridge-package.yml','publish-exapp-commit-image.yml']){
+    const yaml=readFileSync(new URL('../../.github/workflows/'+workflow,import.meta.url),'utf8');
+    assert.match(yaml,/bridge\/l10n bridge\/img/,workflow);
+  }
+});
