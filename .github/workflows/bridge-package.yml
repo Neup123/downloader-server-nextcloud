@@ -91,9 +91,9 @@ jobs:
           cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n package/downloader_bridge/
           cp bridge/README.md bridge/LICENSE package/downloader_bridge/
           cd package
-          zip -q -r ../downloader-bridge-0.5.3.zip downloader_bridge
+          zip -q -r ../downloader-bridge-0.5.4.zip downloader_bridge
       - uses: actions/upload-artifact@v4
         with:
           name: downloader-bridge-nc35
-          path: downloader-bridge-0.5.3.zip
+          path: downloader-bridge-0.5.4.zip
           retention-days: 30

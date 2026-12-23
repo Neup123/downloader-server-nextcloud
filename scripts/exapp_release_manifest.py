@@ -31,7 +31,7 @@ def render_commit_manifest(template: bytes, source_sha: str) -> bytes:
     if (
         docker.findtext("registry") != REGISTRY
         or docker.findtext("image") != IMAGE
-        or docker.findtext("image-tag") != "0.5.3"
+        or docker.findtext("image-tag") != "0.5.4"
     ):
         raise ValueError("Manifest registry, image or development tag changed unexpectedly")
     if root.findtext("id") != "downloader-server-nextcloud":

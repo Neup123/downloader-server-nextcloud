@@ -22,7 +22,7 @@ def request(url, headers, payload=None):
 def signed(user, engine, mode=None):
     signature = base64.b64encode(f"{user}:{os.environ['EXAPP_SECRET']}".encode()).decode()
     return request(BASE + ROUTE + engine + "/settings",
-                   {"EX-APP-ID": "downloader-server-nextcloud", "EX-APP-VERSION": "0.5.3",
+                   {"EX-APP-ID": "downloader-server-nextcloud", "EX-APP-VERSION": "0.5.4",
                     "AUTHORIZATION-APP-API": signature},
                    None if mode is None else {"settings": {"mode": mode}})
 

@@ -88,7 +88,7 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
         self.assertLess(workflow.index("name: Build native bridge from the same accepted source"), package)
         self.assertLess(package, upload)
         self.assertLess(upload, guard)
-        self.assertIn("appinfo/info.xml exapp-release/downloader-bridge-0.5.3.zip", workflow)
+        self.assertIn("appinfo/info.xml exapp-release/downloader-bridge-0.5.4.zip", workflow)
         self.assertEqual(workflow.count("zip -q -r"), 1)
 
     def test_source_bundle_packaging_shell_includes_matching_bridge_and_checksums(self):
@@ -110,7 +110,7 @@ class ExAppPublicationWorkflowTests(unittest.TestCase):
                 target.write_text(relative, encoding="utf-8")
             subprocess.run(["bash", "-c", shell], cwd=root, check=True, capture_output=True)
             out = root / "exapp-release"
-            archive = out / "downloader-bridge-0.5.3.zip"
+            archive = out / "downloader-bridge-0.5.4.zip"
             with zipfile.ZipFile(archive) as bridge:
                 for relative in ("appinfo/info.xml", "lib/AppInfo/Application.php", "js/bridge.js",
                                  "templates/example.php", "l10n/he.json", "README.md", "LICENSE"):

@@ -5,14 +5,14 @@ The product requires AppAPI and the native PHP bridge. If the target cannot depl
 
 ## Release images
 
-- Standalone Downloader Server: ghcr.io/neup123/media-downloader-server:0.3.1
-- Nextcloud AppAPI ExApp: ghcr.io/neup123/downloader-server-nextcloud:0.5.3
-- Native UI-only PHP bridge: downloader-bridge-0.5.3.zip attached to the Nextcloud v0.5.3 GitHub Release.
+- Standalone Downloader Server: ghcr.io/neup123/media-downloader-server:0.3.2
+- Nextcloud AppAPI ExApp: ghcr.io/neup123/downloader-server-nextcloud:0.5.4
+- Native UI-only PHP bridge: downloader-bridge-0.5.4.zip attached to the Nextcloud v0.5.4 GitHub Release.
 
-The v0.5.3 release retains administrator protections and adds a native Talk link action plus the bridge's first-use destination fix; use the matching versioned bridge ZIP.
+The v0.5.4 release packages the current Nextcloud integration, including the native Personal and Administration Downloader settings panels and header-indicator visibility setting, with Core 0.3.2; use the matching versioned bridge ZIP.
 
 The v0.1.0 release remains the administrator-only baseline and cannot accept
-per-user job submissions. **Core 0.3.1 and ExApp 0.5.3 are required** for the
+per-user job submissions. **Core 0.3.2 and ExApp 0.5.4 are required** for the
 per-user UI. Never write directly into Nextcloud's data directory.
 
 ## Source-SHA development bundles
@@ -21,7 +21,7 @@ For explicitly authorized disposable or development installations, choose the
 successful **Publish CI-accepted ExApp image with OCI digest provenance**
 workflow run for the exact accepted main commit. Download its
 `downloader-exapp-provenance-<source-sha>` artifact. New bundles include
-`info.xml`, the matching `downloader-bridge-0.5.3.zip`,
+`info.xml`, the matching `downloader-bridge-0.5.4.zip`,
 `image-provenance.json`, `build-inputs.json`, and `SHA256SUMS`.
 
 Extract them together and run `sha256sum -c SHA256SUMS` from that directory.
@@ -41,8 +41,8 @@ be approved and verified separately.
 
 On the Docker host, pull the images:
 
-    docker pull ghcr.io/neup123/media-downloader-server:0.3.1
-    docker pull ghcr.io/neup123/downloader-server-nextcloud:0.5.3
+    docker pull ghcr.io/neup123/media-downloader-server:0.3.2
+    docker pull ghcr.io/neup123/downloader-server-nextcloud:0.5.4
 
 For private GHCR packages give the AppAPI Deploy Daemon a read-only registry
 credential, or make the package public. Do not reuse the downloader API token
@@ -68,7 +68,7 @@ Docker host. Create .env with APP_API_TOKEN and APP_ENCRYPTION_KEY and keep the
 existing keys and persistent data volume when upgrading from 0.1.0.
 
     docker compose -f compose.egress.yaml build egress-guard
-    DOWNLOADER_IMAGE=ghcr.io/neup123/media-downloader-server:0.3.1 docker compose -f compose.egress.yaml up -d --no-build
+    DOWNLOADER_IMAGE=ghcr.io/neup123/media-downloader-server:0.3.2 docker compose -f compose.egress.yaml up -d --no-build
 
 The core must be reachable from the ExApp network at a known HTTPS URL, or
 at internal HTTP with explicit DOWNLOADER_ALLOW_TRUSTED_HTTP=true. It must
@@ -92,7 +92,7 @@ volume, supply the overlay as a second `-f` file:
 
 ```sh
 export NEXTCLOUD_DOCKER_NETWORK=THE_EXISTING_NEXTCLOUD_NETWORK
-export DOWNLOADER_IMAGE=ghcr.io/neup123/media-downloader-server:0.3.1
+export DOWNLOADER_IMAGE=ghcr.io/neup123/media-downloader-server:0.3.2
 docker compose -f compose.egress.yaml -f /path/to/downloader-server-nextcloud/compose.nextcloud-network.yaml config --quiet
 docker compose -f compose.egress.yaml -f /path/to/downloader-server-nextcloud/compose.nextcloud-network.yaml up -d --no-build --wait
 ```
@@ -114,9 +114,9 @@ use the reachable public HTTPS `DOWNLOADER_WEBDAV_ORIGIN` setting described
 below. If the host cannot route to that HTTPS origin, do **not** disable
 the egress policy: the real-install test must report the blocker.
 
-## Step 3 — register the 0.5.3 ExApp
+## Step 3 — register the 0.5.4 ExApp
 
-Download the appinfo/info.xml attached to the tagged Nextcloud v0.5.3
+Download the appinfo/info.xml attached to the tagged Nextcloud v0.5.4
 release. In the Nextcloud AppAPI administrator page, select the tested
 Deploy Daemon and register the ExApp using that manifest. Supply environment
 variables on the server only:
@@ -160,7 +160,7 @@ commit**, and that Docker has a single valid GHCR digest for the image.
 From this repository, with the downloaded release `info.xml`:
 
 ```sh
-release_sha="$(gh release view v0.5.3 --repo Neup123/downloader-server-nextcloud \
+release_sha="$(gh release view v0.5.4 --repo Neup123/downloader-server-nextcloud \
   --json targetCommitish --jq .targetCommitish)"
 python3 scripts/verify_deployed_exapp.py \
   --manifest info.xml \
@@ -197,7 +197,7 @@ core APP_API_TOKEN. The defaults are private and user-scoped.
 
 ## Step 5 — install native Files/header UI integration
 
-Extract downloader-bridge-0.5.3.zip under the instance's custom_apps
+Extract downloader-bridge-0.5.4.zip under the instance's custom_apps
 directory, producing custom_apps/downloader_bridge/appinfo/info.xml and
 custom_apps/downloader_bridge/js/bridge.js. Enable it:
 
@@ -251,10 +251,10 @@ recording can repeat an alert. Only classic image verification is supported by t
 See the [Core candidate guide](https://github.com/Neup123/Media-Downloader-server/blob/main/docs/pyload-candidate.md).
 
 
-The Nextcloud 0.5.3 integration includes per-user jobs, personal settings,
+The Nextcloud 0.5.4 integration includes per-user jobs, personal settings,
 Files/+New/Viewer and progress UI, failure notifications, provenance details,
 Dashboard, unified search, native Activity entries, and the opt-in Talk 35
-message-menu download action. The standalone core remains version 0.3.1.
+message-menu download action. The standalone core remains version 0.3.2.
 Nextcloud's background jobs must be enabled for Activity events.
 A Talk message with exactly one HTTP(S) link opens the download dialog; no
 download begins before confirmation. Verify the action in the operator's real
