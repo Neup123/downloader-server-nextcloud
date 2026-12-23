@@ -604,7 +604,7 @@ def check_header_and_dialog(page) -> None:
 
 
 
-def check_verification_waiting(page) -> None:
+def check_verification_waiting(page, *, interactive=False) -> None:
     """Installed native UI with a bounded synthetic challenge in the browser.
     Signed owner/task/answer contracts are exercised separately in AppAPI CI.
     No real verification challenge or provider traffic is involved.
@@ -634,13 +634,16 @@ def check_verification_waiting(page) -> None:
             assert route.request.method == "POST"
             assert route.request.post_data_json == {"job_id": job_id}
             task_reads.append(True)
-            route.fulfill(json={"verification_id": "c" * 32, "image_mime": "image/png",
-                "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII=",
-                "seconds_remaining": 1 if len(task_reads) == 1 else 60})
+            challenge = ({"kind": "interactive", "prompt": "Choose the second fixture label.",
+                          "choices": ["First label", "Second label"]} if interactive else
+                         {"image_mime": "image/png",
+                          "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA3sAAAAASUVORK5CYII="})
+            route.fulfill(json={**challenge, "verification_id": "c" * 32,
+                                "seconds_remaining": 1 if len(task_reads) == 1 else 60})
         elif path == "pyload/manual/answer":
             assert route.request.method == "POST"
             assert route.request.post_data_json == {"job_id": job_id,
-                "verification_id": "c" * 32, "answer": "fixture"}
+                "verification_id": "c" * 32, "answer": "2" if interactive else "fixture"}
             answers.append(True)
             job["status"] = "downloading"
             route.fulfill(json={"accepted": True})
@@ -668,13 +671,21 @@ def check_verification_waiting(page) -> None:
         expect(dialog).to_contain_text("Verification time expired. Check for a new challenge.", timeout=10_000)
         assert answers == [] and task_reads == [True]
         dialog.get_by_role("button", name="Check current verification").click()
-        answer = dialog.get_by_role("textbox", name="Enter the text shown")
-        expect(answer).to_be_visible(timeout=20_000)
-        expect(dialog.locator("img")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
-        expect(dialog.locator("img")).to_have_js_property("naturalWidth", 1)
-        expect(answer).to_be_focused()
-        capture(page, "verification-owner-dialog.png")
-        answer.fill("fixture")
+        if interactive:
+            answer = dialog.get_by_role("combobox", name="Choose the second fixture label.")
+            expect(answer).to_be_visible(timeout=20_000)
+            expect(answer).to_be_focused()
+            expect(dialog.locator("img")).to_be_hidden()
+            capture(page, "verification-owner-interactive-dialog.png")
+            answer.select_option(label="Second label")
+        else:
+            answer = dialog.get_by_role("textbox", name="Enter the text shown")
+            expect(answer).to_be_visible(timeout=20_000)
+            expect(dialog.locator("img")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
+            expect(dialog.locator("img")).to_have_js_property("naturalWidth", 1)
+            expect(answer).to_be_focused()
+            capture(page, "verification-owner-dialog.png")
+            answer.fill("fixture")
         dialog.get_by_role("button", name="Submit verification").click()
         expect(dialog).to_contain_text("Verification answer received.")
         expect(dialog.locator("img")).not_to_have_attribute("src", re.compile(".+"))
@@ -685,7 +696,8 @@ def check_verification_waiting(page) -> None:
         trigger.click()
         expect(notice).to_be_hidden()
         page.keyboard.press("Escape")
-        print("Real native verification attention, same owner job route, manual answer and normal state restoration PASS (synthetic browser fixture)", flush=True)
+        kind = "interactive" if interactive else "image"
+        print(f"Native {kind} verification attention, same-owner route, manual answer and job resumption PASS (synthetic browser fixture)", flush=True)
     finally:
         page.unroute(pattern, fixture)
     page.goto(BASE + "/index.php/apps/files/", wait_until="domcontentloaded")
@@ -2349,6 +2361,7 @@ def main() -> None:
             check_cookie_failure_remedy(page)
             check_header_and_dialog(page)
             check_verification_waiting(page)
+            check_verification_waiting(page, interactive=True)
             check_telegram_link_admission(page)
             check_subtitle_layout(page)
             check_live_recording_controls(page)

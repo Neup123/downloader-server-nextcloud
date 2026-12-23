@@ -70,7 +70,7 @@ const STYLES = `
 .downloader-library-modal::backdrop{background:#0008}
 .downloader-verification-dialog img{display:block;max-width:100%;height:auto;margin:12px 0}
 .downloader-verification-dialog form label{display:grid;gap:6px;margin-block:12px}
-.downloader-verification-dialog input{width:min(100%,32ch);min-height:44px}
+.downloader-verification-dialog :is(input,select){width:min(100%,32ch);min-height:44px}
 .downloader-verification-dialog button{min-height:44px}
 .downloader-verification-dialog [hidden]{display:none!important}
 .downloader-library-modal pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow-y:auto}

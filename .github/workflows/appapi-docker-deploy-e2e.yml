@@ -468,6 +468,25 @@ jobs:
               assert response.headers["Cache-Control"] == "no-store"
               assert json.load(response) == {"accepted": True}
           print("REAL_SIGNED_MANUAL_GATEWAY_FIXTURE_PASS")
+          interactive_scope = {"job_id": "d341a7e6-97dc-4fb9-91d2-8d61c9f39c87"}
+          with manual_call("alice", "task", interactive_scope) as response:
+              interactive = json.load(response)
+              assert response.headers["Cache-Control"] == "no-store"
+              assert interactive == {"verification_id": "e" * 32, "kind": "interactive",
+                                     "prompt": "Choose the second fixture label.",
+                                     "choices": ["First label", "Second label"], "seconds_remaining": 60}
+          interactive_answer = {**interactive_scope, "verification_id": "e" * 32, "answer": "2"}
+          for action, payload in (("task", interactive_scope), ("answer", interactive_answer)):
+              try:
+                  manual_call("bob", action, payload)
+              except HTTPError as exc:
+                  assert exc.code in (403, 404) and b"fixture label" not in exc.read()
+              else:
+                  raise AssertionError("Another user accessed the interactive fixture")
+          with manual_call("alice", "answer", interactive_answer) as response:
+              assert response.headers["Cache-Control"] == "no-store"
+              assert json.load(response) == {"accepted": True}
+          print("REAL_SIGNED_OWNER_INTERACTIVE_HANDOFF_FIXTURE_PASS")
 
           # Verify the separate own/admin optional credential configuration
           # with the existing installed AppAPI signed identity. Synthetic key

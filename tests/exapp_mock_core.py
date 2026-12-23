@@ -135,6 +135,7 @@ class Handler(BaseHTTPRequestHandler):
             # enforcement belong to Core, not this mock origin.
             action = self.path.rsplit("/", 1)[-1]
             scope = {"job_id": "f341a7e6-97dc-4fb9-91d2-8d61c9f39c87", "owner_id": "alice"}
+            interactive_scope = {**scope, "job_id": "d341a7e6-97dc-4fb9-91d2-8d61c9f39c87"}
             token = "c" * 32
             try:
                 size = int(self.headers.get("Content-Length", "0"))
@@ -150,6 +151,13 @@ class Handler(BaseHTTPRequestHandler):
                               "seconds_remaining": 60, "task_id": 41}
                 elif action == "answer" and data == {**scope, "verification_id": token, "answer": "fixture"}:
                     result = {"accepted": True, "task_id": 41}
+                elif action == "task" and data == interactive_scope:
+                    result = {"verification_id": "e" * 32, "kind": "interactive",
+                              "prompt": "Choose the second fixture label.",
+                              "choices": ["First label", "Second label"], "seconds_remaining": 60}
+                elif action == "answer" and data == {**interactive_scope, "verification_id": "e" * 32,
+                                                       "answer": "2"}:
+                    result = {"accepted": True}
                 else:
                     self.respond(404, {"detail": "synthetic-private-upstream-marker"})
                     return
