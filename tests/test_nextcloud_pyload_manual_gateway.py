@@ -26,6 +26,36 @@ def request(body):
 
 
 class ManualGatewayTests(TestCase):
+    def test_interactive_task_and_answer_use_signed_session_owner(self):
+        interactive = {"verification_id": TOKEN, "kind": "interactive", "seconds_remaining": 60,
+                       "prompt": "Choose the second label.", "choices": ["First", "Second"]}
+        for action, body, reply in (
+            ("task", {"job_id": JOB}, interactive),
+            ("answer", {"job_id": JOB, "verification_id": TOKEN, "answer": "2"}, {"accepted": True}),
+        ):
+            async def owned_request(method, path, *, payload):
+                if payload["owner_id"] != "alice":
+                    raise HTTPException(404, "private-fixture-marker")
+                return reply
+
+            core = AsyncMock(side_effect=owned_request)
+            with patch("nextcloud_exapp.main.core_json", core):
+                with self.assertRaises(HTTPException) as exc:
+                    asyncio.run(user_pyload_manual(action, request(body), UserContext("bob", None)))
+                self.assertEqual(exc.exception.status_code, 404)
+                self.assertNotIn("private-fixture-marker", str(exc.exception.detail))
+                core.assert_awaited_once_with("POST", "pyload/manual/" + action, payload={**body, "owner_id": "bob"})
+                response = asyncio.run(user_pyload_manual(action, request(body), UserContext("alice", None)))
+                self.assertEqual(json.loads(response.body), reply)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+        for invalid in ({**interactive, "url": "https://example.test/"},
+                        {**interactive, "choices": ["Same", "Same"]},
+                        {**interactive, "prompt": "control\ncharacter"}):
+            with patch("nextcloud_exapp.main.core_json", AsyncMock(return_value=invalid)):
+                with self.assertRaises(HTTPException) as exc:
+                    asyncio.run(user_pyload_manual("task", request({"job_id": JOB}), UserContext("alice", None)))
+                self.assertEqual(exc.exception.status_code, 502)
+
     def test_signed_owner_and_response_allowlist(self):
         route = next(r for r in APP.routes if getattr(r, "path", "") == "/user/api/pyload/manual/{action}")
         self.assertIn(require_user, [d.call for d in route.dependant.dependencies])

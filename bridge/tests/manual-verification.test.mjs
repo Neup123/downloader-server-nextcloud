@@ -24,3 +24,13 @@ test('manual challenge only accepts bounded signed-gateway image formats and cur
     assert.equal(parseManualTask({...raw,...update}),null);
   }
 });
+
+test('interactive handoff accepts only the bounded plain-text choice contract',()=>{
+  const raw={verification_id:'c'.repeat(32),kind:'interactive',seconds_remaining:60,
+    prompt:'Choose the second fixture label.',choices:['First','Second']};
+  assert.deepEqual(parseManualTask(raw),{id:raw.verification_id,seconds:60,prompt:raw.prompt,choices:raw.choices});
+  for(const update of [{url:'https://example.test/'},{choices:['Same','Same']},
+    {prompt:'hidden\u202e control'},{choices:['Only choice']},{kind:'invisible'}]){
+    assert.equal(parseManualTask({...raw,...update}),null);
+  }
+});

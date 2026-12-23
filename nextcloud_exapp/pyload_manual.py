@@ -1,4 +1,4 @@
-"""Bounded signed-owner manual image challenge contract, no provider API."""
+"""Bounded signed-owner manual challenge contract, no provider API."""
 from __future__ import annotations
 
 import base64
@@ -11,6 +11,11 @@ from nextcloud_exapp.bounded_json import read_bounded_json
 NO_STORE = {"Cache-Control": "no-store"}
 JOB = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 TOKEN = re.compile(r"[0-9a-f]{32}")
+
+
+def visible_text(value, limit):
+    return (type(value) is str and 1 <= len(value) <= limit
+            and value.isprintable() and bool(value.strip()))
 
 
 async def manual_payload(request: Request, action: str) -> dict:
@@ -48,6 +53,19 @@ def manual_response(action: str, reply) -> dict | list[dict]:
         if action == "answer" and reply.get("accepted") is True:
             return {"accepted": True}
         if action == "task":
+            if reply.get("kind") == "interactive":
+                token, prompt, choices, seconds = (reply.get(key) for key in
+                    ("verification_id", "prompt", "choices", "seconds_remaining"))
+                if (set(reply) == {"verification_id", "kind", "prompt", "choices", "seconds_remaining"}
+                        and type(token) is str and TOKEN.fullmatch(token)
+                        and visible_text(prompt, 240)
+                        and isinstance(choices, list) and 2 <= len(choices) <= 6
+                        and all(visible_text(choice, 80) for choice in choices)
+                        and len(set(choices)) == len(choices)
+                        and type(seconds) is int and 1 <= seconds <= 3600):
+                    return {"verification_id": token, "kind": "interactive", "prompt": prompt,
+                            "choices": choices, "seconds_remaining": seconds}
+                raise HTTPException(502, "Invalid manual challenge response", headers=NO_STORE)
             token, mime, content, seconds = (reply.get(key) for key in
                                               ("verification_id", "image_mime", "image_base64", "seconds_remaining"))
             if (type(token) is str and TOKEN.fullmatch(token)
