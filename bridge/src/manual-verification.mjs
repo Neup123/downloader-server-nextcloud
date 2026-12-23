@@ -116,6 +116,14 @@ export function showVerificationDialog(job,api,onAccepted) {
   });
   refresh.addEventListener('click',()=>{if(['unavailable','expired'].includes(phase))void load();});
   close.addEventListener('click',()=>dlg.close());
+  dlg.addEventListener('click',event=>{
+    if(event.target!==dlg)return;
+    const rect=dlg.getBoundingClientRect();
+    if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dlg.close();
+  });
+  dlg.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&dlg.open){event.preventDefault();event.stopPropagation();dlg.close();}
+  });
   const timer=window.setInterval(tick,250);
   dlg.addEventListener('close',()=>{closed=true;clearTask();window.clearInterval(timer);dlg.remove();},{once:true});
   dlg.showModal();void load();
