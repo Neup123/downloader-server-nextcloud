@@ -5,7 +5,7 @@ import {SKIPPED_DETAIL, recordingCanStop, downloadStatus, downloadBubbleStatus} 
 import {filesJobRequest, selectedMediaFormat, playlistIndices, mediaPlaylistIndices} from '../src/files-dialog-payload.mjs';
 import {classifyPreview, looksLikeDirectFile, recordingPreview, audioPlaylistPreview, bbdownPlaylistPreview, bbdownAvailable, chooseFiltered, previewRows, previewMeta,
   appendPreviewPage, localizedPreviewDate, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
-  shouldDisableSubtitleLanguage} from '../src/link-first-dialog.mjs';
+  shouldDisableSubtitleLanguage, directImageThumbnail, isBackdropClick} from '../src/link-first-dialog.mjs';
 
 const source=readFileSync(new URL('../src/bridge.ts',import.meta.url),'utf8');
 const dialog=readFileSync(new URL('../src/link-first-dialog.mjs',import.meta.url),'utf8');
@@ -27,7 +27,8 @@ test('link step has no Download control until detection, and signed Core preview
   assert.match(dialog,/spinner\.hidden=false/);
   assert.match(dialog,/url\.addEventListener\('input',schedule\)/);
   assert.match(dialog,/setTimeout\(\(\)=>\{void detect\(url\.value\);\},220\)/);
-  assert.match(dialog,/buttons\.hidden=true/);
+  assert.match(dialog,/download\.hidden=true/);
+  assert.doesNotMatch(dialog,/buttons\.hidden=true/);
   assert.match(dialog,/max_entries:PAGE/);
   assert.match(dialog,/max_entries:PAGE,offset:next/);
   assert.match(dialog,/const download=e\('button',t\('downloader_bridge', 'Download'\),'dl-primary'\)/);
@@ -735,4 +736,41 @@ test('whole-playlist checkbox does not imply unseen entries after manual recheck
   assert.match(dialog,/const loadedOnly=type==='playlist'&&!bbdownPlaylistPreview\(preview\)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded/);
   assert.match(dialog,/bulkCheck.checked=allLoaded&&!loadedOnly/);
   assert.match(dialog,/bulkCheck.indeterminate=loadedOnly\|\|/);
+});
+
+test('dialog is leavable without downloading in every state (Cancel, backdrop, Escape)',()=>{
+  // Cancel is always present, including the initial Paste a link state where
+  // Download is still hidden; the buttons row itself is never hidden.
+  assert.match(dialog,/const cancel=e\('button',t\('downloader_bridge', 'Cancel'\),'dl-cancel'\)/);
+  assert.match(dialog,/cancel\.type='button'/);
+  assert.match(dialog,/buttons\.append\(cancel,download\)/);
+  assert.doesNotMatch(dialog,/buttons\.hidden/);
+  assert.match(dialog,/cancel\.addEventListener\('click',\(\)=>dialog\.close\(\)\)/);
+  assert.match(dialog,/isBackdropClick\(dialog,event\)\)dialog\.close\(\)/);
+  assert.match(dialog,/event\.key==='Escape' && dialog\.open/);
+  // Backdrop detection: only clicks on the dialog element outside its frame.
+  const fake={getBoundingClientRect:()=>({left:100,right:500,top:100,bottom:400})};
+  assert.equal(isBackdropClick(fake,{target:fake,clientX:50,clientY:200}),true);
+  assert.equal(isBackdropClick(fake,{target:fake,clientX:300,clientY:450}),true);
+  assert.equal(isBackdropClick(fake,{target:fake,clientX:300,clientY:200}),false);
+  assert.equal(isBackdropClick(fake,{target:{},clientX:50,clientY:200}),false);
+  // Library, Dashboard and verification modals follow the same rule.
+  for(const name of ['library.ts','dashboard.ts','manual-verification.mjs']){
+    const src=readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
+    assert.match(src,/getBoundingClientRect\(\)/,name+' backdrop');
+    assert.match(src,/event\.key==='Escape'/,name+' escape');
+  }
+});
+
+test('direct raster image shows its own thumbnail, other direct files do not',()=>{
+  assert.equal(directImageThumbnail('https://example.org/pic.png','image/jpeg'),'https://example.org/pic.png');
+  assert.equal(directImageThumbnail('https://example.org/pic.webp','image/webp'),'https://example.org/pic.webp');
+  assert.equal(directImageThumbnail('https://example.org/pic.svg','image/svg+xml'),null);
+  assert.equal(directImageThumbnail('http://example.org/pic.png','image/png'),null);
+  assert.equal(directImageThumbnail('https://example.org/file.zip','application/zip'),null);
+  assert.equal(directImageThumbnail('https://user:pass@example.org/pic.png','image/png'),null);
+  assert.equal(directImageThumbnail('https://example.org/pic.png',null),null);
+  assert.match(dialog,/directImageThumbnail\(inspectedUrl,metadata\?\.mime\)/);
+  assert.match(dialog,/dl-direct-thumbnail/);
+  assert.match(dialog,/img\.addEventListener\('error',\(\)=>img\.remove\(\),\{once:true\}\)/);
 });
