@@ -1003,7 +1003,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   async function render(next, result, failure='could_not_check') {
     kind=next;preview=result;details.replaceChildren();details.hidden=false;
     dialog.classList.toggle('dl-torrent-dialog',kind==='torrent');
-    buttons.hidden=true;quality=null;audioOnly=null;subtitles=null;subtitleLanguage=null;
+    download.hidden=true;quality=null;audioOnly=null;subtitles=null;subtitleLanguage=null;
     container=null;cbz=null;pageChoice=null;filter=null;dateFrom=null;dateTo=null;dateFrame=null;bulkCheck=null;audioCollection=false;selected=new Set();
     playlistAutoSelect=true;limit=Infinity;torrentSource='none';torrentDigest=undefined;manifestFiles=[];
     message('');
@@ -1155,7 +1155,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   async function detect(input) {
     const token=++generation;
     const value=input.trim();currentUrl=value;observation?.disconnect();chapterPicker?.dispose();chapterPicker=null;batchIds.clear();
-    details.hidden=true;buttons.hidden=true;download.disabled=true;kind='unsupported';
+    details.hidden=true;download.hidden=true;download.disabled=true;kind='unsupported';
     dialog.classList.remove('dl-torrent-dialog');
     details.replaceChildren();preview=null;previewNextOffset=null;choices=[];selected=new Set();
     message('');
@@ -1296,7 +1296,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     await render(detected,original,failure);
   }
   function schedule(){
-    clearTimeout(timer);++generation;chapterPicker?.dispose();chapterPicker=null;headBusy=false;spinner.hidden=true;details.hidden=true;buttons.hidden=true;
+    clearTimeout(timer);++generation;chapterPicker?.dispose();chapterPicker=null;headBusy=false;spinner.hidden=true;details.hidden=true;download.hidden=true;
     kind='unsupported';download.disabled=true;message('');
     timer=setTimeout(()=>{void detect(url.value);},220);
   }

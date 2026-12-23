@@ -443,7 +443,7 @@ test('torrent picker is immediately visible without Inspect/upload, and failures
   assert.match(dialog,/if\(!manifestFiles\.length\)details\.append\(e\('p',t\('downloader_bridge', 'No selectable files were reported/);
   assert.match(dialog,/details\.replaceChildren\(\);\s*message\(remoteTorrentSource\(currentUrl\)\?/);
   assert.doesNotMatch(dialog,/details\.replaceChildren\(torrentPicker\(\)\)/);
-  assert.match(dialog,/buttons\.hidden=kind==='unsupported' \|\| \(kind==='torrent' && torrentSource==='none'\)/);
+  assert.match(dialog,/download\.hidden=kind==='unsupported' \|\| \(kind==='torrent' && torrentSource==='none'\)/);
   assert.match(dialog,/if\(!\/\^magnet:/);
 });
 
@@ -531,7 +531,8 @@ test('available subtitle languages enable only when checked and not Audio only',
 
 test('direct-file details remain in the box while a verified file has no status message',()=>{
   assert.match(dialog,/form\.append\(line,status,connectionHelp,details,buttons\)/);
-  assert.match(dialog,/details\.append\(e\('h3',t\('downloader_bridge', 'Direct file'\)\),e\('p',t\('downloader_bridge', 'Name: \{filename\}', \{filename\}\)\)/);
+  assert.match(dialog,/details\.append\(e\('h3',t\('downloader_bridge', 'Direct file'\)\)\);/);
+  assert.match(dialog,/details\.append\(e\('p',t\('downloader_bridge', 'Name: \{filename\}', \{filename\}\)\)/);
   assert.match(dialog,/e\('p',t\('downloader_bridge', 'Type: \{fileType\}', \{fileType\}\)\),e\('p',t\('downloader_bridge', 'Size: \{size\}', \{size:sizeLabel\(bytes\)\}\)\)/);
   assert.match(dialog,/We have not confirmed this file\\'s type or size/);
   assert.doesNotMatch(dialog,/File details are shown above|File details are shown below/);
@@ -758,7 +759,7 @@ test('dialog is leavable without downloading in every state (Cancel, backdrop, E
   for(const name of ['library.ts','dashboard.ts','manual-verification.mjs']){
     const src=readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
     assert.match(src,/getBoundingClientRect\(\)/,name+' backdrop');
-    assert.match(src,/event\.key==='Escape'/,name+' escape');
+    assert.match(src,/event\.key\s*===\s*'Escape'/,name+' escape');
   }
 });
 
