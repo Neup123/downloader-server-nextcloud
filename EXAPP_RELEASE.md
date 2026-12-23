@@ -106,6 +106,10 @@ targets, content SHA-256, installed distribution names/versions and the
 two retained Python locks. Generated Python bytecode and timestamps are
 excluded. Local image configuration IDs are recorded independently;
 payload equality does not imply equality of OCI image IDs or layers.
+The comparison also records ordered Docker RootFS DiffIDs and the zero-based
+index of the first differing layer (null when identical). DiffIDs identify
+uncompressed layer content, not compressed registry blobs or OCI manifests.
+Differences are diagnostic evidence, not silently counted as reproducibility.
 
 Download the per-architecture `exapp-rebuild-evidence-*` artifacts to
 compare results. This check is not a registry publication, cross-platform
