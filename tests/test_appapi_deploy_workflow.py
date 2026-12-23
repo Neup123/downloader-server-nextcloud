@@ -59,7 +59,7 @@ class AppApiDeployWorkflowTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source)
         manifest = (ROOT / "appinfo/info.xml").read_text()
-        self.assertIn("<image-tag>0.5.4</image-tag>", manifest)
+        self.assertIn("<image-tag>0.5.5</image-tag>", manifest)
         fixture = (ROOT / "tests/exapp_mock_core.py").read_text()
         for dangerous in ("Authorization", "Cookie", "AUTHORIZATION-APP-API"):
             self.assertIn(dangerous, fixture)

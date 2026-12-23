@@ -127,6 +127,19 @@ function main() {
   let offset:number|null = null;
   let busy = false;
 
+
+  // Every modal is leavable without acting: backdrop click and Escape close
+  // it, in addition to its Close/Cancel button.
+  function dismissible(dlg:HTMLDialogElement) {
+    dlg.addEventListener('click',event=>{
+      if(event.target!==dlg)return;
+      const rect=dlg.getBoundingClientRect();
+      if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dlg.close();
+    });
+    dlg.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&dlg.open){event.preventDefault();event.stopPropagation();dlg.close();}
+    });
+  }
   function showModal(job:Job) {
     if(job.status==='captcha-waiting'){
       showVerificationDialog(job,api,()=>{void load(true);window.dispatchEvent(new Event('downloader:jobs-updated'));});
@@ -150,6 +163,7 @@ function main() {
     buttons.append(close);dlg.append(technical,buttons);
     document.body.append(dlg);
     dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+    dismissible(dlg);
     dlg.showModal();
   }
   function showConfirmation() {
@@ -169,6 +183,7 @@ function main() {
     buttons.append(cancel,confirm);dlg.append(buttons);
     document.body.append(dlg);
     dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+    dismissible(dlg);
     dlg.showModal();
   }
   async function runAction(job:Job,operation:'retry'|'redeliver'|'cancel'|'stop') {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, existsSync} from 'node:fs';
 
 const source = readFileSync(new URL('../src/library.ts', import.meta.url),'utf8');
 const php = readFileSync(new URL('../lib/Controller/LibraryController.php', import.meta.url),'utf8');
@@ -40,4 +40,23 @@ test('empty unfiltered Library provides a new-download action using the shared d
   assert.match(source,/state\.value==='all' && !search\.value\.trim\(\)/);
   assert.match(source,/No downloads match your search or filter/);
   assert.match(source,/downloader:jobs-updated/);
+});
+
+test('My downloads has a permanent Nextcloud app navigation entry',()=>{
+  const info=readFileSync(new URL('../appinfo/info.xml',import.meta.url),'utf8');
+  assert.match(info,/<navigations>/);
+  assert.match(info,/<name>My downloads<\/name>/);
+  assert.match(info,/<route>downloader_bridge\.library\.index<\/route>/);
+  assert.match(info,/<icon>app\.svg<\/icon>/);
+  const icon=readFileSync(new URL('../img/app.svg',import.meta.url),'utf8');
+  assert.match(icon,/<svg /);
+  // Packaging must ship the icon, or the navigation entry renders blank.
+  for(const workflow of ['bridge-package.yml','publish-exapp-commit-image.yml']){
+    const url=new URL('../../.github/workflows/'+workflow,import.meta.url);
+    // The bridge-only package mount has no .github tree; the full-repo
+    // Python packaging contract tests cover the workflows there.
+    if(!existsSync(url))continue;
+    const yaml=readFileSync(url,'utf8');
+    assert.match(yaml,/bridge\/l10n bridge\/img/,workflow);
+  }
 });

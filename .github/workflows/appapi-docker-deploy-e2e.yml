@@ -228,7 +228,7 @@ jobs:
           set -euo pipefail
           (cd bridge && npm ci --no-audit --no-fund && npm test && npm run build)
           install -d bridge-install/downloader_bridge
-          cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bridge-install/downloader_bridge/
+          cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bridge/img bridge-install/downloader_bridge/
           cp bridge/README.md bridge/LICENSE bridge-install/downloader_bridge/
           docker cp bridge-install/downloader_bridge downloader-appapi-nextcloud:/var/www/html/custom_apps/downloader_bridge
           docker exec --user www-data downloader-appapi-nextcloud php occ app:enable downloader_bridge
@@ -306,7 +306,7 @@ jobs:
           ).decode()
           request = Request(url, headers={
               "EX-APP-ID": "downloader-server-nextcloud",
-              "EX-APP-VERSION": "0.5.4",
+              "EX-APP-VERSION": "0.5.5",
               "AUTHORIZATION-APP-API": signature,
               "Authorization": "Bearer must-not-reach-core",
               "Cookie": "session=must-not-reach-core",
@@ -322,7 +322,7 @@ jobs:
               ).decode()
               headers = {
                   "EX-APP-ID": "downloader-server-nextcloud",
-                  "EX-APP-VERSION": "0.5.4",
+                  "EX-APP-VERSION": "0.5.5",
                   "AUTHORIZATION-APP-API": signature,
               }
               if payload is not None:

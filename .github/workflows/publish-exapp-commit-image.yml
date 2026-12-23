@@ -202,10 +202,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p bundle/downloader_bridge
-          cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bundle/downloader_bridge/
+          cp -a bridge/appinfo bridge/lib bridge/js bridge/templates bridge/l10n bridge/img bundle/downloader_bridge/
           cp bridge/README.md bridge/LICENSE bundle/downloader_bridge/
-          (cd bundle && zip -q -r ../exapp-release/downloader-bridge-0.5.4.zip downloader_bridge)
-          (cd exapp-release && sha256sum info.xml image-provenance.json build-inputs.json downloader-bridge-0.5.4.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd bundle && zip -q -r ../exapp-release/downloader-bridge-0.5.5.zip downloader_bridge)
+          (cd exapp-release && sha256sum info.xml image-provenance.json build-inputs.json downloader-bridge-0.5.5.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
         with:
@@ -214,13 +214,13 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish the pullable 0.5.4 per-user AppAPI image and UI bridge
+      - name: Publish the pullable 0.5.5 per-user AppAPI image and UI bridge
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="0.5.4"
+          version="0.5.5"
           test "$(git rev-parse origin/main)" = "$SOURCE_SHA" || {
             echo "A newer main commit exists; do not release the older acceptance commit."
             exit 0
@@ -228,8 +228,8 @@ jobs:
           python3 - <<'PY'
           from xml.etree import ElementTree as ET
           root = ET.parse("appinfo/info.xml").getroot()
-          assert root.findtext("version") == "0.5.4"
-          assert root.findtext("./external-app/docker-install/image-tag") == "0.5.4"
+          assert root.findtext("version") == "0.5.5"
+          assert root.findtext("./external-app/docker-install/image-tag") == "0.5.5"
           PY
           if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Versioned release already exists; refusing to overwrite it."
@@ -247,6 +247,6 @@ jobs:
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REPO:$version")" = "$SOURCE_SHA"
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "Downloader Server Nextcloud $version" \
-            appinfo/info.xml exapp-release/downloader-bridge-0.5.4.zip \
-            --notes "AppAPI ExApp image: \`$IMAGE_REPO:$version\`. The attached appinfo/info.xml refers to this pullable GHCR tag. Follow NEXTCLOUD_PER_USER_INSTALL.md and use the attached bridge ZIP for native Files/Viewer/header/Talk UI, including native Personal and Administration Downloader settings, header-indicator visibility, and an opt-in one-link Talk message action. Use Core 0.3.2."
+            appinfo/info.xml exapp-release/downloader-bridge-0.5.5.zip \
+            --notes "AppAPI ExApp image: \`$IMAGE_REPO:$version\`. The attached appinfo/info.xml refers to this pullable GHCR tag. Follow NEXTCLOUD_PER_USER_INSTALL.md and use the attached bridge ZIP for native Files/Viewer/header/Talk UI, including native Personal and Administration Downloader settings, header-indicator visibility, a permanent My downloads app navigation entry, a cancellable download dialog (Cancel/backdrop/Escape in every state), direct-image thumbnails, and an opt-in one-link Talk message action. Use Core 0.3.2."
 

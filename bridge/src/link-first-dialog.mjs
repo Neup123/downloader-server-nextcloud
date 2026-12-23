@@ -172,6 +172,26 @@ function safeThumbnail(value) {
       ? value : null;
   } catch {return null;}
 }
+const DIRECT_IMAGE_MIMES=new Set(['image/jpeg','image/png','image/gif','image/webp','image/avif']);
+/**
+ * A direct file that Core HEAD inspection identifies as a raster image is its
+ * own thumbnail. Only https URLs are rendered (matching the bridge CSP image
+ * policy and media thumbnails, which load directly from the source host);
+ * SVG is excluded because it can carry script.
+ */
+export function directImageThumbnail(url, mime) {
+  if(typeof mime!=='string' || !DIRECT_IMAGE_MIMES.has(mime.trim().toLowerCase()))return null;
+  const safe=safeThumbnail(url);
+  if(!safe)return null;
+  try { return new URL(safe).protocol==='https:' ? safe : null; } catch { return null; }
+}
+/** True when a click landed on the dialog backdrop, outside its frame. */
+export function isBackdropClick(dialog, event) {
+  if(!dialog || !event || event.target!==dialog)return false;
+  const rect=dialog.getBoundingClientRect();
+  return event.clientX<rect.left || event.clientX>rect.right
+    || event.clientY<rect.top || event.clientY>rect.bottom;
+}
 export function appendPreviewPage(current, response, offset) {
   const existing=new Set(current.map(row=>row.index));
   const gallery=response?.extractor==='gallery-dl';
@@ -356,9 +376,11 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   const details=e('section', '', 'dl-detected');
   details.hidden=true;
   const buttons=e('div','','dl-buttons');
+  const cancel=e('button',t('downloader_bridge', 'Cancel'),'dl-cancel');
+  cancel.type='button';
   const download=e('button',t('downloader_bridge', 'Download'),'dl-primary');
-  download.type='submit';
-  buttons.append(download);buttons.hidden=true;
+  download.type='submit';download.hidden=true;
+  buttons.append(cancel,download);
   form.append(line,status,connectionHelp,details,buttons);
   dialog.append(form);
   document.body.append(dialog);
@@ -403,6 +425,17 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   });
   const close=()=>{closed=true;generation++;clearTimeout(timer);observation?.disconnect();chapterPicker?.dispose();dialog.remove();};
   dialog.addEventListener('close',close,{once:true});
+  // Every dialog state (Paste a link, direct file, selection, error) must be
+  // leavable without downloading: Cancel button, backdrop click, Escape.
+  cancel.addEventListener('click',()=>dialog.close());
+  dialog.addEventListener('click',event=>{
+    if(isBackdropClick(dialog,event))dialog.close();
+  });
+  dialog.addEventListener('keydown',event=>{
+    if(event.key==='Escape' && dialog.open){
+      event.preventDefault();event.stopPropagation();dialog.close();
+    }
+  });
   const message=(text)=>{status.textContent=text;status.hidden=!text;};
   function showCookieRequirement(value) {
     const generateUrl=path=>window.OC?.generateUrl ? window.OC.generateUrl(path) : path;
@@ -447,7 +480,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(!validIdentity)count.textContent+=' · '+t('downloader_bridge', 'Select up to {limit} distinct files.', {limit:localizedNumber(MAX_GALLERY_SELECTION)});
     }
     download.disabled=!available() || !validIdentity || !validPlaylist || (kind==='manga-series'&&!chapterPicker?.canSubmit()) || (['playlist','channel','gallery','manga','torrent'].includes(kind) && selected.size===0);
-    buttons.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource==='none');
+    download.hidden=kind==='unsupported' || (kind==='torrent' && torrentSource==='none');
   }
   function mediaControls(settingsValue, soundOnly=false, checkbox=true, recording=false) {
     const media=e('div','','dl-media-row');
@@ -970,7 +1003,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   async function render(next, result, failure='could_not_check') {
     kind=next;preview=result;details.replaceChildren();details.hidden=false;
     dialog.classList.toggle('dl-torrent-dialog',kind==='torrent');
-    buttons.hidden=true;quality=null;audioOnly=null;subtitles=null;subtitleLanguage=null;
+    download.hidden=true;quality=null;audioOnly=null;subtitles=null;subtitleLanguage=null;
     container=null;cbz=null;pageChoice=null;filter=null;dateFrom=null;dateTo=null;dateFrame=null;bulkCheck=null;audioCollection=false;selected=new Set();
     playlistAutoSelect=true;limit=Infinity;torrentSource='none';torrentDigest=undefined;manifestFiles=[];
     message('');
@@ -1050,7 +1083,15 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       if(typeof metadata?.filename==='string' && metadata.filename)filename=metadata.filename;
       if(typeof metadata?.mime==='string' && metadata.mime)fileType=metadata.mime;
       if(Number.isSafeInteger(metadata?.size) && metadata.size>=0)bytes=metadata.size;
-      details.append(e('h3',t('downloader_bridge', 'Direct file')),e('p',t('downloader_bridge', 'Name: {filename}', {filename})),
+      details.append(e('h3',t('downloader_bridge', 'Direct file')));
+      const thumbnailUrl=directImageThumbnail(inspectedUrl,metadata?.mime);
+      if(thumbnailUrl){
+        const img=e('img','','dl-direct-thumbnail');
+        img.src=thumbnailUrl;img.alt=filename;img.loading='lazy';
+        img.addEventListener('error',()=>img.remove(),{once:true});
+        details.append(img);
+      }
+      details.append(e('p',t('downloader_bridge', 'Name: {filename}', {filename})),
         e('p',t('downloader_bridge', 'Type: {fileType}', {fileType})),e('p',t('downloader_bridge', 'Size: {size}', {size:sizeLabel(bytes)})),
         e('p',t('downloader_bridge', 'No quality or conversion controls apply.'),'dl-muted'));
       message(metadata && (metadata.filename||metadata.mime||bytes!==null)?'':
@@ -1114,7 +1155,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   async function detect(input) {
     const token=++generation;
     const value=input.trim();currentUrl=value;observation?.disconnect();chapterPicker?.dispose();chapterPicker=null;batchIds.clear();
-    details.hidden=true;buttons.hidden=true;download.disabled=true;kind='unsupported';
+    details.hidden=true;download.hidden=true;download.disabled=true;kind='unsupported';
     dialog.classList.remove('dl-torrent-dialog');
     details.replaceChildren();preview=null;previewNextOffset=null;choices=[];selected=new Set();
     message('');
@@ -1255,7 +1296,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     await render(detected,original,failure);
   }
   function schedule(){
-    clearTimeout(timer);++generation;chapterPicker?.dispose();chapterPicker=null;headBusy=false;spinner.hidden=true;details.hidden=true;buttons.hidden=true;
+    clearTimeout(timer);++generation;chapterPicker?.dispose();chapterPicker=null;headBusy=false;spinner.hidden=true;details.hidden=true;download.hidden=true;
     kind='unsupported';download.disabled=true;message('');
     timer=setTimeout(()=>{void detect(url.value);},220);
   }

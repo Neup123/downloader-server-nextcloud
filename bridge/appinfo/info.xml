@@ -4,12 +4,20 @@
   <name>Downloader UI Bridge</name>
   <summary>Native Nextcloud Files and header hooks for Downloader</summary>
   <description>UI-only bridge for Downloader Server. All download execution and delivery remain in the standalone service.</description>
-  <version>0.5.4</version>
+  <version>0.5.5</version>
   <licence>agpl</licence>
   <author>Neup123</author>
   <namespace>DownloaderBridge</namespace>
   <category>tools</category>
   <dependencies><nextcloud min-version="35" max-version="35"/><php min-version="8.2"/></dependencies>
+  <navigations>
+    <navigation>
+      <name>My downloads</name>
+      <route>downloader_bridge.library.index</route>
+      <icon>app.svg</icon>
+      <order>10</order>
+    </navigation>
+  </navigations>
   <settings>
     <admin>OCA\DownloaderBridge\Settings\AdminSettings</admin>
     <admin-section>OCA\DownloaderBridge\Settings\PersonalSection</admin-section>

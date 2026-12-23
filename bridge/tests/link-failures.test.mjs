@@ -54,7 +54,8 @@ async function detectedDialog(link, preview) {
     // The detection starts immediately for a supplied link.
     await new Promise(resolve => setImmediate(resolve));
     const [, status, connectionHelp, details, buttons]=dialog.children[0].children;
-    return {status, details, buttons};
+    const [cancel, download]=buttons.children;
+    return {status, details, buttons, cancel, download};
   } finally {
     globalThis.document=previous;
     if(previousStyle===undefined)delete globalThis.getComputedStyle;
@@ -117,41 +118,44 @@ test('an unknown reason_code falls back to could-not-check', () => {
 });
 
 test('malformed pasted text displays one explanation, without a second card', async () => {
-  const {status,details,buttons}=await detectedDialog('not a URL',() => {
+  const {status,details,buttons,download}=await detectedDialog('not a URL',() => {
     throw new Error('Preview must not run for malformed input');
   });
   assert.equal(status.textContent,'Paste a valid HTTP(S) link or magnet URI.');
   assert.equal(status.hidden,false);
   assert.equal(details.hidden,true);
   assert.equal(details.children.length,0);
-  assert.equal(buttons.hidden,true);
+  assert.equal(buttons.hidden,false);
+  assert.equal(download.hidden,true);
 });
 
 test('SoundCloud unsupported-domain code shows exactly one line without raw extractor text', async () => {
   const error=Object.assign(new Error('PRIVATE_RAW_ENGINE_ERROR: SoundCloud internal details'),
     {httpStatus:422,reasonCode:'unsupported_domain'});
-  const {status,details,buttons}=await detectedDialog(
+  const {status,details,buttons,download}=await detectedDialog(
     'https://soundcloud.com/artist/deleted-track',() => Promise.reject(error),
   );
   assert.equal(status.textContent,'This link is not supported. Try a direct file link or another media link.');
   assert.equal(status.hidden,false);
   assert.equal(details.hidden,true);
   assert.equal(details.children.length,0);
-  assert.equal(buttons.hidden,true);
+  assert.equal(buttons.hidden,false);
+  assert.equal(download.hidden,true);
   assert.doesNotMatch(status.textContent,/PRIVATE_RAW_ENGINE_ERROR|SoundCloud|Could not check/);
   assert.doesNotMatch(dialogSource,/Unsupported or unrecognized link/);
 });
 
 test('a failed check without a code shows only the retryable line', async () => {
   const error=Object.assign(new Error('PRIVATE_RAW_ENGINE_ERROR'),{httpStatus:422});
-  const {status,details,buttons}=await detectedDialog(
+  const {status,details,buttons,download}=await detectedDialog(
     'https://soundcloud.com/artist/deleted-track',() => Promise.reject(error),
   );
   assert.equal(status.textContent,'Could not check this link. Try again.');
   assert.equal(status.hidden,false);
   assert.equal(details.hidden,true);
   assert.equal(details.children.length,0);
-  assert.equal(buttons.hidden,true);
+  assert.equal(buttons.hidden,false);
+  assert.equal(download.hidden,true);
   assert.doesNotMatch(status.textContent,/PRIVATE_RAW_ENGINE_ERROR|not supported/);
 });
 
@@ -164,7 +168,7 @@ test('an ambiguous successful preview cannot be relabeled as unsupported or not-
 });
 
 test('failed HEAD still shows direct-file form with explicitly unverified metadata', async () => {
-  const {status,details,buttons}=await detectedDialog('https://example.org/archive.zip',
+  const {status,details,buttons,download}=await detectedDialog('https://example.org/archive.zip',
     () => Promise.reject(Object.assign(new Error('RAW_404_SOURCE'),{httpStatus:404})));
   assert.equal(status.textContent,"We have not confirmed this file's type or size. Review the filename before downloading.");
   assert.equal(details.hidden,false);
@@ -172,6 +176,7 @@ test('failed HEAD still shows direct-file form with explicitly unverified metada
   assert.equal(details.children[1].textContent,'Name: archive.zip');
   assert.equal(details.children[2].textContent,'Type: Unverified direct file');
   assert.equal(buttons.hidden,false);
+  assert.equal(download.hidden,false);
   assert.doesNotMatch(status.textContent,/RAW_404_SOURCE/);
 });
 
@@ -184,7 +189,7 @@ test('verified direct-file result has no status line', async () => {
 
 test('signed direct HEAD metadata renders actual observed name, MIME and size', async () => {
   const calls=[];
-  const {status,details,buttons}=await detectedDialog('https://example.org/download.zip',
+  const {status,details,buttons,download}=await detectedDialog('https://example.org/download.zip',
     path => {
       calls.push(path);
       return Promise.resolve({filename:'verified.zip',mime:'application/zip',size:128});
@@ -195,11 +200,12 @@ test('signed direct HEAD metadata renders actual observed name, MIME and size', 
   assert.equal(details.children[2].textContent,'Type: application/zip');
   assert.equal(details.children[3].textContent,'Size: 128 B');
   assert.equal(buttons.hidden,false);
+  assert.equal(download.hidden,false);
 });
 
 test('a direct-looking URL serving HTML disables download and shows no fabricated file', async () => {
   const calls=[];
-  const {status,details,buttons}=await detectedDialog('https://example.org/download.zip',
+  const {status,details,buttons,download}=await detectedDialog('https://example.org/download.zip',
     path => {
       calls.push(path);
       return Promise.resolve({filename:null,mime:'text/html',size:123});
@@ -207,7 +213,8 @@ test('a direct-looking URL serving HTML disables download and shows no fabricate
   assert.deepEqual(calls,['/direct-metadata']);
   assert.equal(status.textContent,'This address returns a web page, not a downloadable file.');
   assert.equal(details.children[0].textContent,'Not a direct file');
-  assert.equal(buttons.hidden,true);
+  assert.equal(buttons.hidden,false);
+  assert.equal(download.hidden,true);
 });
 
 test('bridge preserves structured preview HTTP status, not a raw Core error message', () => {
@@ -240,6 +247,7 @@ test('signed Telegram eligibility admits original attachment without claiming me
   assert.equal(result.details.children[0].textContent,'Telegram post');
   assert.match(result.details.children[1].textContent,/type and size are checked/);
   assert.equal(result.buttons.hidden,false);
+    assert.equal(result.download.hidden,false);
 });
 test('missing Telegram connection supplies only a contextual settings link and no submit',async()=>{
   const calls=[];
@@ -251,7 +259,8 @@ test('missing Telegram connection supplies only a contextual settings link and n
   assert.equal(calls[0],'/telegram/connection/eligibility');
   assert.equal(calls.filter(path=>path==='/media-preview').length,2);
   assert.equal(result.details.hidden,true);
-  assert.equal(result.buttons.hidden,true);
+  assert.equal(result.buttons.hidden,false);
+    assert.equal(result.download.hidden,true);
   assert.equal(result.status.hidden,false);
   assert.equal(result.status.children[1].href,'/settings/user/downloader#downloader-telegram-personal');
   assert.equal(result.status.children[1].textContent,'here');
@@ -271,7 +280,8 @@ test('disabled Telegram route preserves ordinary detection; malformed or unavail
         return failure instanceof Error?Promise.reject(failure):Promise.resolve(failure);
       return Promise.reject(Error('ordinary check unavailable'));
     });
-    assert.equal(result.buttons.hidden,true);
+    assert.equal(result.buttons.hidden,false);
+    assert.equal(result.download.hidden,true);
     assert.equal(result.status.textContent,'Could not check this link. Try again.');
   }
 });
@@ -301,6 +311,7 @@ test('a positive Telegram requirement never hides an active ordinary media resul
     });
     assert.equal(result.details.hidden,false);
     assert.equal(result.buttons.hidden,false);
+    assert.equal(result.download.hidden,false);
     assert.equal(result.status.hidden,true);
     assert.match(result.details.children[0].textContent,/Available clip/);
   }
@@ -320,6 +331,7 @@ test('original fallback preview negotiates capability and offers no conversion o
   assert.equal(calls[1].body.engine,'gallery-dl');
   assert.equal(result.details.hidden,false);
   assert.equal(result.buttons.hidden,false);
+    assert.equal(result.download.hidden,false);
   assert.equal(result.details.children[0].textContent,'Original attachments');
   assert.match(result.details.children[1].textContent,/All 2 items/);
   assert.equal(result.details.children.length,3);
@@ -337,6 +349,7 @@ test('invalid original preview count never offers a download',async()=>{
       return Promise.reject(Error('unavailable'));
     });
     assert.equal(result.details.hidden,true);
-    assert.equal(result.buttons.hidden,true);
+    assert.equal(result.buttons.hidden,false);
+    assert.equal(result.download.hidden,true);
   }
 });
