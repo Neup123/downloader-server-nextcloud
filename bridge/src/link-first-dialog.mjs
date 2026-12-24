@@ -351,6 +351,10 @@ export function dialogDirection(language, bodyDirection) {
     || bodyDirection === 'rtl' ? 'rtl' : 'ltr';
 }
 
+export function linkActionsVisible(links, expanded=false) {
+  return expanded || links.length!==1 || Boolean(links[0]?.trim());
+}
+
 export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   const dialog = e('dialog', '', 'dl-dialog dl-link-dialog');
   // Nextcloud may set direction on the body while the document lang is RTL.
@@ -381,6 +385,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   const download=e('button',t('downloader_bridge', 'Download'),'dl-primary');
   download.type='submit';download.hidden=true;
   buttons.append(cancel,download);
+  buttons.hidden=!linkActionsVisible([url.value]);
   form.append(line,status,connectionHelp,details,buttons);
   dialog.append(form);
   document.body.append(dialog);
@@ -426,7 +431,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   const close=()=>{closed=true;generation++;clearTimeout(timer);observation?.disconnect();chapterPicker?.dispose();dialog.remove();};
   dialog.addEventListener('close',close,{once:true});
   // Every dialog state (Paste a link, direct file, selection, error) must be
-  // leavable without downloading: Cancel button, backdrop click, Escape.
+  // leavable without downloading: Cancel when expanded, backdrop click, Escape.
   cancel.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('click',event=>{
     if(isBackdropClick(dialog,event))dialog.close();
@@ -566,11 +571,12 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
   }
   function updateBulk(type){
     if(!bulkCheck)return;
-    const scope=type==='playlist'?choices:visibleRows(type);
+    const scope=visibleRows(type);
+    bulkCheck.disabled=scope.length===0;
     const checked=scope.filter(row=>selected.has(row.index)).length;
     const allLoaded=scope.length>0&&checked===scope.length;
     // Manually rechecking visible rows does not opt into unseen playlist entries.
-    const loadedOnly=type==='playlist'&&!bbdownPlaylistPreview(preview)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded;
+    const loadedOnly=type==='playlist'&&!filter?.value.trim()&&!bbdownPlaylistPreview(preview)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded;
     bulkCheck.checked=allLoaded&&!loadedOnly;
     bulkCheck.indeterminate=loadedOnly||(checked>0&&checked<scope.length);
   }
@@ -659,8 +665,8 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     selectAll.checked=type==='playlist';
     if(type==='playlist'){
       selectAll.addEventListener('change',()=>{
-        playlistAutoSelect=selectAll.checked;
-        selected=chooseFiltered(selected, choices, selectAll.checked);
+        playlistAutoSelect=!filter.value.trim()&&selectAll.checked;
+        selected=chooseFiltered(selected, visibleRows(type), selectAll.checked);
         drawRows(rows,type);refreshSubmit();
       });
       const action=e('label','','dl-audio-toggle');
@@ -668,6 +674,9 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
         ?t('downloader_bridge', 'Select all / none (loaded entries)')
         :t('downloader_bridge','Select all / none (whole playlist)')));
       operations.append(action);
+      filter=e('input');filter.type='search';filter.placeholder=t('downloader_bridge', 'Filter loaded titles');
+      filter.addEventListener('input',()=>{drawRows(rows,type);});
+      operations.append(labeled(t('downloader_bridge', 'Filter loaded items'),filter));
     }else{
       // The single Advanced section owns all search/filter controls.
       const filters=e('fieldset','','dl-advanced-filters');
@@ -974,9 +983,8 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
       files.replaceChildren();folderChecks=[];fileChecks=[];
       const matches=matching();
       const fullTree=torrentTree(manifestFiles);
-      // Root affects ALL manifest files, irrespective of filters. Its displayed
-      // checkbox state remains visible-only, like every other folder.
-      const {group,children}=folderRow(t('downloader_bridge', 'All files'),matches,manifestFiles,manifestFiles);
+      // The master checkbox acts on the current filter; totals retain hidden selections.
+      const {group,children}=folderRow(t('downloader_bridge', 'All files'),matches,manifestFiles);
       group.classList.add('dl-torrent-all-files');
       if(!matches.length)children.append(e('p',t('downloader_bridge', 'No files match the current filter.'),'dl-muted'));
       else if(view==='tree')drawTree(torrentTree(matches),fullTree,children);
@@ -1296,6 +1304,7 @@ export function showLinkDialog({folder, suggested = '', api, notify, queued}) {
     await render(detected,original,failure);
   }
   function schedule(){
+    buttons.hidden=!linkActionsVisible([url.value]);
     clearTimeout(timer);++generation;chapterPicker?.dispose();chapterPicker=null;headBusy=false;spinner.hidden=true;details.hidden=true;download.hidden=true;
     kind='unsupported';download.disabled=true;message('');
     timer=setTimeout(()=>{void detect(url.value);},220);
