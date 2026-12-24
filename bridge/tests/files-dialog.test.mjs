@@ -5,7 +5,7 @@ import {SKIPPED_DETAIL, recordingCanStop, downloadStatus, downloadBubbleStatus} 
 import {filesJobRequest, selectedMediaFormat, playlistIndices, mediaPlaylistIndices} from '../src/files-dialog-payload.mjs';
 import {classifyPreview, looksLikeDirectFile, recordingPreview, audioPlaylistPreview, bbdownPlaylistPreview, bbdownAvailable, chooseFiltered, previewRows, previewMeta,
   appendPreviewPage, localizedPreviewDate, galleryPreviewIsSelectable, selectedGalleryIdentities, torrentRows, torrentMatches, torrentTree, torrentSelectedBytes,
-  shouldDisableSubtitleLanguage, directImageThumbnail, isBackdropClick} from '../src/link-first-dialog.mjs';
+  shouldDisableSubtitleLanguage, directImageThumbnail, isBackdropClick, linkActionsVisible} from '../src/link-first-dialog.mjs';
 
 const source=readFileSync(new URL('../src/bridge.ts',import.meta.url),'utf8');
 const dialog=readFileSync(new URL('../src/link-first-dialog.mjs',import.meta.url),'utf8');
@@ -28,7 +28,7 @@ test('link step has no Download control until detection, and signed Core preview
   assert.match(dialog,/url\.addEventListener\('input',schedule\)/);
   assert.match(dialog,/setTimeout\(\(\)=>\{void detect\(url\.value\);\},220\)/);
   assert.match(dialog,/download\.hidden=true/);
-  assert.doesNotMatch(dialog,/buttons\.hidden=true/);
+  assert.match(dialog,/buttons\.hidden=!linkActionsVisible\(\[url\.value\]\)/);
   assert.match(dialog,/max_entries:PAGE/);
   assert.match(dialog,/max_entries:PAGE,offset:next/);
   assert.match(dialog,/const download=e\('button',t\('downloader_bridge', 'Download'\),'dl-primary'\)/);
@@ -314,7 +314,7 @@ test('Torrent tree, flat view, size/name sort and filter-scoped uncheck keep oth
 
   assert.match(dialog,/drawTree\(torrentTree\(matches\),fullTree,children\)/);
   assert.match(dialog,/else for\(const file of matches\)children.append\(fileLabel\(file,true\)\)/);
-  assert.match(dialog,/folderRow\(t\('downloader_bridge', 'All files'\),matches,manifestFiles,manifestFiles\)/);
+  assert.match(dialog,/folderRow\(t\('downloader_bridge', 'All files'\),matches,manifestFiles\)/);
   assert.match(dialog,/selected=chooseFiltered\(selected,rows,checked\)/);
   assert.match(dialog,/const matching=\(\)=>torrentMatches\(manifestFiles,query\.value,order,\{/);
   assert.match(dialog,/extensions,minBytes,maxBytes,path:pathQuery\.value/);
@@ -734,18 +734,17 @@ test('partial media selections use the real Core bounds; full playlist clears an
 });
 
 test('whole-playlist checkbox does not imply unseen entries after manual rechecking',()=>{
-  assert.match(dialog,/const loadedOnly=type==='playlist'&&!bbdownPlaylistPreview\(preview\)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded/);
+  assert.match(dialog,/const loadedOnly=type==='playlist'&&!filter\?\.value\.trim\(\)&&!bbdownPlaylistPreview\(preview\)&&!playlistAutoSelect&&previewNextOffset!==null&&allLoaded/);
   assert.match(dialog,/bulkCheck.checked=allLoaded&&!loadedOnly/);
   assert.match(dialog,/bulkCheck.indeterminate=loadedOnly\|\|/);
 });
 
 test('dialog is leavable without downloading in every state (Cancel, backdrop, Escape)',()=>{
-  // Cancel is always present, including the initial Paste a link state where
-  // Download is still hidden; the buttons row itself is never hidden.
+  // Cancel is available after entry; empty link exits via backdrop or Escape.
   assert.match(dialog,/const cancel=e\('button',t\('downloader_bridge', 'Cancel'\),'dl-cancel'\)/);
   assert.match(dialog,/cancel\.type='button'/);
   assert.match(dialog,/buttons\.append\(cancel,download\)/);
-  assert.doesNotMatch(dialog,/buttons\.hidden/);
+  assert.match(dialog,/buttons\.hidden=!linkActionsVisible\(\[url\.value\]\)/);
   assert.match(dialog,/cancel\.addEventListener\('click',\(\)=>dialog\.close\(\)\)/);
   assert.match(dialog,/isBackdropClick\(dialog,event\)\)dialog\.close\(\)/);
   assert.match(dialog,/event\.key==='Escape' && dialog\.open/);
@@ -774,4 +773,34 @@ test('direct raster image shows its own thumbnail, other direct files do not',()
   assert.match(dialog,/directImageThumbnail\(inspectedUrl,metadata\?\.mime\)/);
   assert.match(dialog,/dl-direct-thumbnail/);
   assert.match(dialog,/img\.addEventListener\('error',\(\)=>img\.remove\(\),\{once:true\}\)/);
+});
+
+test('428: filtered master selection preserves hidden items across filter changes',()=>{
+  const files=torrentRows({files:[
+    {index:1,path:'a.mp3',size_bytes:10},
+    {index:2,path:'b.jpg',size_bytes:20},
+    {index:3,path:'c.mp3',size_bytes:30},
+  ]});
+  let selected=new Set(files.map(row=>row.index));
+  const audio=torrentMatches(files,'','name',{extensions:new Set(['.mp3'])});
+  const image=torrentMatches(files,'','name',{extensions:new Set(['.jpg'])});
+  selected=chooseFiltered(selected,audio,false);
+  assert.deepEqual([...selected],[2]);
+  assert.equal(torrentSelectedBytes(files,selected),20);
+  selected=chooseFiltered(selected,image,false);
+  assert.equal(selected.size,0);
+  selected=chooseFiltered(selected,audio,true);
+  selected=chooseFiltered(selected,image,true);
+  assert.equal(torrentSelectedBytes(files,selected),60);
+  assert.equal(selected.size,3);
+  assert.match(dialog,/folderRow\(t\('downloader_bridge', 'All files'\),matches,manifestFiles\)/);
+});
+
+test('429: action row absent only in the single empty unexpanded state',()=>{
+  assert.equal(linkActionsVisible(['']),false);
+  assert.equal(linkActionsVisible(['   ']),false);
+  assert.equal(linkActionsVisible(['https://example.org/file.zip']),true);
+  assert.equal(linkActionsVisible(['','']),true);
+  assert.equal(linkActionsVisible([''],true),true);
+  assert.equal(linkActionsVisible(['']),false);
 });
